@@ -148,12 +148,7 @@ void ListView::setEdge() {
 void ListView::attach(Source* src, NavModel::PageRef* ref, int32_t defaultOffset) {
   src_ = src;
   ref_ = ref;
-  touchOn_ = TouchOn::None;
-  grabbed_ = false;
-  pressedItem_ = downItem_ = -1;
-  pressedButton_ = -1;
-  pressedX_ = -1;
-  emptyPressed_ = -1;
+  listtouch::attached(touch_);
   railKeyShown_ = -1;
   layout_ = ListLayout();
   layout_.set(src->rows(), src->topBar(), src->leadRow());
@@ -181,7 +176,7 @@ void ListView::detach() {
   saveRef();
   src_ = nullptr;
   ref_ = nullptr;
-  touchOn_ = TouchOn::None;
+  touch_.on = listframes::Touch::None;
 }
 
 void ListView::invalidate() {
@@ -236,8 +231,8 @@ bool ListView::pushOnRow(uint32_t row, M5Canvas& c, int sx, int sy, int w, int h
 }
 
 int32_t ListView::pressedRow() const {
-  if (pressedItem_ < 0) return -1;
-  const ListLayout::Item it = layout_.item(static_cast<uint32_t>(pressedItem_));
+  if (touch_.pressedItem < 0) return -1;
+  const ListLayout::Item it = layout_.item(static_cast<uint32_t>(touch_.pressedItem));
   return it.kind == ListLayout::Kind::Row ? it.row : -1;
 }
 
@@ -272,7 +267,7 @@ void ListView::reload() {
   if (!src_) return;
   const int32_t exp = layout_.expanded();
   layout_.set(src_->rows(), src_->topBar(), src_->leadRow());
-  if (exp >= 0 && layout_.expanded() < 0) pressedItem_ = -1;
+  if (exp >= 0 && layout_.expanded() < 0) touch_.pressedItem = -1;
   setEdge();
   scroll_.setExtent(static_cast<float>(layout_.contentPx()), height_);
   if (!scroll_.moving()) scroll_.jumpTo(static_cast<float>(ListLayout::clamp(offset(), layout_.maxOffset(height_))));
@@ -315,25 +310,10 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
   if (layout_.expanded() != expanded) layout_.setExpanded(expanded, 0, height_);
   setEdge();
   scroll_.setExtent(static_cast<float>(layout_.contentPx()), height_);
-  emptyPressed_ = -1;
   // A finger on an item the recount changed (its kind or row, or a data row
   // from changedRow on) no longer presses it, nor is its Down an inert
-  // row's: its tap would act on a row the listener didn't pick, as a bar
-  // reopened across a new ask would (7.2). (`keepPresses`: the caller says
-  // each row is still the one it was, its texts alone moved.)
-  auto pressKept = [&](int32_t at) {
-    if (at < 0) return false;
-    const ListLayout::Item was = from.item(static_cast<uint32_t>(at));
-    const ListLayout::Item is = layout_.item(static_cast<uint32_t>(at));
-    if (was.kind != is.kind || was.row != is.row) return false;
-    return keepPresses || (is.kind != ListLayout::Kind::Row && is.kind != ListLayout::Kind::InlineBar) ||
-           static_cast<uint32_t>(is.row) < changedRow;
-  };
-  if (!pressKept(pressedItem_)) {
-    pressedItem_ = -1;
-    pressedButton_ = -1;
-  }
-  if (!pressKept(downItem_)) downItem_ = -1;
+  // row's (listtouch::pressKept()).
+  listtouch::recounted(touch_, from, layout_, changedRow, keepPresses);
   const int32_t want = ListLayout::clamp(target >= 0 ? target : offset(), layout_.maxOffset(height_));
   // Nothing on screen to keep (the first frame owed, the screen dark, a
   // band half drawn: a scrub's, or a recount's own, Way::Band below): the
@@ -512,13 +492,6 @@ ListView::Slot* ListView::renderedSlot(uint32_t item) {
   return s;
 }
 
-int ListView::buttonAt(int x, int n) const {
-  if (n <= 0) return -1;
-  const int w = layoutWidth();
-  const int b = x * n / w;
-  return b < 0 ? 0 : b >= n ? n - 1 : b;
-}
-
 void ListView::renderBar(M5Canvas& c, int32_t row, bool inline_) {
   Fonts& f = Fonts::instance();
   const uint16_t bg = inline_ ? col::ROW_SEL : col::BG;
@@ -530,13 +503,14 @@ void ListView::renderBar(M5Canvas& c, int32_t row, bool inline_) {
   const int bw = (x1 - x0 - gap * (n - 1)) / n;
   // This bar is the item pressed (the top bar, or row's inline bar; not the
   // lead top row, whose row is -1 too).
-  const ListLayout::Item at = pressedItem_ >= 0 ? layout_.item(static_cast<uint32_t>(pressedItem_)) : ListLayout::Item{};
+  const ListLayout::Item at =
+      touch_.pressedItem >= 0 ? layout_.item(static_cast<uint32_t>(touch_.pressedItem)) : ListLayout::Item{};
   const bool thisPressed =
       at.row == row && at.kind == (inline_ ? ListLayout::Kind::InlineBar : ListLayout::Kind::TopBar);
   for (int i = 0; i < n; ++i) {
     const int x = x0 + i * (bw + gap);
     const bool primary = i == 0;
-    const bool down = thisPressed && pressedButton_ == i;
+    const bool down = thisPressed && touch_.pressedButton == i;
     const uint16_t fill = primary ? (down ? col::SOFT : src_->accent()) : (down ? col::BTN_HI : col::BTN);
     c.fillRoundRect(x, 5, bw, 32, 8, fill);
     // Centred, in Small when its font doesn't fit ("Play all 19410" beside
@@ -556,10 +530,10 @@ void ListView::renderItem(M5Canvas& c, uint32_t item) {
         // The source's row ahead of the top bar (LISTENING-STATS.md 7.2
         // item 1), or in the bar's place (MOOD-FILTERS.md 7.6): a row's
         // press and divider, no checkbox, never expanded.
-        const bool pressed = pressedItem_ == static_cast<int32_t>(item);
+        const bool pressed = touch_.pressedItem == static_cast<int32_t>(item);
         const uint16_t bg = pressed ? col::ROW_SEL : col::BG;
         c.fillSprite(bg);
-        Row r{c, 0, 0, layoutWidth(), bg, pressed, false, false, pressed ? pressedX_ : -1};
+        Row r{c, 0, 0, layoutWidth(), bg, pressed, false, false, pressed ? touch_.pressedX : -1};
         if (it.kind == ListLayout::Kind::TopRow) {
           src_->drawLeadRow(r);
         } else {
@@ -582,14 +556,14 @@ void ListView::renderItem(M5Canvas& c, uint32_t item) {
   const auto row = static_cast<uint32_t>(it.row);
   const bool selecting = src_->selecting();
   const bool selected = selecting && src_->selected(row);
-  const bool pressed = pressedItem_ == static_cast<int32_t>(item);
+  const bool pressed = touch_.pressedItem == static_cast<int32_t>(item);
   const bool expanded = layout_.expanded() == it.row;
   const uint16_t bg = pressed || expanded ? col::ROW_SEL
                      : selected           ? col::SELECTED
                      : src_->tinted(row)  ? col::ROW_SEL
                                           : col::BG;
   c.fillSprite(bg);
-  Row r{c, row, 0, layoutWidth(), bg, pressed, expanded, selected, pressed ? pressedX_ : -1};
+  Row r{c, row, 0, layoutWidth(), bg, pressed, expanded, selected, pressed ? touch_.pressedX : -1};
   if (selecting) {
     // The checkbox: an empty ring, or the accent disc with a check.
     if (selected) {
@@ -785,7 +759,7 @@ void ListView::drawEmpty() {
   if (!under && layout_.itemCount() == 0 && src_->drawBody(gfx::strip(), kTop, height_)) return;
   EmptyState e;
   if (!under && src_->emptyState(e)) {
-    drawEmptyState(e, kTop, height_, src_->accent(), emptyPressed_);
+    drawEmptyState(e, kTop, height_, src_->accent(), touch_.emptyPressed);
     return;
   }
   const listlayout::EmptyLine line = listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow());
@@ -823,10 +797,10 @@ int ListView::drawRailSprite(int32_t off) {
                            : src_->railKey(0),
                        0};
   s.drawFastVLine(22, 4, height_ - 8, col::DIV);
-  const uint16_t thumb = touchOn_ == TouchOn::Rail ? src_->accent() : col::BTN_HI;
+  const uint16_t thumb = touch_.on == listframes::Touch::Rail ? src_->accent() : col::BTN_HI;
   s.fillRoundRect(11, y, 22, kThumbH, 5, thumb);
-  Fonts::instance().draw(s, Font::Bold, key, 22, y + kThumbH / 2, 20, touchOn_ == TouchOn::Rail ? col::DARK : col::TXT,
-                         thumb, Fonts::Align::Centre);
+  Fonts::instance().draw(s, Font::Bold, key, 22, y + kThumbH / 2, 20,
+                         touch_.on == listframes::Touch::Rail ? col::DARK : col::TXT, thumb, Fonts::Align::Centre);
   return y;
 }
 
@@ -885,13 +859,7 @@ void ListView::scrub(uint32_t ms, int y) {
 
 // ---- frames ----
 
-bool ListView::moving() const { return listframes::moving(scroll_.phase(), dragged_); }
-
-listframes::Touch ListView::touch() const {
-  return touchOn_ == TouchOn::Rail   ? listframes::Touch::Rail
-         : touchOn_ == TouchOn::List ? listframes::Touch::List
-                                     : listframes::Touch::None;
-}
+bool ListView::moving() const { return listframes::moving(scroll_.phase(), touch_.dragged); }
 
 bool ListView::animating() const {
   // (A recount's stale items owed too: the passes come at the frame
@@ -943,7 +911,7 @@ bool ListView::bandStep(bool frameDue) {
   cost_.from = band_.from;
   cost_.to = band_.off;
   const int32_t finger = offset();
-  if (frameDue && touchOn_ == TouchOn::Rail && rail_ && railWanted_ && railOffset_ != finger) {
+  if (frameDue && touch_.on == listframes::Touch::Rail && rail_ && railWanted_ && railOffset_ != finger) {
     pushRail(finger);
     cost_.rail = true;
   }
@@ -1007,7 +975,7 @@ void ListView::drawFrame(int32_t off) {
     noteAddress(line, readUs, gate.sentUs);
     ++scanStats_.unsynced;
   }
-  if (touchOn_ == TouchOn::Rail) pacer_.bandDrawn(millis());
+  if (touch_.on == listframes::Touch::Rail) pacer_.bandDrawn(millis());
   drawnOffset_ = off;
   force_ = false;
   jumped_ = false;
@@ -1082,7 +1050,7 @@ bool ListView::scanFrame(bool rows) {
   int32_t off = frameOffset(rows);
   int d = off - drawnOffset_;
   // (The pass is above the decoder for a finger on the rows: update().)
-  const bool finger = scan_->keeps() && touchOn_ == TouchOn::List;
+  const bool finger = scan_->keeps() && touch_.on == listframes::Touch::List;
   if (d == 0) {
     if (finger) restStill();
     return false;
@@ -1179,7 +1147,7 @@ bool ListView::scanFrame(bool rows) {
     renderAhead(0);
     // (A finger that has caught the list and not moved it yet is read
     // every pass: its first move is the turn.)
-    if (lf::awayAfter(coasts, finger, grabbed_)) sleepUntil(lf::backAt(lastShowUs_, sync.opensUs(d, holdFor(d))));
+    if (lf::awayAfter(coasts, finger, touch_.grabbed)) sleepUntil(lf::backAt(lastShowUs_, sync.opensUs(d, holdFor(d))));
     // (The frame's cost is its own work: not the next one's row, nor the
     // time away.)
     cost_.waitUs += static_cast<uint32_t>(esp_timer_get_time() - t0);
@@ -1193,7 +1161,9 @@ bool ListView::scanFrame(bool rows) {
 // rests": not a list just caught, whose first move is the turn).
 void ListView::restStill() {
   const int64_t now = esp_timer_get_time();
-  if (listframes::stillAway(grabbed_, lastHoldUs_ ? now - lastHoldUs_ : -1)) sleepUntil(listframes::stillUntil(now));
+  if (listframes::stillAway(touch_.grabbed, lastHoldUs_ ? now - lastHoldUs_ : -1)) {
+    sleepUntil(listframes::stillUntil(now));
+  }
 }
 
 // What a pass finds, for listframes::choose().
@@ -1202,7 +1172,7 @@ listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) c
   p.at = offset();
   p.drawn = drawnOffset_;
   p.phase = scroll_.phase();
-  p.dragged = dragged_;
+  p.dragged = touch_.dragged;
   p.force = force_;
   p.jumped = jumped_;
   p.bandActive = band_.active;
@@ -1316,7 +1286,7 @@ bool ListView::renderAhead(uint32_t untilDueMs) {
   in.force = force_;
   in.jumped = jumped_;
   in.moving = moving();
-  in.grabbed = grabbed_;
+  in.grabbed = touch_.grabbed;
   in.lastDir = lastDir_;
   in.items = n;
   in.onScan = onScan();
@@ -1468,258 +1438,81 @@ void ListView::bench() {
 
 // ---- touch ----
 
-void ListView::setPressed(int32_t item, int button) {
-  const int32_t old = pressedItem_;
-  const int oldButton = pressedButton_;
-  pressedItem_ = item;
-  pressedButton_ = button;
-  auto redraw = [&](int32_t it) {
-    if (it < 0) return;
-    for (int i = 0; i < kSlots; ++i) {
-      if (slots_[i].item == it) slots_[i].item = -1;
-    }
-    pushItemInPlace(static_cast<uint32_t>(it));
-  };
-  if (old != item || oldButton != button) {
-    redraw(old);
-    if (item != old) redraw(item);
-  }
-}
+// The list for its touch's rules (lib/core ListTouch): what they ask of it
+// and have it do, each as onEvent() did it itself before they moved.
+struct ListView::TouchHost final : listtouch::Host {
+  ListView& v;
+  explicit TouchHost(ListView& view) : v(view) {}
 
-void ListView::tapItem(int32_t item, const InputEvent& e) {
-  if (item < 0) return;
-  const ListLayout::Item it = layout_.item(static_cast<uint32_t>(item));
-  switch (it.kind) {
-    case ListLayout::Kind::TopRow:
-      // The source's row ahead of the top bar (LISTENING-STATS.md 7.2 item
-      // 1): its own zones (the tray's cells).
-      input_->tapTick();
-      src_->onLeadRowTap(e.x, e.atRightEdge());
-      break;
-    case ListLayout::Kind::TopBar:
-      if (topRow(it)) {
-        // The source's row (7.6): its own zones (the cross, the editor).
-        input_->tapTick();
-        src_->onTopRowTap(e.x, e.atRightEdge());
-        break;
-      }
-      [[fallthrough]];
-    case ListLayout::Kind::InlineBar: {
-      const char* labels[3] = {"", "", ""};
-      const int n = src_->actions(it.row, labels);
-      // The last button's hit area reaches the screen's edge.
-      int b = buttonAt(e.x, n);
-      if (e.atRightEdge()) b = n - 1;
-      if (b >= 0) {
-        input_->tapTick();
-        src_->onAction(it.row, b);
-      }
-      break;
-    }
-    case ListLayout::Kind::Row: {
-      const auto row = static_cast<uint32_t>(it.row);
-      if (!src_->pressable(row)) break;  // a divider: no control, no tick
-      input_->tapTick();
-      if (src_->selecting()) {
-        src_->onTap(row);
-        refreshRow(row);
-        break;
-      }
-      if (src_->onTapAt(row, e.x, e.atRightEdge()) == Tap::Expand) {
-        setExpanded(layout_.expanded() == it.row ? -1 : it.row);
-      }
-      break;
-    }
-    default:
-      break;
-  }
-}
-
-void ListView::onEvent(const InputEvent& e) {
-  using T = InputEvent::Type;
-  if (!src_) return;
-  if (layout_.rows() == 0 && layout_.itemCount() == 0) {
-    // The empty state's buttons.
+  bool emptyButton(const InputEvent& e, int& button) override {
     EmptyState es;
-    if (!src_->emptyState(es)) return;
-    const int b = emptyStateButtonAt(es, kTop, height_, e);
-    if (e.type == T::Down) {
-      emptyPressed_ = b;
-      if (b >= 0) drawEmpty();
-    } else if (e.type == T::Tap) {
-      const int was = emptyPressed_;
-      emptyPressed_ = -1;
-      if (was >= 0) {
-        drawEmpty();
-        input_->tapTick();
-        src_->onEmptyAction(was);
-      }
-    } else if (e.type == T::DragStart || e.type == T::Release || e.type == T::Cancel) {
-      if (emptyPressed_ >= 0) {
-        emptyPressed_ = -1;
-        drawEmpty();
-      }
-    }
-    return;
+    if (!v.src_->emptyState(es)) return false;
+    button = emptyStateButtonAt(es, kTop, v.height_, e);
+    return true;
   }
-  if (e.type == T::DragStart && e.fromStrip) {
-    // A swipe up from the button strip (no Down): a drag of the list from
-    // here, as if it had landed at this point, so the list moves with the
-    // finger from now on (no jump). Nothing pressed, not even at the rail;
-    // it stops a moving list like a finger landing.
-    touchOn_ = TouchOn::List;
-    dragged_ = true;
-    grabbed_ = false;  // (it moves it already)
-    downItem_ = -1;
-    if (pressedItem_ >= 0) setPressed(-1, -1);
-    scroll_.press(e.ms, e.y);
-    return;
+  bool onRail(const InputEvent& e) override { return v.edge_ == Edge::Rail && e.inRightEdgeZone(kEdgeHitX); }
+  int32_t itemUnder(const InputEvent& e) override {
+    return v.drawnOffset_ == v.offset() ? v.layout_.itemAt(v.offset() + e.y - kTop) : -1;
   }
-  if (e.type == T::Down) {
-    if (edge_ == Edge::Rail && e.inRightEdgeZone(kEdgeHitX)) {
-      // The rail comes up at once (railWanted_), the thumb in the accent.
-      // A drag scrubs; a tap opens the jump grid (the list doesn't move
-      // under it). A finger resting on it to read the letter is no hold:
-      // it still scrubs when it slides.
-      touchOn_ = TouchOn::Rail;
-      railKeyShown_ = -1;
-      railUp_ = false;
-      pacer_.begin(e.ms);
-      input_->noHold();
-      if (scroll_.moving()) {  // it stops the list, on a row
-        scroll_.press(e.ms, e.y);
-        scroll_.release(e.ms, 0.0f);
-      }
-      return;
-    }
-    // A press that stops a moving list is not a tap on a row. (The offset
-    // can't tell: in the pass after a frame it equals the drawn one while
-    // the fling goes on.) It takes hold of the list instead: a drag as soon
-    // as the finger moves past a smear, with no slop to cross while the list
-    // stands still under it and no long press (Input::grab()). And the list
-    // counts as moving from here, as under a swipe from the strip: the rail
-    // and the scroll bar stay down until it rests. (They came up under the
-    // finger and went again as it moved off: a column pushed and filled in
-    // the turn of an up-then-down swipe.)
-    const bool wasMoving = scroll_.moving();
-    touchOn_ = TouchOn::List;
-    dragged_ = wasMoving;
-    // (Caught: until the finger moves it or lifts, which way it goes next
-    // is the finger's. No row is rendered ahead on the fling's word; what
-    // is rendered then is a row on screen the fling left without its
-    // sprite: renderAhead().)
-    grabbed_ = wasMoving;
-    if (wasMoving) input_->grab();
-    scroll_.press(e.ms, e.y);
-    // Highlight what's under the finger (only once the list is still). A
-    // Down that stopped the list, or with the frame behind the scroll, is
-    // on nothing: nor is its tap an inert row's (7.2 item 2).
-    downItem_ = !wasMoving && drawnOffset_ == offset() ? layout_.itemAt(offset() + e.y - kTop) : -1;
-    pressedX_ = e.atRightEdge() ? kW - 1 : e.x;
-    if (downItem_ >= 0) {
-      const ListLayout::Item it = layout_.item(static_cast<uint32_t>(downItem_));
-      // A divider, or an inert row: no press look, no tick.
-      if (it.kind == ListLayout::Kind::Row && (!src_->pressable(static_cast<uint32_t>(it.row)) ||
-                                               src_->inert(static_cast<uint32_t>(it.row)))) {
-        return;
-      }
-      int button = -1;  // a row, or the source's own row at item 0: pressed whole
-      if (it.kind != ListLayout::Kind::Row && !sourceRow(it)) {
-        const char* labels[3] = {"", "", ""};
-        button = e.atRightEdge() ? src_->actions(it.row, labels) - 1 : buttonAt(e.x, src_->actions(it.row, labels));
-      }
-      setPressed(downItem_, button);
-    }
-    return;
+  int rowsWidth() override { return v.layoutWidth(); }
+  bool topBarIsRow() override { return v.src_->topBarIsRow(); }
+  int actions(int32_t row) override {
+    const char* labels[3] = {"", "", ""};
+    return v.src_->actions(row, labels);
   }
-  const bool ends = e.type == T::Tap || e.type == T::Release || e.type == T::DragEnd || e.type == T::Cancel;
-  if (touchOn_ == TouchOn::Rail) {
-    if (e.type == T::DragStart || e.type == T::DragMove) scrub(e.ms, e.y);
-    if (e.type == T::Tap && railHost_) {
-      input_->tapTick();
-      touchOn_ = TouchOn::None;
-      railUp_ = false;
-      railHost_->onRailTap();  // the jump grid, over the band
-      return;
-    }
-    if (ends) {
-      touchOn_ = TouchOn::None;
-      railUp_ = false;  // redrawn in the resting colours
-    }
-    return;
+  bool pressable(uint32_t row) override { return v.src_->pressable(row); }
+  bool inert(uint32_t row) override { return v.src_->inert(row); }
+  bool holds(uint32_t row) override { return v.src_->holds(row); }
+  bool selecting() override { return v.src_->selecting(); }
+  bool railTaps() override { return v.railHost_ != nullptr; }
+  bool hasSprites() override { return v.slots_ != nullptr; }
+  bool rendered(int32_t item) override {
+    // (The tap drew it again, or left its push owed to a recount.)
+    bool drawn = v.stageLead_;
+    for (int i = 0; i < kSlots; ++i) drawn = drawn || v.slots_[i].item == item;
+    return drawn;
   }
-  if (touchOn_ != TouchOn::List) return;
-  switch (e.type) {
-    case T::DragStart:
-    case T::DragMove:
-      dragged_ = true;
-      grabbed_ = false;
-      if (pressedItem_ >= 0) setPressed(-1, -1);
-      scroll_.drag(e.ms, e.y);
-      break;
-    case T::DragEnd:
-      scroll_.release(e.ms, -e.vy);  // the input layer's velocity, capped at 2,000 px/s
-      break;
-    case T::Tap: {
-      scroll_.release(e.ms, 0.0f);
-      const int32_t item = pressedItem_;
-      if (item >= 0 && slots_ && layout_.item(static_cast<uint32_t>(item)).kind == ListLayout::Kind::TopRow) {
-        // The source's lead row (Most played's tray, LISTENING-STATS.md
-        // 7.6): a cell's tap draws it again with another window picked
-        // (refreshTopRow()), so the lift's own push of the old picture
-        // would be thrown away in the same pass (7.10: one tray refresh a
-        // tap). The press is lifted unpushed; the row is pushed here only
-        // when the tap didn't, nor left it owed to a recount (stageLead_).
-        pressedItem_ = -1;
-        pressedButton_ = -1;
-        for (int i = 0; i < kSlots; ++i) {
-          if (slots_[i].item == item) slots_[i].item = -1;
-        }
-        tapItem(item, e);
-        if (!slots_) break;  // (detached by the tap: nothing of it on screen)
-        bool drawn = stageLead_;
-        for (int i = 0; i < kSlots; ++i) drawn = drawn || slots_[i].item == item;
-        if (!drawn) pushItemInPlace(static_cast<uint32_t>(item));
-        break;
-      }
-      setPressed(-1, -1);
-      if (item >= 0) {
-        tapItem(item, e);
-      } else if (downItem_ >= 0 && !dragged_) {
-        // An inert row (7.2 item 2: a disabled hub row), the list still at
-        // the Down and not dragged since: no press, no tick, but the source
-        // says why (its buzz and toast).
-        const ListLayout::Item it = layout_.item(static_cast<uint32_t>(downItem_));
-        if (it.kind == ListLayout::Kind::Row && src_->inert(static_cast<uint32_t>(it.row))) {
-          src_->onInertTap(static_cast<uint32_t>(it.row));
-        }
-      }
-      break;
-    }
-    case T::LongPress: {
-      // A row with a hold: the double tick, then its action. Anything else
-      // stays pressed: the Ui makes the lift a tap (a slow one).
-      const int32_t item = pressedItem_;
-      if (item < 0) break;
-      const ListLayout::Item it = layout_.item(static_cast<uint32_t>(item));
-      if (it.kind != ListLayout::Kind::Row || !src_->holds(static_cast<uint32_t>(it.row))) break;
-      setPressed(-1, -1);  // before the action: it may open a sheet over the band
-      input_->holdTick();
-      src_->onHold(static_cast<uint32_t>(it.row));
-      break;
-    }
-    case T::Release:
-    case T::Cancel:
-      setPressed(-1, -1);
-      scroll_.release(e.ms, 0.0f);
-      break;
-    default:
-      break;
+
+  void drawEmpty() override { v.drawEmpty(); }
+  void tapTick() override { v.input_->tapTick(); }
+  void holdTick() override { v.input_->holdTick(); }
+  void grab() override { v.input_->grab(); }
+  void railDown(uint32_t ms) override {
+    // The rail comes up at once (railWanted_), the thumb in the accent.
+    v.railKeyShown_ = -1;
+    v.railUp_ = false;
+    v.pacer_.begin(ms);
+    v.input_->noHold();
   }
-  if (ends) {
-    touchOn_ = TouchOn::None;
-    grabbed_ = false;
+  void railLifted() override { v.railUp_ = false; }  // redrawn in the resting colours
+  void scrub(uint32_t ms, int y) override { v.scrub(ms, y); }
+  void forgetItem(int32_t item) override {
+    for (int i = 0; i < kSlots; ++i) {
+      if (v.slots_[i].item == item) v.slots_[i].item = -1;
+    }
   }
+  void pushItem(int32_t item) override { v.pushItemInPlace(static_cast<uint32_t>(item)); }
+  void refreshRow(uint32_t row) override { v.refreshRow(row); }
+  void setExpanded(int32_t row) override { v.setExpanded(row); }
+
+  void emptyAction(int button) override { v.src_->onEmptyAction(button); }
+  void railTap() override { v.railHost_->onRailTap(); }
+  void leadRowTap(int x, bool rightEdge) override { v.src_->onLeadRowTap(x, rightEdge); }
+  void topRowTap(int x, bool rightEdge) override { v.src_->onTopRowTap(x, rightEdge); }
+  void action(int32_t row, int button) override { v.src_->onAction(row, button); }
+  void tap(uint32_t row) override { v.src_->onTap(row); }
+  bool tapAt(uint32_t row, int x, bool rightEdge) override { return v.src_->onTapAt(row, x, rightEdge) == Tap::Expand; }
+  void inertTap(uint32_t row) override { v.src_->onInertTap(row); }
+  void hold(uint32_t row) override { v.src_->onHold(row); }
+};
+
+// What the event does is lib/core's (listtouch::onEvent(): a Down on the
+// rail, on a moving list, on a still one; a drag; a tap on what was pressed;
+// a hold; the empty state's buttons); the list carries it out.
+void ListView::onEvent(const InputEvent& e) {
+  if (!src_) return;
+  TouchHost host(*this);
+  listtouch::onEvent(touch_, e, layout_, scroll_, host);
 }
 
 // ---- the standard row pieces ----

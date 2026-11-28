@@ -9,6 +9,7 @@
 #include "InputEvent.h"
 #include "KineticScroll.h"
 #include "ListFrames.h"
+#include "ListTouch.h"
 #include "ListLayout.h"
 #include "NavModel.h"
 #include "RowSlots.h"
@@ -460,7 +461,7 @@ public:
   // A finger is on the A-Z rail: scrubbing, or resting on it to read the
   // letter (it still scrubs when it slides). The card worker is held
   // meanwhile, as for a moving list.
-  bool railTouch() const { return src_ && touchOn_ == TouchOn::Rail; }
+  bool railTouch() const { return src_ && touch_.on == listframes::Touch::Rail; }
   // The scrub's pacing (ScrubPacer) off: every position a band draw at
   // once, as before 0.12.0 (console uir0, to compare by hand).
   void setScrubPacing(bool on) { pacing_ = on; }
@@ -562,7 +563,7 @@ public:
 
 private:
   using Edge = listlayout::Edge;  // (lib/core: its rule host-tested, LISTENING-STATS.md 7.2)
-  enum class TouchOn : uint8_t { None, List, Rail };
+  struct TouchHost;  // the list for lib/core's touch rules (ListView.cpp)
   struct Slot {
     M5Canvas sprite;
     int32_t item = -1;
@@ -600,7 +601,6 @@ private:
   Slot* renderedSlot(uint32_t item);
   void renderItem(M5Canvas& c, uint32_t item);
   void renderBar(M5Canvas& c, int32_t row, bool inline_);
-  int buttonAt(int x, int n) const;
   int render(int32_t off, ListScroller::Gate* gate = nullptr);
   int32_t frameOffset(bool rows) const;
   void drawFrame(int32_t off);
@@ -612,13 +612,11 @@ private:
   void noteRowTime(uint32_t us);
   void noteAddress(int line, int64_t readUs, int64_t sentUs);
   bool pushItemInPlace(uint32_t item);
-  void setPressed(int32_t item, int button);
-  void tapItem(int32_t item, const InputEvent& e);
   void setExpanded(int32_t row);
   int drawRailSprite(int32_t off);
   // What a pass finds, and where the finger is, for lib/core's ListFrames.
   listframes::Pass pass(uint32_t nowMs, bool frameDue, bool wholeRows) const;
-  listframes::Touch touch() const;
+  listframes::Touch touch() const { return touch_.on; }
   void startBand(int32_t off);
   bool bandStep(bool frameDue);
   void hideRail();
@@ -645,7 +643,6 @@ private:
   ListLayout layout_;
   KineticScroll scroll_;
   Edge edge_ = Edge::None;
-  TouchOn touchOn_ = TouchOn::None;
   int32_t drawnOffset_ = -1;
   bool force_ = true;
   bool jumped_ = true;  // the next frame goes straight to the offset (not a step at a time)
@@ -671,19 +668,14 @@ private:
   } band_;
   int railKeyShown_ = -1;    // the scrub's last letter (a tick at each new one)
   ScrubPacer pacer_;         // a scrub: when the band follows the finger
-  bool pacing_ = true;       // ... or at every position (uir0)
-  int32_t pressedItem_ = -1;
-  int pressedButton_ = -1;
-  int pressedX_ = -1;       // the finger on the pressed row
-  int emptyPressed_ = -1;   // the empty state's button under a finger
-  int32_t downItem_ = -1;   // the item under a Down on a still list (-1: none): an inert row's tap
-  bool dragged_ = false;  // this touch moved the list, or took hold of it while it moved
+  // The finger on the list, from its Down to its lift (lib/core ListTouch:
+  // what is pressed, where the finger is, whether it moved the list or
+  // caught it moving and hasn't moved it yet). 24 bytes, and with the three
+  // bools after it the 28 its fields and theirs took: ListView stays 432 B.
+  listtouch::State touch_;
+  bool pacing_ = true;       // a scrub's band at ScrubPacer's pace, or at every position (uir0)
   bool stageBand_ = false;  // the jump owed is a recount's: drawn as a band a row a pass (listlayout::Way::Band)
   bool bodyUp_ = false;     // render(): the source drew its body, push() fills nothing under it
-  // This touch caught the list moving and hasn't moved it yet (renderAhead():
-  // the rows on screen get their sprites back). In the byte before
-  // keepFirst_: ListView stays 432 B.
-  bool grabbed_ = false;
   uint32_t keepFirst_ = 0, keepLast_ = 0;
   uint32_t frames_ = 0;
   FrameCost cost_;
