@@ -153,6 +153,33 @@ void PanelScan::print() const {
                 p.lines, (unsigned long)p.frameUs, 1e6 / p.frameUs, p.firstRow);
 }
 
+// ---- above the decoder from a hold to the next ----
+
+void PanelScan::raise() {
+  if (raised_) return;
+  const UBaseType_t was = uxTaskPriorityGet(nullptr);
+  if (was >= kHoldPriority) return;  // (there already: nothing to give back)
+  was_ = static_cast<uint8_t>(was);
+  raised_ = 1;
+  vTaskPrioritySet(nullptr, kHoldPriority);
+}
+
+void PanelScan::lower() {
+  kept_ = 0;
+  if (!raised_) return;
+  raised_ = 0;
+  vTaskPrioritySet(nullptr, was_);
+}
+
+void PanelScan::passEnded() {
+  const listframes::PassEnd e = listframes::passEnd(kept_, raised_);
+  if (e.lower) {
+    lower();
+  } else {
+    kept_ = e.kept;
+  }
+}
+
 // ---- a picture put in place, whole ----
 
 namespace {

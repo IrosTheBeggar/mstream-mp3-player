@@ -270,6 +270,148 @@ constexpr uint32_t lineTime(uint32_t lineUs, int n, uint32_t linesUs) {
   return per < lineUs * 2 ? (lineUs * 3 + per) / 4 : lineUs;
 }
 
+// ---- a list that moves by itself, between two holds ----
+//
+// The loop's own work for a frame (its pass: the finger read, the choice, the
+// plan) runs below the audio decoder, which takes the core some 10 ms at a
+// time while a track plays. A pass of it between a hold and the plan for the
+// next frame left the plan made after its window (the frame drawn at once,
+// late, a refresh lost now and then) for one fling's frame in three on the
+// Core2 (MEASURED, an MP3). So a list that moves by itself keeps away after
+// its hold, the row its next frame brings on rendered first: asleep to
+// kBackUs before the next refresh's window opens, the decoder's turn; and
+// from its waking to that window's hold the loop stays above the decoder
+// (ui/PanelScan: raise(), keep()), so the pass and the plan are made in time
+// whatever the decoder is at. The finger is read in that pass, a moment
+// before the frame it stops.
+
+// How long before the next window opens the loop is back: its pass (the rest
+// of this one, the wait for a tick, the next one up to the plan: 2 to 3 ms
+// on the Core2) and a margin. What is left of it the loop sleeps out, for the
+// window, and the decoder has that too.
+constexpr int32_t kBackUs = 3000;
+
+// The loop away after a hold, until: this frame shows at `showsUs` (the next
+// refresh's band begins then: by the scan as read, so a frame drawn late or
+// at once says the same as one in its window), and a window for a move like
+// this one opens `opensUs` into a refresh (ScanSync::opensUs(): the next
+// step is this one's or a little less, its window no earlier).
+constexpr int64_t backAt(int64_t showsUs, int32_t opensUs) { return showsUs + opensUs - kBackUs; }
+
+// When a list may keep away so (ui/PanelScan::allowKeep(), each pass): a
+// track is playing and its ring has filled (with nothing playing there is no
+// decoder to keep away from, and the list is as it was: a list moving down,
+// whose window is the narrower, began a few more of its frames late under
+// the rule, MEASURED); the scroll governor has nothing to say; and the ring
+// holds kKeepRingMs or more. The rule takes from the decoder: a list
+// catching up with a fast swipe moves in steps of two rows, frames back to
+// back with no time to be away, and holds the decoder off 57 to 86 ms at a
+// fling's start, up to 161 ms through a swipe back and another. The ring
+// (1.42 s) was 41 to 145 ms less full at a fling's worst moment, and 1,166
+// ms at its lowest in fourteen double and triple turns (MEASURED). Below
+// kKeepRingMs the rule gives the core back, and that is a stall, for the
+// decoder takes at once what it is owed: MEASURED with the guard at 1.2 s,
+// which two swipes back reached three times in eight, a turn's first move
+// was drawn 101 ms after its landing where it takes 34, and two of a
+// fling's frames came 114 ms apart. So the guard is below what those
+// gestures take (1,050 ms: the owner's call, 2026-11-28; never reached in
+// the fourteen), and 150 ms above the governor's first step (900 ms): a
+// list never comes to the governor's fewer frames by this rule.
+constexpr uint32_t kKeepRingMs = 1050;
+constexpr bool keepAllowed(bool governorNormal, bool audioFlows, uint32_t ringMs) {
+  return governorNormal && audioFlows && ringMs >= kKeepRingMs;
+}
+
+// ---- the whole of a finger's gesture ----
+//
+// Kept only while the list moves by itself, the boost was given back the
+// moment a finger caught the list, and the decoder, which had run in the
+// loop's sleeps alone and was a frame or more of audio behind, took the core
+// until its ring was full again: the pass the finger landed in took 42 ms
+// (104 at the most) where it takes 2 or 3 with no rule, and 23 with the
+// decoder held to a frame of debt (MEASURED). A quick scroll one way and
+// back waits that out. So a finger on the list's rows holds the boost too,
+// from its landing to its lift: nothing is given back at the catch, and the
+// decoder is paid in the gaps of the drag (the loop's time away after each
+// frame, and before the end of a pass that draws nothing: "a finger that
+// rests", below).
+
+// A pass with a finger on the list's rows keeps the loop above the decoder,
+// a frame in it or none (`scan`: the list's moves follow the panel's scan,
+// Pass::scan; `allowed`: PanelScan::keeps()). Not a finger on the rail: its
+// frames are bands.
+constexpr bool fingerHolds(bool scan, Touch touch, bool allowed) { return scan && allowed && touch == Touch::List; }
+
+// What a pass draws that is not for the boost, whoever holds it: a band or
+// one of its rows, a frame drawn whole, the rail, a recount's item (tens of
+// milliseconds some of them: the decoder's turn comes first there, as it
+// did). A move on the scan, and a pass that draws nothing, are.
+constexpr bool longDraw(Frame f) { return f != Frame::OnScan && f != Frame::None; }
+
+// After a frame the boost is kept past: whether the loop keeps away to the
+// next (backAt()). A list that moves by itself does, and one a finger drags
+// (the finger is read on the loop's return, a moment before the frame that
+// follows it); one a finger has caught and not moved yet does not: it is
+// read every pass, for its first move is the turn.
+constexpr bool awayAfter(bool coasting, bool finger, bool grabbed) { return coasting || (finger && !grabbed); }
+
+// ---- a finger that rests ----
+//
+// A pass above the decoder for a finger that draws nothing: the finger rests
+// (before a drag has crossed its slop, at a drag's end, between two frames
+// of a slow one, on a list it stopped), or its move's window opens later
+// than a pass waits. The loop's own delay to its next pass is a tick, and of
+// that tick the decoder has what the pass left: with the finger still and
+// the boost held it had a tenth of the core (MEASURED on the Core2, the
+// fourth session: a pass of its own 57 to 106 ms by the clock in a drag
+// begun from rest, where it takes 30, and the ring 70 to 140 ms less full
+// after it; a finger resting half a second would bring the ring to
+// kKeepRingMs, and the boost given back there is the catch's stall again,
+// under a finger). So such a pass is away before it ends, the boost kept,
+// the decoder's turn: kStillUs, which with the tick after it is three fifths
+// of the core or more whatever a pass costs (a pass of 0.9 to 2 ms: the
+// model), and the finger is read every 5 ms. (MEASURED so, the fifth
+// session: the decoder's pass 37 to 45 ms in those drags, the ring 1,393 ms
+// or over after them, a frame at every refresh as before.)
+constexpr int32_t kStillUs = 3000;
+// ... until when: a still pass, kStillUs from now.
+constexpr int64_t stillUntil(int64_t nowUs) { return nowUs + kStillUs; }
+// ... and one whose move waits for its window (start()'s comeBack): back
+// kBackUs before the window opens, as after a frame (the finger is read
+// again on the return, and the frame drawn where it is then), and no later
+// than a still pass is: a finger that speeds up has a longer step by then,
+// whose window opens sooner (1.4 ms sooner at the most for 5 ms of a fast
+// swipe: inside kBackUs). No time away when the window opens sooner than
+// that.
+constexpr int64_t comeBackAt(int64_t nowUs, int64_t earliestUs) {
+  return earliestUs - kBackUs < nowUs + kStillUs ? earliestUs - kBackUs : nowUs + kStillUs;
+}
+// But a list a finger has caught and not moved yet: its first move is the
+// turn, and it is read every pass (no time away) while the list's last frame
+// is less than kTurnUs old (`sinceHoldUs`; -1: none yet). Resting on it
+// longer the finger is reading, not turning, and its passes are away as any
+// still finger's. (What the decoder goes without in that time is a frame or
+// two of audio: the Core2's scripted catches rest 30 ms, MEASURED.)
+constexpr int32_t kTurnUs = 50000;
+constexpr bool stillAway(bool grabbed, int64_t sinceHoldUs) { return !grabbed || sinceHoldUs < 0 || sinceHoldUs >= kTurnUs; }
+
+// The boost kept past a hold (ui/PanelScan): by this pass's frame, by the
+// pass before's, or not.
+constexpr uint8_t kKeptNow = 2, kKeptBefore = 1, kKeptNot = 0;
+// A pass ends: this pass's is the next one's to run under; one the pass
+// before kept and this one did not keep again is given back (`lower`), and
+// so is a boost nobody kept. The loop is never above the decoder for more
+// than one pass that neither drew a frame of a list moving by itself nor had
+// a finger on the list's rows (whose passes give the decoder its turn: "a
+// finger that rests", above).
+struct PassEnd {
+  uint8_t kept;
+  bool lower;
+};
+constexpr PassEnd passEnd(uint8_t kept, bool raised) {
+  return kept == kKeptNow ? PassEnd{kKeptBefore, false} : PassEnd{kKeptNot, kept != kKeptNot || raised};
+}
+
 // ---- between two frames ----
 
 // What the time between two frames is for.

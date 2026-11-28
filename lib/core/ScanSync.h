@@ -142,6 +142,11 @@ public:
   // list that stands still for two refreshes, then jumps twice as far)
   // when it gives a whole refresh here: no window is then ever waited out.
   Window plan(int scanLine, int d, uint32_t holdUs, uint32_t lateUs = 0) const;
+  // Where in a refresh that move's window opens: from the scan at the
+  // band's first row to the earliest start (plan()'s, for a refresh whose
+  // band begins now). A refresh's frame shown at `t` (Window::showsUs), the
+  // next refresh's window opens at t + opensUs().
+  int32_t opensUs(int d, uint32_t holdUs) const;
 
   // ---- a picture put in place ----
   // From the reading of the scan, in microseconds.
@@ -166,6 +171,13 @@ public:
   bool met(int scanLine, int row, int lines, uint32_t tookUs) const;
 
 private:
+  // A move's window within a refresh, from the band's first row: plan()'s
+  // and opensUs()'s.
+  struct Span {
+    int32_t earliest, latest;
+    bool clean;
+  };
+  Span span(int d, uint32_t holdUs) const;
   Config config_;
   Panel panel_;
   int top_ = 0;

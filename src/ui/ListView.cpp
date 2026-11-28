@@ -37,8 +37,8 @@ constexpr size_t line32(size_t n) { return (n + 31) & ~static_cast<size_t>(31); 
 // up, how long a list sleeps for one, what counts as late and what a hold
 // takes besides its lines are listframes'.)
 constexpr int32_t kSpinUs = 250;
-// (The hold's priority, HoldBoost and sleepUntil() are ui/PanelScan's: a
-// picture put in place goes by them too.)
+// (The hold's priority and sleepUntil() are ui/PanelScan's: a picture put
+// in place goes by them too.)
 }  // namespace
 
 // ui::Ui holds one (Ui.h): S3b's staging state sits in its padding, so the
@@ -1075,12 +1075,18 @@ bool ListView::scanFrame(bool rows) {
   const int line = scan_->line();
   const int64_t readUs = esp_timer_get_time();
   if (line < 0) {  // not readable just now: a frame as without it
+    scan_->lower();  // (below the decoder: a boost kept from the last hold was for a move on the scan)
     drawFrame(frameOffset(rows));
     return true;
   }
   int32_t off = frameOffset(rows);
   int d = off - drawnOffset_;
-  if (d == 0) return false;
+  // (The pass is above the decoder for a finger on the rows: update().)
+  const bool finger = scan_->keeps() && touchOn_ == TouchOn::List;
+  if (d == 0) {
+    if (finger) restStill();
+    return false;
+  }
   const int32_t refreshUs = static_cast<int32_t>(sync.panel().frameUs);
   // The window of the refresh under way, ahead, open or just over (never
   // the next one's: see above). But one frame a refresh: once this one has
@@ -1111,19 +1117,26 @@ bool ListView::scanFrame(bool rows) {
   // back for the window (its passes read the finger meanwhile: the frame
   // is drawn where it is then).
   const lf::Start s = lf::start(w, behind, readUs, now, coasting);
-  if (s.comeBack) return false;
+  if (s.comeBack) {
+    // (Above the decoder for a finger: the wait is the decoder's, to shortly
+    // before the window; lib/core ListFrames, "a finger that rests".)
+    if (finger) sleepUntil(lf::comeBackAt(now, s.earliestUs));
+    return false;
+  }
   ListScroller::Gate gate;
   gate.earliestUs = s.earliestUs;
   gate.addressUs = s.addressUs;
   cost_.to = off;
-  {
-    // From here to the address nothing below the speaker's pump runs on
-    // this core: asleep to just before the window (the timer wakes this
-    // task over the decoder), then the hold.
-    HoldBoost boost;
-    sleepUntil(s.earliestUs - kSpinUs);
-    render(off, &gate);
-  }
+  // From here to the address nothing below the speaker's pump runs on this
+  // core: asleep to just before the window (the timer wakes this task over
+  // the decoder), then the hold. A list that moves by itself, or under a
+  // finger, stays above the decoder past it (below; lib/core ListFrames,
+  // "between two holds" and "the whole of a finger's gesture").
+  const bool keep = finger || (coasting && scan_->keeps());
+  scan_->raise();
+  sleepUntil(s.earliestUs - kSpinUs);
+  render(off, &gate);
+  if (!keep) scan_->lower();
   const int64_t began = gate.sentUs - gate.linesUs;  // (about: its lines' time back from the address)
   // (The frame's cost is its work: not the wait for its window.)
   if (began > now) cost_.waitUs = static_cast<uint32_t>(began - now);
@@ -1149,7 +1162,38 @@ bool ListView::scanFrame(bool rows) {
   stageBand_ = false;
   ++frames_;
   if (!moving() && ref_) saveRef();
+  if (keep) {
+    const KineticScroll::Phase after = scroll_.phase();
+    const bool coasts = after == KineticScroll::Phase::Flinging || after == KineticScroll::Phase::Snapping;
+    if (!coasts && !finger) {
+      scan_->lower();  // (this frame was its last: the list rests)
+      return true;
+    }
+    // The row the next frame brings on, before the decoder's turn (nothing
+    // cuts into it here: what it takes is what a row costs); then away to
+    // shortly before the next window opens, the decoder's turn; and the
+    // boost kept for the pass that plans that window's hold (the Ui gives
+    // it back after a pass that drew no such frame:
+    // PanelScan::passEnded()).
+    const int64_t t0 = esp_timer_get_time();
+    renderAhead(0);
+    // (A finger that has caught the list and not moved it yet is read
+    // every pass: its first move is the turn.)
+    if (lf::awayAfter(coasts, finger, grabbed_)) sleepUntil(lf::backAt(lastShowUs_, sync.opensUs(d, holdFor(d))));
+    // (The frame's cost is its own work: not the next one's row, nor the
+    // time away.)
+    cost_.waitUs += static_cast<uint32_t>(esp_timer_get_time() - t0);
+    scan_->keep();
+  }
   return true;
+}
+
+// A pass above the decoder for a finger at rest on the rows: the decoder's
+// turn before it ends, the boost kept (lib/core ListFrames, "a finger that
+// rests": not a list just caught, whose first move is the turn).
+void ListView::restStill() {
+  const int64_t now = esp_timer_get_time();
+  if (listframes::stillAway(grabbed_, lastHoldUs_ ? now - lastHoldUs_ : -1)) sleepUntil(listframes::stillUntil(now));
 }
 
 // What a pass finds, for listframes::choose().
@@ -1189,7 +1233,24 @@ listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) c
 bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   if (!src_ || !slots_) return false;
   scroll_.update(nowMs);
-  const listframes::Choice c = listframes::choose(pass(nowMs, frameDue, wholeRows));
+  const listframes::Pass p = pass(nowMs, frameDue, wholeRows);
+  const listframes::Choice c = listframes::choose(p);
+  bool held = false;  // the pass is above the decoder for a finger
+  if (scan_) {
+    // The loop above the decoder for the whole of a finger's gesture on the
+    // list's rows, a frame in the pass or none; but a band, a frame drawn
+    // whole, a recount's item are drawn below it, whoever holds the boost;
+    // and a boost kept from a coasting list's hold is given back by a pass
+    // that draws nothing (lib/core ListFrames).
+    const bool finger = listframes::fingerHolds(p.scan, p.touch, scan_->keeps());
+    if (listframes::longDraw(c.frame) || (!finger && c.frame == listframes::Frame::None)) {
+      if (scan_->raised()) scan_->lower();
+    } else if (finger) {
+      scan_->raise();
+      scan_->keep();
+      held = true;
+    }
+  }
   railWanted_ = c.railWanted;
   if (c.hideRail) hideRail();
   switch (c.frame) {
@@ -1232,6 +1293,9 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   // finger resting on the A-Z rail it comes up at once, the thumb in the
   // accent, whatever is owed (the items wait for the finger to go).
   if (listframes::showRail(c.owed, touch(), staged(), railWanted_, railUp_, railOffset_)) showRail(drawnOffset_);
+  // Nothing drawn with a finger on the rows (a move on the scan has its own
+  // way out, scanFrame()): the finger rests.
+  if (held) restStill();
   return false;
 }
 

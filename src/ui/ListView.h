@@ -606,6 +606,7 @@ private:
   void drawFrame(int32_t off);
   bool onScan() const;
   bool scanFrame(bool rows);
+  void restStill();
   void prerender(int32_t off);
   uint32_t holdFor(int d) const;
   void noteRowTime(uint32_t us);
