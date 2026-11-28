@@ -335,43 +335,20 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
                                                     inMotion ? offset() : want, height_, changedRow, leadChanged);
   // Every slot is rendered again when next needed (one rendered ahead, off
   // screen, holds the old picture too), but an unchanged lead item's.
-  const bool leadKept = from.leads() > 0 && layout_.leads() > 0 && from.item(0).kind == layout_.item(0).kind &&
-                        !leadChanged && !s.edge;
+  const bool leadKept = liststage::leadKept(from, layout_, leadChanged, s.edge);
   for (int i = 0; i < kSlots; ++i) {
     if (!(leadKept && slots_[i].item == 0)) slots_[i].item = -1;
   }
-  // What a recount before this one still owes stays owed: those positions
-  // show what was there before both. A band owed and not begun owes every
-  // position on screen; else its positions still on screen (one the list
-  // moved off came back from a slot rendered since: as new).
-  const auto onTop = static_cast<uint32_t>(drawnOffset_ / kPitch);
-  const auto onEnd = static_cast<uint32_t>((drawnOffset_ + height_ + kPitch - 1) / kPitch);
-  uint32_t first = s.first, end = s.end;
-  auto owe = [&](uint32_t a, uint32_t b) {
-    a = std::max(a, onTop);
-    b = std::min(b, onEnd);
-    if (a >= b) return;
-    const bool none = first == end;
-    first = none ? a : std::min(first, a);
-    end = none ? b : std::max(end, b);
-  };
-  if (stageBand_) owe(onTop, onEnd);
-  if (stageLeft_ > 0) owe(stageNext_, stageNext_ + stageLeft_);
-  bool leadOwed = stageLead_ || s.lead;
-  // No items now, and the source's empty state (or its body: drawEmpty())
-  // covers the band whole when it is drawn, last: the ground under it
-  // isn't filled a position a pass first, to be drawn over at once.
+  // What a recount before this one still owes stays owed, with what this
+  // one makes stale (liststage::recount()). No items now, and the source's
+  // empty state (or its body: drawEmpty()) covers the band whole when it is
+  // drawn, last: the ground under it isn't filled a position a pass first.
   EmptyState es;
-  if (layout_.itemCount() == 0 && src_->emptyState(es)) {
-    first = end = 0;
-    leadOwed = false;
-  }
-  dropStaging();
-  stageLead_ = leadOwed;
-  stageNext_ = first;
-  stageLeft_ = static_cast<uint8_t>(end - first);  // (positions on screen: 5 at most)
-  stageEmpty_ = layout_.rows() == 0 &&
-                listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow()).kind != listlayout::Empty::None;
+  const bool covered = layout_.itemCount() == 0 && src_->emptyState(es);
+  const bool emptyLine =
+      layout_.rows() == 0 &&
+      listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow()).kind != listlayout::Empty::None;
+  setOwed(liststage::recount(owed(), s, drawnOffset_, height_, covered, emptyLine));
   // The scrollbar or the rail is drawn again once the items are (7.10: "the
   // scrollbar at rest"): still up meanwhile, so the rows keep beside it,
   // and hidden as ever if the list moves.
@@ -727,20 +704,26 @@ bool ListView::stageStep() {
   cost_.from = cost_.to = drawnOffset_;
   bool pushed = false;
   while (!pushed && staged()) {
-    if (stageLead_) {
-      stageLead_ = false;
-      pushed = pushItemInPlace(0);
-      cost_.item = 0;
-    } else if (stageLeft_ > 0) {
-      --stageLeft_;
-      const uint32_t item = stageNext_++;
-      pushed = pushItemInPlace(item);
-      cost_.item = static_cast<uint16_t>(item < FrameCost::kEmptyLine ? item : FrameCost::kEmptyLine - 1);
-    } else {
-      stageEmpty_ = false;
-      drawEmpty();
-      pushed = true;
-      cost_.item = FrameCost::kEmptyLine;
+    // (Taken off what is owed before it is pushed: liststage::take().)
+    liststage::Owed o = owed();
+    const liststage::Step step = liststage::take(o);
+    setOwed(o);
+    switch (step.what) {
+      case liststage::What::Lead:
+        pushed = pushItemInPlace(0);
+        cost_.item = 0;
+        break;
+      case liststage::What::Position:
+        pushed = pushItemInPlace(step.item);
+        cost_.item = static_cast<uint16_t>(step.item < FrameCost::kEmptyLine ? step.item : FrameCost::kEmptyLine - 1);
+        break;
+      case liststage::What::EmptyLine:
+        drawEmpty();
+        pushed = true;
+        cost_.item = FrameCost::kEmptyLine;
+        break;
+      case liststage::What::None:
+        break;
     }
   }
   if (pushed) ++frames_;
@@ -790,12 +773,7 @@ int ListView::drawRailSprite(int32_t off) {
     return -1;
   }
   const int y = 2 + ListLayout::thumbTop(off, maxOff, height_ - 4, kThumbH);
-  const int32_t item = std::max<int32_t>(0, off / kPitch);
-  const ListLayout::Item it = layout_.item(static_cast<uint32_t>(item));
-  const char key[2] = {it.kind == ListLayout::Kind::Row || it.kind == ListLayout::Kind::InlineBar
-                           ? src_->railKey(static_cast<uint32_t>(it.row))
-                           : src_->railKey(0),
-                       0};
+  const char key[2] = {src_->railKey(listband::railRow(layout_, off)), 0};
   s.drawFastVLine(22, 4, height_ - 8, col::DIV);
   const uint16_t thumb = touch_.on == listframes::Touch::Rail ? src_->accent() : col::BTN_HI;
   s.fillRoundRect(11, y, 22, kThumbH, 5, thumb);
@@ -846,15 +824,12 @@ void ListView::scrub(uint32_t ms, int y) {
   if (o != offset()) pacer_.targetChanged(ms);
   scroll_.jumpTo(static_cast<float>(o));
   jumped_ = true;
-  const ListLayout::Item it = layout_.item(static_cast<uint32_t>(o / kPitch));
   // (The letter the thumb shows, drawRailSprite()'s: a lead item or a top
   // bar reads the first row's, so reaching one is no new letter and no
-  // tick: Artists' entry row, Albums' Filters row, the Folders root's bar.)
-  const int key = src_->railKey(it.row >= 0 ? static_cast<uint32_t>(it.row) : 0u);
-  if (key != railKeyShown_) {
-    if (railKeyShown_ >= 0) input_->railTick();  // a tick at each new letter
-    railKeyShown_ = key;
-  }
+  // tick: listband::railRow().)
+  const int key = src_->railKey(listband::railRow(layout_, o));
+  if (listband::letterTicks(railKeyShown_, key)) input_->railTick();  // a tick at each new letter
+  railKeyShown_ = key;
 }
 
 // ---- frames ----
@@ -889,14 +864,9 @@ bool ListView::stagingOnly() const {
 void ListView::startBand(int32_t off) {
   // (Every line on screen is drawn again: a recount's stale items with it.)
   dropStaging();
-  band_ = Band{};
-  band_.spans = vs_->planInPlace(off, band_.span);
-  if (band_.spans <= 0) return;
-  band_.active = true;
-  band_.from = drawnOffset_;
-  band_.off = off;
-  band_.line = band_.span[0].contentY;
-  band_.startUs = micros();
+  band_ = listband::Band{};
+  const int spans = vs_->planInPlace(off, band_.span);
+  if (!listband::begin(band_, spans, drawnOffset_, off, micros())) return;
   drawnOffset_ = off;  // (what the band is becoming)
   jumped_ = false;
   lastDir_ = 0;
@@ -911,41 +881,29 @@ bool ListView::bandStep(bool frameDue) {
   cost_.from = band_.from;
   cost_.to = band_.off;
   const int32_t finger = offset();
-  if (frameDue && touch_.on == listframes::Touch::Rail && rail_ && railWanted_ && railOffset_ != finger) {
+  if (listband::thumbFirst(frameDue, touch(), rail_ != nullptr, railWanted_, railOffset_, finger)) {
     pushRail(finger);
     cost_.rail = true;
   }
   // The rows of the band keep their slots while it is drawn.
   const uint32_t n = layout_.itemCount();
   setKeep(rowslots::shown(band_.off, height_, n));
-  const VScrollMap::Span& span = band_.span[band_.at];
-  const int32_t end = span.contentY + span.h;
-  // Up to the end of this line's item (a row), or of the span.
-  const int32_t c = band_.line;
-  const int32_t itemEnd = c >= 0 ? (c / kPitch + 1) * kPitch : 0;
-  VScrollMap::Span piece;
-  piece.contentY = c;
-  piece.gramY = span.gramY + (c - span.contentY);
-  piece.h = std::min(end, itemEnd) - c;
+  // Up to the end of its line's item (a row), or of the span
+  // (listband::piece()).
+  const VScrollMap::Span piece = listband::piece(band_);
   push(piece, false);
   band_.renders += cost_.renders;
   band_.renderUs += cost_.renderUs;
-  band_.line = c + piece.h;
-  if (band_.line >= end) {
-    if (++band_.at < band_.spans) {
-      band_.line = band_.span[band_.at].contentY;
-    } else {
-      // Done: a band frame, its time from its first row to its last.
-      band_.active = false;
-      cost_.kind = FrameCost::Kind::Band;
-      cost_.renders = band_.renders;
-      cost_.renderUs = band_.renderUs;
-      cost_.bandUs = micros() - band_.startUs;
-      if (n == 0 || emptyUnderLead()) drawEmpty();
-      pacer_.bandDrawn(millis());
-      ++frames_;
-      if (!moving() && ref_) saveRef();
-    }
+  if (listband::drawn(band_, piece)) {
+    // Done: a band frame, its time from its first row to its last.
+    cost_.kind = FrameCost::Kind::Band;
+    cost_.renders = band_.renders;
+    cost_.renderUs = band_.renderUs;
+    cost_.bandUs = micros() - band_.startUs;
+    if (n == 0 || emptyUnderLead()) drawEmpty();
+    pacer_.bandDrawn(millis());
+    ++frames_;
+    if (!moving() && ref_) saveRef();
   }
   return true;
 }
