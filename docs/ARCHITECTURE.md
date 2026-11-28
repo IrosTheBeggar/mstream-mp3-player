@@ -25,7 +25,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  ScanSync  ScrubPacer  RowSlots  ListFrames  RadioLinkNotes   |
               |  ByteStream  QueueModel  QueueText  TrackCatalog              |
               |  TouchCalibration  TouchCheck  TouchRecognizer  ButtonGesture |
-              |  ButtonPolicy  InputEvent  ListTouch                          |
+              |  ButtonPolicy  InputEvent  ListTouch  ListBand  ListStage     |
               |  NavModel  FrameClock  ListLayout  BitSet  TextFit            |
               |  TabBarModel  TrackProgress  JumpIndex  OggPage  OggOpus      |
               |  ThumbCache  ThumbScaler  JpegInfo                            |
@@ -4649,6 +4649,50 @@ Queue, Dance and Output (with its Pair and About pages).
   device in either session. Not sent to the owner's device: a tap and a
   hold on a row (they act). Those rules are the host tests' word, and a
   hand's.
+  **A band's rows, and what a recount owes the glass**, are lib/core's
+  since 2026-11-28 as well (`lib/core/ListBand` and `ListStage`: the
+  fourth step, and the last of the list's own decisions; nothing of what it
+  does changed). `ListView::startBand()` hands the scroll map's plan to
+  `listband::begin()`, and `bandStep()` draws what `piece()` says (from the
+  band's line to the end of that line's row, or of the span: the band's
+  foot, or the GRAM's wrap) and asks `drawn()` whether it was the last;
+  `thumbFirst()` is the rule for the thumb before a row. The rail's letter
+  is one rule where the list read it two ways (`railRow()`: the row at the
+  band's top, a lead item or a top bar reading the first row's;
+  `letterTicks()`: a tick at each new letter, not at the first).
+  `recountStaged()` has what it owes from `liststage::recount()` (what a
+  recount before it still owed stays owed where it is still on screen,
+  joined to what this one makes stale; a band owed and not begun owes
+  every position on screen; a list the source's empty state covers owes no
+  position) and `stageStep()` its order from `take()`: the lead item, the
+  positions top first, the empty line. The staging's five fields stay
+  where ListView had room for them (its size is pinned): `owed()` hands
+  them to the rules and `setOwed()` takes them back.
+  test_list_band (9 cases): a band a row a pass and across the wrap, over
+  the real scroll map; the thumb's rule; the letter; the order a recount
+  is paid in; a recount over one unpaid; the lead item's sprite; then the
+  rules against the code as it was in ListView: 20,000 bands at every
+  address the panel can stand at (115,125 pieces, 19,888 of the bands in
+  two spans), piece for piece, and 200,000 recounts over whatever the ones
+  before left owed, each paid off for a few passes (147,683 items), the
+  fields the same after every step. (Twelve mistakes planted in the rules
+  one at a time were each caught.) ListView 432 B and ui::Ui 9,520 B as
+  before, IRAM, .data and .bss main's; the image is no larger.
+  On the Core2 (2026-11-28): the code before it and this, the touch's
+  comparison's session on each. The two came to the same. The rail's
+  scrub, which is the band a row a pass and the letter: 48 bands in 3.19
+  and 3.18 s (a band 52.7 and 52.8 ms, the thumb drawn 118 and 117 times),
+  7 pictures put in place both times. The stats' hub and a shelf landing,
+  which is the staging: the same items staged in the same order (the hub's
+  four rows; the shelf's tray, its top bar, its rows 1 and 2), 8 pictures
+  both times. The flings and the catches as near as two runs of one build
+  are (68.8 and 68.1 frames a second on Artists; 64.7 and 65.2 with an MP3
+  decoding; the Queue's 69.6 and 68.8). (On Albums the pictures' count
+  moves by one or two from run to run with the covers that arrive: the
+  build before this one gave 24, 16 and 23 in the touch's comparison and
+  23, 13 and 23 here, this one 24, 15 and 22.) main was put back after it,
+  the queue and the resume point as found; no one pressed anything on the
+  device in either session.
   **A row's text goes straight into its sprite** and **the sprites lie in
   the PSRAM's fast half** (below: Text, and "The list's memory"): a row
   renders in 3.0-3.4 ms (5.6 before 0.14.0), and a fling draws in 1-2 ms a
