@@ -419,7 +419,7 @@ The rules that keep it deadlock- and glitch-free:
 | speaker pump | 1 | 3 | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
 | M5.Speaker | 1 | 2 | mixes to 44.1 kHz mono (its input is always 44.1 kHz now); runs only while the amp is on |
 | the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves or a finger is on its A-Z rail), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
-| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`HoldBoost` in ui/ListView: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold; rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
+| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
 
 ### The loop's pass
 
@@ -4239,21 +4239,17 @@ Queue, Dance and Output (with its Pair and About pages).
   `renderAhead()` and `renderNeighbours()` their gates (`look()`,
   `rests()`). test_list_frames has each rule, and then the Core2's loop
   around a list pass by pass with a clock of its own: the real scroll, scan
-  rule and sprites' rules, a model of what a row, a line on the bus and the
-  rest of a pass cost (3 ms, 130 us, 1.2 ms), and one task above the loop
-  that takes the core at a steady pace, as the decoder does (an MP3: 10 ms
-  in every 27; the loop's own work waits for it, its sleep for a window and
-  its hold don't). With the core to itself a fling at the cap is 203 frames
-  at 70.1 a second, none a refresh and a half after the one before, no row
-  rendered in a frame (the Core2: 199-203 frames at 67-69, at most 1 of 140
-  apart, none). Under the decoder it is 58.6 a second, 18 in a hundred
-  apart, 43 ms at the most, and 4 to 10 rows a fling rendered in frames
-  (the Core2: 54-56, 26-30 in a hundred, 37-54 ms, 2 to 10). How it comes
-  about shows there: the decoder's turn falls the moment a hold ends, so
-  the time before the next frame is gone; a row it cut into counts for
-  more (`noteRowTime()`), so the next find no room, until a frame's own
-  render brings the figure down. Those are today's rules' figures, written
-  down as tests for the change that is to move them.
+  rule and sprites' rules, the frame clock and the loop's delay as ui/Ui
+  keeps them, a model of what a row, a line on the bus and the rest of a
+  pass cost (3 ms, 130 us, 1.2 ms), and one task above the loop that runs
+  as the firmware's decoder does (a pass makes an MP3 frame, then rests a
+  tick; with the ring full it rests 10 ms and looks again, so its passes
+  come 20 and 30 ms apart by turns; the loop's own work waits for it, its
+  sleep for a window and its hold don't). With the core to itself a fling
+  at the cap is 203 frames at 70.1 a second, none a refresh and a half
+  after the one before, no row rendered in a frame (the Core2: 199-208
+  frames at 67-70, none of 117-145 apart, a row in a frame once in four
+  flings).
   On the Core2 the build before and the build with the rules in lib/core
   ran one scripted session each (2026-11-27: four flings on Artists, the
   A-Z rail down Albums in 3 s, four flings caught and pulled back, the
@@ -4276,6 +4272,326 @@ Queue, Dance and Output (with its Pair and About pages).
   finger resting on it, mid-scrub (a reload to a list without one): the
   rail alone, wiped and pushed again every pass there, now comes every
   other pass.
+  **A list that moves by itself keeps away between two holds, and stays
+  above the decoder from its waking to the next** (2026-11-27;
+  `listframes::backAt()`, ui/PanelScan's `raise()`, `keep()` and
+  `passEnded()`). Until then the loop was back below the decoder the moment
+  a hold ended, and the pass that plans the next frame (the finger read,
+  the choice, the plan: a millisecond or two of the loop's own work) ran
+  when the decoder let it. A pass of the decoder in that stretch left the
+  plan made after its window: the frame drawn at once, late, or a refresh
+  gone without one. MEASURED on the Core2 with an MP3 decoding
+  (2026-11-27, eight flings): 53-56 frames a second where an idle core
+  gives 67-70, 34-38 in a hundred of a fling's frames late, 21-31 in a
+  hundred a refresh and a half after the one before, 26-43 ms at the
+  worst. The model says the same of a decoder that keeps the core 14 ms a
+  pass (55.4 a second, 38 late, 30 apart, 37 ms). Of the decoder's own 9.4
+  ms a pass (an MP3's 36 % of the core) it says 66.9 a second and 11 late:
+  what the other 4.6 ms are on the Core2 is not known (the pump beside the
+  decoder, the card's reads, or a loop that costs more than the model's).
+  (The model of the slice before put the cost down to the look-ahead
+  finding no time for its row. It stamped a frame's deadline from the
+  hold's end, where ui/Ui stamps it from the pass's start, and its decoder
+  ran at a steady pace. With both put right a frame has a row to render
+  itself 0 to 7 times a fling, as on the Core2, and it is the plan that
+  comes late.)
+  Now, after a coasting list's hold and still above the decoder: the row
+  its next frame brings on is rendered (`renderAhead()`: nothing cuts into
+  it there, so what it took is what a row costs); the loop sleeps to 3 ms
+  (`kBackUs`) before the next refresh's window opens, which is the
+  decoder's turn (`ScanSync::opensUs()` from this frame's own showing: by
+  the scan as read, so a frame drawn late says the same as one in its
+  window); and it keeps the hold's priority through the pass that
+  follows, up to that window's hold. The finger is read in that pass, a
+  moment before the frame it stops; it was read just after the frame
+  before. A boost kept is given back at the end of the first pass that
+  draws no such frame (`passEnded()`, on every way out of `Ui::loop()`),
+  and at once by a pass whose choice is anything but a move on the scan:
+  the loop is never above the decoder for more than one pass without a
+  coasting list's frame (the model's every fling asserts it). `uik0` /
+  `uik1` put a coasting list as before / so, to compare the two on one
+  build. No state added: the flags are bits in the two bytes PanelScan's
+  two bools took (ListView 432 B, ui::Ui 9,520 B, IRAM, .data and .bss as
+  they were).
+  In the model it gives 68.6-69.5 frames a second under a decoder of 9.4,
+  12 and 14 ms a pass, none a refresh and a half after the one before, 3-4
+  in a hundred late (a motion's first frames, as with nothing playing), no
+  row left to a frame; and it costs the decoder: the loop above it 19 in a
+  hundred of a fling's time (25 with a pass of 2 ms; its holds alone were
+  7), a pass of its own stretched to 27-37 ms by the clock, the ring 20 to
+  40 ms less full at its worst moment.
+  MEASURED on the Core2 (2026-11-27, one build, `uik0` and `uik1` by
+  turns, eight flings each with an MP3 decoding in silent test mode;
+  the rule then allowed whenever the governor had nothing to say):
+
+  | A fling, an MP3 decoding | as before (`uik0`) | kept away (`uik1`) |
+  |---|---|---|
+  | Frames a second | 49.0-56.5 (54.6) | 63.7-66.8 (65.5) |
+  | Moves begun late | 389 of 1,104 (35 in a hundred) | 117 of 1,524 (8) |
+  | Frames a refresh and a half after the one before | 199 of 735 (27 in a hundred) | 8 of 1,055 (under 1) |
+  | ... the longest wait | 28-55 ms | 15-28 ms |
+  | Rows a frame rendered itself | 1-9 a fling (37) | 0-2 (9) |
+  | The ring at its lowest | 1,416 ms | 1,271-1,375 ms |
+  | Underruns; the governor | none; normal | none; normal |
+  | The decoder's longest pass, by the clock | 29 ms | 41-83 ms |
+
+  So the plan's lateness was the cost, and the rule takes it away. It took
+  more from the decoder than the model said: a fling's first frames catch
+  up with a fast finger in steps of two rows (11 ms on the bus, rows to
+  render), which leave no time to be away, and the loop was above the
+  decoder for all of it (the model, with the list 130 px behind at the
+  start: 66 ms for the decoder's pass, the Core2 57-83 ms). And with
+  nothing playing, where the rule has nothing to give, a list moving down
+  (whose window at speed is 1.6 ms wide, where one moving up has 3.8)
+  began 26 of 401 frames late for 7 of 282 before it (moving up: 16 of 404
+  for 14 of 404): the loop comes back 3 ms before a window, where it used
+  to be asleep for it long before.
+  **So it is allowed** (`listframes::keepAllowed()`, the Ui's word to
+  `allowKeep()` each pass) only while a track plays and its ring has
+  filled, the scroll governor has nothing to say, and the ring holds its
+  guard (`kKeepRingMs`: 1.2 s of its 1.42 then; 1,050 ms since the sixth
+  session, below) or more: with nothing playing the list is as it was,
+  and what the rule may take from the ring ends above the governor's first
+  step (300 ms above it then, 150 now), so a list never comes to the
+  governor's fewer frames by it.
+  MEASURED so (the second session, 2026-11-27, a build with the lead and
+  a least time away set from the console). With nothing playing `uik1` is
+  `uik0` again (26 of 704 moves late for 26 of 739). With the MP3, four
+  flings a setting: as before 54.6-54.9 frames a second, 35-37 in a
+  hundred late, 28-31 apart; kept away with a lead of 3, 4.5 and 6 ms the
+  same as one another (64.3-64.9 a second, 8 late, under 1 apart, the ring
+  1,265-1,404 ms at its lowest): the lead is not what the last late
+  frames wait on, and it stays 3 ms. Twelve flings one after another, 1.6
+  s apart: 54.0 a second and 33 in a hundred apart as before; 67.1 and 4
+  of 1,272 apart kept away, the ring 1,236 ms at its lowest, no underrun,
+  the governor never out of its normal level.
+  **NOT FIT TO SHIP AS IT STANDS: the catch.** A fling caught by a finger
+  0.4 s in and pulled back (four each way): the frames no longer come a
+  refresh and a half apart (0 of 76 for 24 of 59), but the pass in which
+  the finger lands took 39, 39, 52 and 88 ms under the rule, where none
+  took 35 before it. The boost is given back at the catch (the choice is
+  no longer a move on the scan), and the decoder, 35 to 150 ms of audio
+  behind by then, takes the core until its ring is full again: the list
+  does not follow the finger for that long, at the very moment a quick
+  turn asks it to. What the rule lets the decoder fall behind by is paid
+  back when the loop next needs the core, so it must be next to nothing:
+  a ring guard at 1.2 s keeps the audio safe and not the turn.
+  MEASURED (the third session, 2026-11-28: four flings and five catches a
+  setting, the ring's least level and a least time away set from the
+  console, the catch timed from the finger's landing):
+
+  | An MP3 decoding | A fling: frames a second; apart | The ring at its lowest | The pass the finger lands in ends after (median; most) |
+  |---|---|---|---|
+  | As before (`uik0`), twice | 54.6, 53.6; 28-30 in a hundred | 1,416 ms | 2-3 ms; 15, 23 ms |
+  | Kept away, the ring 1,200 ms | 65.5; under 1 | 1,306-1,399 | 42 ms; 104 ms |
+  | ... 1,364 ms | 64.1; 2 | 1,340-1,399 | 37 ms; 48 ms |
+  | ... 1,390 ms | 63.5; 3.5 | 1,369-1,387 | 26 ms; 33 ms |
+  | ... 1,200 ms, away 1 ms at least | 63.4; 4 | 1,323-1,399 | 31 ms; 44 ms |
+  | ... 1,390 ms, away 1 ms at least | 63.6; 4 | 1,381-1,393 | 23 ms; 25 ms |
+
+  (The first frame after the landing comes 45-55 ms after it either way,
+  as before: the scripted finger takes that long to move past a smear. A
+  quick hand is past it sooner, and waits out the pass.) So the debt can
+  be held to a frame, and the catch's pass to 23 ms: but not to the 2-3
+  ms it takes with no rule, because a decoder that runs in the loop's
+  sleeps always has a pass under way and one waiting when the boost is
+  given back. With no rule the pass is that long one time in three (a
+  decoder's pass under way: 15 and 23 ms at the most); with the rule held
+  short it is that long every time.
+  **So a finger on the list's rows holds the boost too, for the whole of
+  its gesture** (2026-11-28, the owner's call among: ship it held short,
+  this, or leave the list as it was; `listframes::fingerHolds()`,
+  `longDraw()`, `awayAfter()`). `ListView::update()` raises the loop and
+  keeps the boost in every pass with a finger on the rows, a frame in it
+  or none, so nothing is given back at the catch and the decoder is paid
+  in the gaps of the drag: the loop's own delay between two passes, and
+  its time away after each frame under the finger (as after a coasting
+  list's: the finger is then read on the loop's return, a moment before
+  the frame that follows it; a finger that has caught the list and not
+  moved it yet is read every pass, for its first move is the turn). A
+  band or one of its rows, a frame drawn whole, the rail, a recount's item
+  are drawn below the decoder whoever holds the boost (tens of
+  milliseconds some of them), and the next pass takes it again. Not a
+  finger on the rail: its frames are bands. The same guards: a track
+  playing with its ring filled, the governor at its normal level, the ring
+  at its guard or over (which is for the audio alone again: there is no
+  catch to pay at).
+  In the model (a fling caught 0.3 s in by a swipe the other way, 45
+  places, a decoder of 14 ms a pass): from the landing to the first move
+  drawn under the finger 15.4 ms as it was (31 at the most), 20.7 (42)
+  with the boost given back at the catch, 12.8 (18.6) held through it; the
+  flings either side none a refresh and a half apart for 35 in a hundred.
+  And a list dragged 300 px in 0.6 s from rest: 65 in a hundred of its
+  frames a refresh and a half apart as it was (the pass that reads the
+  finger waits for the decoder), none with the finger holding the boost;
+  the decoder's longest pass 27 ms by the clock, the ring 18 ms less full
+  at the worst (34 and 23 before a finger's still passes were away:
+  below).
+  MEASURED on the Core2 (the fourth session, 2026-11-28: one build, `uik0`
+  and `uik1` by turns, two rounds each with an MP3 decoding in silent test
+  mode; the scripted finger rests 30 ms where it lands before it moves,
+  and a catch's times are from its landing):
+
+  | An MP3 decoding | as before (`uik0`) | the whole gesture (`uik1`) |
+  |---|---|---|
+  | Eight flings: frames a second; begun late; a refresh and a half apart | 54.7; 441 of 1,227 (36 in a hundred); 246 of 823 (30) | 65.7; 122 of 1,517 (8); 3 of 1,042 (under 1) |
+  | Twenty catches (ten by a swipe back, ten pulled back slowly): the pass the finger lands in ends after (median; most) | 2.6 ms; 23 ms (8 of the 20 over 5 ms) | 5.4 ms; 6.5 ms |
+  | The ten swipes back: the first frame after the landing (median; most) | 47 ms; 59 ms | 43 ms; 55 ms |
+  | ... the frames of those ten turns: begun late; a refresh and a half apart | 290 of 536 (54 in a hundred); 176 of 419 (42) | 177 of 904 (20); 19 of 634 (3) |
+  | Eight drags of 100 px in 0.7 s, from rest: frames; begun late | 333; 125 (38 in a hundred) | 386; 31 (8) |
+  | Four drags of 120 px in 1.5 s, from rest: frames a drag; begun late | 77-81; 120 of 313 (38 in a hundred) | 97-99; 10 of 392 (3) |
+  | The ring at its lowest | 1,416 ms | 1,259-1,381 ms |
+  | Underruns; the governor | none; normal | none; normal |
+  | The decoder's longest pass, by the clock | 29-30 ms | 66-106 ms |
+
+  Twelve flings 1.6 s apart under `uik1`: 66.6 frames a second, 3 of 1,273
+  a refresh and a half apart, the ring 1,265 ms at its lowest. So nothing
+  is paid at the catch any more: its pass is 4 to 7 ms every time (2 ms and
+  what fits the row a caught list gets in that pass, `Look::Unheld`: not
+  checked by itself), where it was 23 to 104 ms with the boost given back
+  there, and with no rule 2 or 3 ms but 5 to 23 two times in five. The
+  swipe back is drawn no later than it was, a drag has its frame at every
+  refresh, and the flings are as the rule first made them. (The first
+  frame's figure under `uik1` was read after the row rendered behind its
+  hold, 3 ms at the most. Pulled back slowly it was read after the loop's
+  time away too, 55-56 ms for 47, and says nothing: the fifth session's
+  build times the hold itself, from the finger's first move.)
+  **A finger that rests held the decoder off.** In the drags the decoder's
+  longest pass was 57 to 106 ms by the clock (30 as before) and the ring
+  70 to 140 ms less full, though a drag's frames leave the decoder more
+  time than a fling's. The scripted drag is at rest 30 ms where it lands,
+  the 84 to 150 ms it takes to cross the slop, and 150 ms where it ends:
+  passes with a finger on the rows and nothing to draw, the boost held,
+  each ending at once and the next a tick after it. Of that tick the
+  decoder has what the pass left: a tenth of the core here (9.4 ms of work
+  in 79 to 106). No underrun came of it and the ring never neared its
+  guard (the scripted fingers rest no longer than that), but a finger
+  resting a third of a second on the list would bring the ring to 1.2 s,
+  the boost would be given back there and the decoder paid at once: the
+  catch's stall again, under a finger. The model's pass cost 1.2 ms, which
+  leaves the decoder 0.8 ms of each 2: with a pass of 0.9, 1.8 or 1.9 ms
+  it says what the Core2 did (the decoder's pass 93 to 187 ms in the
+  scripted long drag; the ring at its guard within 0.6 s of a finger
+  resting on a list it caught, and the swipe that follows drawn 26 to 48
+  ms after its first move where it takes 4).
+  **So a pass above the decoder for a finger that draws nothing is away 3
+  ms before it ends** (`kStillUs`, `stillUntil()`;
+  `ListView::restStill()`), the boost kept: the decoder has three fifths
+  of the core or more whatever a pass costs, and the finger is read every
+  5 ms. A move that waits for its window (`start()`'s comeBack) is away to
+  3 ms before the window opens, and no longer than a still pass
+  (`comeBackAt()`: a finger that speeds up has a longer step by then,
+  whose window opens sooner). A list just caught is still read every pass,
+  for its first move is the turn: for 50 ms from its last frame
+  (`kTurnUs`, `stillAway()`); rested on longer, its passes are away like
+  any other's. In the model, for a pass of 0.9 to 2.4 ms and a decoder of
+  9.4 or 14 ms: the scripted long drag stretches the decoder's pass to
+  21-34 ms (the ring 1,379 ms or over); a finger 0.6 s at rest on a list
+  it caught never brings the ring to its guard (1,313 ms or over), and the
+  swipe after it is drawn 2 to 3 ms after its first move (9 at the most);
+  the turn is as it was built (12.8 ms, 18.6 at the most).
+  MEASURED on the Core2 (the fifth session, 2026-11-28: the fourth's
+  script on that build, two rounds each way; its `[ui] catch:` line times
+  the first move read after a landing and that move's hold, and a
+  `[ui] keep:` line would say the ring's guard had taken the rule away):
+
+  | An MP3 decoding | as before (`uik0`) | the whole gesture, a still pass away (`uik1`) |
+  |---|---|---|
+  | Eight flings: frames a second; begun late; a refresh and a half apart | 54.7; 432 of 1,226 (35 in a hundred); 249 of 819 (30) | 65.2; 115 of 1,493 (8); 8 of 1,009 (under 1) |
+  | Ten swipes back: the first move's hold begins, from the landing (median; most) | 45.1 ms; 49.7 ms | 35.8 ms; 43.0 ms |
+  | ... that move read, from the landing (median; most) | 32.9 ms; 43.0 ms | 33.2 ms; 35.2 ms |
+  | ... from the read to the hold (median; most) | 4.9 ms; 17.3 ms | 2.1 ms; 8.4 ms |
+  | ... the frames of those ten turns: begun late; a refresh and a half apart | 311 of 652 (48 in a hundred); 183 of 480 (38) | 155 of 721 (21); 17 of 554 (3) |
+  | Ten lists pulled back slowly: the first move's hold begins (median; most) | 47.2 ms; 55.0 ms | 45.3 ms; 52.7 ms |
+  | Twenty catches: the pass the finger lands in ends after (median; most) | 2.3 ms; 15.5 ms (6 of the 20 over 5 ms) | 5.5 ms; 6.3 ms |
+  | Eight drags of 100 px in 0.7 s, from rest: frames a drag; begun late | 37-42; 147 of 315 (47 in a hundred) | 49-52; 29 of 411 (7) |
+  | Four drags of 120 px in 1.5 s, from rest: frames a drag; begun late | 71-78; 132 of 297 (44 in a hundred) | 99-101; 15 of 401 (4) |
+  | ... the ring at its lowest in the drags; the decoder's longest pass there | 1,416 ms; 30 ms | 1,393-1,416 ms; 37-45 ms |
+  | The ring at its lowest, any gesture | 1,416 ms | 1,213 ms (a swipe back) |
+  | The decoder's longest pass, any gesture | 30 ms | 123 ms (a swipe back) |
+  | Underruns; the governor; the guard taking the rule away | none; normal; no rule | none; normal; never |
+
+  (The scripted finger is past the smear 31.4 ms after it lands for a
+  swipe, 41.3 ms pulled slowly: that much of each "from the landing" is
+  its own.) So a finger at rest no longer holds the decoder off: a drag
+  from rest leaves the ring full (1,393 ms or over, where it was 1,277 to
+  1,346) and stretches a decoder's pass to 37-45 ms (57-106), with a frame
+  at every refresh as before. And the turn itself, timed at last: the
+  swipe back is drawn 9 ms sooner than with no rule (7 at the worst), its
+  move read within 4 ms where a decoder's pass kept it 10 ms three times
+  in ten. Twelve flings 1.6 s apart: 66.5 frames a second, 7 of 1,261 a
+  refresh and a half apart, the ring 1,277 ms at its lowest.
+  **What still takes from the decoder is the chase.** A list catching up
+  with a fast swipe moves in steps of two rows, frames back to back with
+  rows to render in them and no time to be away: 66 to 86 ms without the
+  decoder at a fling's start (the fourth and fifth sessions), and up to
+  123 ms at a swipe back, where the rows the other way were not rendered
+  ahead. A fling and a swipe back 0.35 s into it are two chases: the ring
+  was at 1,213 to 1,358 ms at its lowest in those turns (1,259 to 1,364 in
+  the fourth session), lowest where the fling back ran on (1,213 to 1,323
+  in the seven such turns of the two sessions): one turn of twenty came
+  within 13 ms of the guard. NOT MEASURED: two swipes back one after
+  another, which by these figures would reach the guard; and what the
+  guard's taking the rule away in the middle of a gesture does to its
+  frames in this build (the decoder is then owed some 220 ms of audio, 80
+  ms of the core: with the boost given back at a catch, and 35 to 150 ms
+  owed, the pass it fell in took 39 to 104 ms). Left to the owner then:
+  the guard at 1.2 s (`kKeepRingMs`) was about what one quick turn takes.
+  A lower one (the ring is 1.42 s, the governor's first step 900 ms) gives
+  the rule room for two; or the rule could give way by halves below it
+  (a frame every other refresh, the decoder paid between) and not at
+  once.
+  MEASURED on the Core2 (the sixth session, 2026-11-28, the same build:
+  eight double turns, three flings 0.35 s apart each the other way, and
+  six triple turns, four flings 0.25 s apart, a setting; the guard set
+  from the console, `uikr<ms>` on the measuring build):
+
+  | An MP3 decoding | as before (`uik0`) | the rule, the guard 1,200 ms | the rule, the guard 1,050 ms |
+  |---|---|---|---|
+  | Double turns: frames a second; begun late; a refresh and a half apart | 51.7; 641 of 1,482 (43 in a hundred); 368 of 1,015 (36) | 60.9; 263 of 1,779 (15); 29 of 1,231 (2) | 61.4; 261 of 1,825 (14); 32 of 1,262 (3) |
+  | ... the longest wait between two of a fling's frames | 38-49 ms a gesture | 23-28 ms, and 114 ms once | 22-28 ms |
+  | ... the first move's hold after a landing (16 of them: median; most) | 37.2 ms; 67.2 ms | 34.8 ms; 101.4 ms | 34.4 ms; 40.7 ms |
+  | ... the ring at its lowest; the guard taking the rule away | 1,416 ms; no rule | 1,178-1,288 ms; 3 times in the 8 | 1,166-1,277 ms; never |
+  | Triple turns: frames a second; begun late; a refresh and a half apart | 50.9; 471 of 1,066 (44 in a hundred); 244 of 685 (36) | 59.7; 233 of 1,343 (17); 28 of 898 (3) | 59.2; 262 of 1,351 (19); 39 of 897 (4) |
+  | ... the first move's hold after a landing (18: median; most) | 42.0 ms; 48.7 ms | 34.4 ms; 38.7 ms | 36.5 ms; 40.9 ms |
+  | ... the ring at its lowest; the guard taking the rule away | 1,416 ms; no rule | 1,230-1,294 ms; never | 1,166-1,300 ms; never |
+  | Underruns; the governor | none; normal | none; normal | none; normal |
+  | The decoder's longest pass | 30-31 ms | 108-136 ms | 95-161 ms |
+
+  So two swipes back do reach the guard at 1.2 s, three times in eight,
+  and what its taking the rule away costs is a stall: a turn's first move
+  drawn 101 ms after its landing where it takes 34 (read 30 ms late, held
+  40 ms after that), a pass of 78 ms that drew nothing, two of a fling's
+  frames 114 ms apart. That is twice the longest wait the list has with no
+  rule (51 ms; 67 for a turn), at the moment a quick scroll back and forth
+  is at its busiest. With the guard at 1,050 ms the same gestures never
+  reached it: the ring was 1,166 ms at its lowest (twice in the fourteen),
+  the frames those of a single turn, no wait over 28 ms. NOT MEASURED: a
+  longer run of swipes back and forth than four; and none of the six
+  sessions played over Bluetooth (the speaker's path, in silent test
+  mode).
+  **So the guard is 1,050 ms** (`kKeepRingMs`; the owner's call,
+  2026-11-28: it is the floor of the audio's ring while a list is flung
+  about, 150 ms above the governor's first step). What reaches it still
+  stalls as measured at 1.2 s: giving way by halves below it, a frame
+  every other refresh and the decoder paid between, is not built. The
+  measuring code (`uikr<ms>`, the `[ui] catch:` and `[ui] keep:` lines)
+  is not in the tree.
+  RUN on the Core2 so (the seventh session, 2026-11-28: that build, the
+  guard its constant, the rule on by itself against `uik0`, an MP3
+  decoding in silent test mode):
+
+  | An MP3 decoding | as before (`uik0`) | the rule as built |
+  |---|---|---|
+  | Four flings: frames a second; begun late; a refresh and a half apart | 55.5; 180 of 518 (35 in a hundred); 96 of 353 (27) | 65.2; 50 of 705 (7); 4 of 471 (under 1) |
+  | Double turns (four; eight): frames a second; begun late; apart | 52.6; 308 of 755 (41 in a hundred); 159 of 512 (31) | 62.1; 252 of 1,845 (14); 26 of 1,289 (2) |
+  | ... the longest wait between two of a fling's frames | 35-43 ms a gesture | 21-28 ms |
+  | ... the ring at its lowest | 1,416 ms | 1,201-1,271 ms: the guard never reached |
+  | Four drags of 100 px in 0.7 s: frames a drag; begun late | 39-43; 64 of 165 (39 in a hundred) | 49-51; 18 of 202 (9) |
+  | Two drags of 120 px in 1.5 s: frames a drag; begun late | 75-81; 59 of 156 (38 in a hundred) | 100-101; 7 of 201 (3) |
+  | ... the ring at its lowest in the drags | 1,416 ms | 1,387-1,410 ms |
+  | The decoder's longest pass: flings; turns; drags | 30 ms | 41; 118; 46-48 ms |
+  | Underruns; the governor | none; normal | none; normal |
   **A row's text goes straight into its sprite** and **the sprites lie in
   the PSRAM's fast half** (below: Text, and "The list's memory"): a row
   renders in 3.0-3.4 ms (5.6 before 0.14.0), and a fling draws in 1-2 ms a
@@ -5291,6 +5607,9 @@ Queue, Dance and Output (with its Pair and About pages).
   went at once under a moving list, how many of the others the scan came
   on the written line of, how many something cut into; `uiw0` / `uiw1`
   puts them as they were before / whole, to compare the two),
+  `uik0` / `uik1` puts a list that moves by itself, or under a finger, as
+  it was before / away between two holds and above the decoder to the next
+  (`uik` says which),
   `uif<ms>` sets the frame clock's period, `uiB` times the list shown (a
   row sprite's fill, a row's render, the band in place, a move), `uiBv`
   checks the sprites' fast text against M5GFX's and `uiBf0` / `uiBf1`
