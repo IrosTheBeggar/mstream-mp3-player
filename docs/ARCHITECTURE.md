@@ -25,7 +25,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  ScanSync  ScrubPacer  RowSlots  ListFrames  RadioLinkNotes   |
               |  ByteStream  QueueModel  QueueText  TrackCatalog              |
               |  TouchCalibration  TouchCheck  TouchRecognizer  ButtonGesture |
-              |  ButtonPolicy  InputEvent                                     |
+              |  ButtonPolicy  InputEvent  ListTouch                          |
               |  NavModel  FrameClock  ListLayout  BitSet  TextFit            |
               |  TabBarModel  TrackProgress  JumpIndex  OggPage  OggOpus      |
               |  ThumbCache  ThumbScaler  JpegInfo                            |
@@ -4592,6 +4592,63 @@ Queue, Dance and Output (with its Pair and About pages).
   | ... the ring at its lowest in the drags | 1,416 ms | 1,387-1,410 ms |
   | The decoder's longest pass: flings; turns; drags | 30 ms | 41; 118; 46-48 ms |
   | Underruns; the governor | none; normal | none; normal |
+  **What a finger does to a list** is `lib/core/ListTouch`'s since
+  2026-11-28 (the third step of moving the list's decisions where a host
+  test can hold them; nothing of what it does changed). `ListView` holds a
+  `listtouch::State` (what is drawn pressed and its button, the item under
+  a Down on a still list, where the finger is, whether it moved the list
+  or caught it moving) and `onEvent()` hands each of the glass's events to
+  `listtouch::onEvent()` with the layout, the scroll and a `Host` of the
+  list's own (`ListView::TouchHost`): what the list and its source say (the
+  item under the finger, whether a row can be pressed, is inert or has a
+  hold, a bar's buttons, the empty state's), what the list draws (an item
+  forgotten and pushed where it shows, the empty state, the rail up and at
+  rest) and what the source does (a tap, a bar's action, a hold). The
+  rules are the ones `onEvent()`, `setPressed()`, `tapItem()` and
+  `buttonAt()` had, in their order: a Down on the A-Z rail scrubs, and its
+  tap opens the jump grid; one that stops a moving list takes hold of it
+  and is on nothing; one on a list standing still presses what is under it
+  (a row whole, a bar's button, the source's own row), unless that is a
+  divider or an inert row; a drag lifts the press and moves the list; a
+  tap acts on what was pressed, the lead row's press lifted unpushed; a
+  hold acts on a row that has one; a list with nothing in it has its empty
+  state's buttons. A recount's rule for a press under it went with them
+  (`pressKept()`, `recounted()`).
+  test_list_touch (16 cases) has each rule on a list of the test's own (the
+  real layout and scroll, a source that says what each row is, a record of
+  what the rules had it do), and then the rules against the code as it was
+  in ListView, line for line: 120,000 events on 400 lists of every shape,
+  the glass's events in orders a finger gives and orders it never does,
+  the list flung, its frame behind, its page changing under a tap; the
+  same 30,320 things done in the same order, the same touch and the same
+  scroll after every event. (Nine mistakes planted in the rules one at a
+  time were each caught.) No state added: the touch's eight fields are the
+  State's (24 bytes; with the three bools beside it the 28 they took),
+  ListView 432 B and ui::Ui 9,520 B as before, IRAM, .data and .bss
+  main's; the image is 1.5 KB larger (the host's table of calls).
+  On the Core2 (2026-11-28): the code before it and this, one scripted
+  session each in silent test mode, no row tapped, nothing in it moving
+  the player's place: four flings on Artists, the A-Z rail down Albums in
+  3 s, four flings caught and pulled back, the bench, the flings and the
+  catches again with an MP3 decoding, the stats' hub and two of its pages
+  landing, the Queue's flings. The two came to the same, as near as two
+  runs of one build do: the flings at 67.8-68.5 and 67.5-68.3 frames a
+  second (none of their 563 and 582 frames a refresh and a half apart),
+  the rail's scrub 48 bands in 3.18 s both times (the thumb drawn 116 and
+  121 times), the flings pulled back at 51.0-53.3 and 51.3-53.9; with the
+  MP3 65.6 and 65.4 a second (1 of 500 and 4 of 502 apart), pulled back
+  48.0 and 48.3; the Queue's fling 70.0 and 69.7. And the pictures put in
+  place, which is where a press shows and lifts (`uiw`'s count after each
+  phase): 8 for the four flings on Artists both times (four presses, each
+  lifted at once as its drag began), 7 in the scrub, 24 in the catches, 8
+  in the stats' pages, 4 in the Queue's two flings, the same; with the MP3
+  15 and 16, then 22 and 23: the lifts the same four, the one more a
+  cover's (with a decoder running the lists come to rest elsewhere: 64
+  covers stored over the session for 68). main was put back after it, the
+  queue and the resume point as found; no one pressed anything on the
+  device in either session. Not sent to the owner's device: a tap and a
+  hold on a row (they act). Those rules are the host tests' word, and a
+  hand's.
   **A row's text goes straight into its sprite** and **the sprites lie in
   the PSRAM's fast half** (below: Text, and "The list's memory"): a row
   renders in 3.0-3.4 ms (5.6 before 0.14.0), and a fling draws in 1-2 ms a
