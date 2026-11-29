@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include "ListFrames.h"
 #include "ScanSync.h"
 #include "ui/LcdLock.h"
 
@@ -38,27 +39,10 @@ namespace ui {
 // audio decoder (2, on this core too), level with the speaker's pump.
 constexpr UBaseType_t kHoldPriority = 3;
 
-// The loop task above the decoder while a frame waits out the last of its
-// window and holds the bus (a millisecond or two, then 4 ms at a fling's
-// top speed, 12 at the most): an MP3's decoder runs some 10 ms at a time,
-// and a pass of it across a window made every other frame miss its
-// refresh, one across a hold sent the address late (a tear). It has 1.4 s
-// of audio buffered and every moment between the holds; rendering stays
-// below it.
-class HoldBoost {
-public:
-  HoldBoost() : was_(uxTaskPriorityGet(nullptr)) {
-    if (was_ < kHoldPriority) vTaskPrioritySet(nullptr, kHoldPriority);
-  }
-  ~HoldBoost() {
-    if (was_ < kHoldPriority) vTaskPrioritySet(nullptr, was_);
-  }
-  HoldBoost(const HoldBoost&) = delete;
-  HoldBoost& operator=(const HoldBoost&) = delete;
-
-private:
-  UBaseType_t was_;
-};
+// (The loop task goes there by PanelScan::raise(), below: for a list's
+// frame, and a list that moves by itself or has a finger on its rows stays
+// there to its next one. A picture put in place raises it for its own hold:
+// Whole.)
 
 // The calling task asleep until `atUs` (esp_timer_get_time()), to a tenth
 // of a millisecond: a one-shot timer wakes it (a tick's sleep would end up
@@ -98,16 +82,55 @@ public:
   };
   WholeStats takeWhole();
 
+  // ---- the loop above the decoder: a list's hold, and from one to the next ----
+  // raise(): the loop task above the audio decoder while a list's frame
+  // waits out the last of its window and holds the bus (a millisecond or
+  // two, then 4 ms at a fling's top speed, 12 at the most): an MP3's decoder
+  // runs some 10 ms at a time, and a pass of it across a window made every
+  // other frame miss its refresh, one across a hold sent the address late
+  // (a tear). lower(): back where it was. The decoder has 1.4 s of audio
+  // buffered and the time between the holds.
+  //
+  // A list that moves by itself keeps it past the hold (lib/core ListFrames,
+  // "between two holds"): keep(), for the pass after it, the list asleep
+  // meanwhile. So does every pass with a finger on the list's rows ("the
+  // whole of a finger's gesture"; one that draws nothing is away a moment
+  // before it ends, the decoder's turn). passEnded(), at every pass's end: a
+  // boost the pass before kept and this one did not keep again is given
+  // back, so the loop is never above the decoder for more than one pass
+  // that kept nothing.
+  //
+  // keeps(): on (the default; console uik0 / uik1 to compare the two) and
+  // allowed in this pass (allowKeep(): the Ui's word that the audio is not
+  // short of time, the scroll governor at its normal level).
+  void setKeep(bool on) { keepOn_ = on; }
+  bool keepOn() const { return keepOn_; }
+  void allowKeep(bool ok) { keepOk_ = ok; }
+  bool keeps() const { return keepOn_ && keepOk_; }
+  void raise();
+  void lower();
+  void keep() { kept_ = listframes::kKeptNow; }
+  void passEnded();
+  bool raised() const { return raised_; }
+
+  PanelScan() : ok_(0), wholeOn_(1), keepOn_(1), keepOk_(0), kept_(0), raised_(0) {}
+
 private:
   friend class Whole;
   void noteWhole(bool atOnce, bool met, bool cut);
 
   ScanSync sync_;
-  bool ok_ = false;
-  bool wholeOn_ = true;
+  // (Bits and bytes: this object is ui::Ui's, whose size is pinned. The two
+  // flags were a byte each; the kept boost's state lives in what they left.)
+  uint8_t ok_ : 1;
+  uint8_t wholeOn_ : 1;
+  uint8_t keepOn_ : 1;
+  uint8_t keepOk_ : 1;
+  uint8_t kept_ : 2;    // listframes::kKeptNow, kKeptBefore, kKeptNot
+  uint8_t raised_ : 1;  // the loop is above the decoder by raise()
+  uint8_t was_ = 0;     // ... and the priority it had
   // The calibration's, for the report (a byte each: 240 samples at most,
-  // a handful of wraps. They were 32 bits, and the counts below take the
-  // bytes: this object is ui::Ui's, whose size is pinned).
+  // a handful of wraps).
   uint8_t samples_ = 0;
   uint8_t wraps_ = 0;
   WholeStats whole_;
@@ -127,8 +150,8 @@ private:
 //     times, 4.6 ms at the worst for a list row, 5.8 for the tallest
 //     picture there is), so no refresh shows it half old, half new;
 //   - written in one bus hold, the loop task above the audio decoder for
-//     it (HoldBoost, as a list's moves): a decoder pass of 10 ms across
-//     the push left it half written for that long.
+//     it (as for a list's moves): a decoder pass of 10 ms across the push
+//     left it half written for that long.
 // Before, each such push went out when its caller got to it, in holds of
 // its own, at the loop's priority.
 //

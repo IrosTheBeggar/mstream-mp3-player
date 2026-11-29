@@ -1586,6 +1586,14 @@ static constexpr uint32_t kSlowPassUs = 35000;
 
 void Ui::loop(uint32_t nowMs) {
   nowMs_ = nowMs;
+  // A list that moves by itself, or under a finger on its rows, keeps the
+  // loop above the decoder from a hold to the next (ui/PanelScan: keep()):
+  // given back at the end of the first pass that keeps it no more,
+  // whichever way that pass ends.
+  struct PassEnd {
+    PanelScan& scan;
+    ~PassEnd() { scan.passEnded(); }
+  } passEnd{scan_};
   if (!started_ || suspended_) return;
   const uint32_t passT0 = micros();
   uint32_t snapshotUs = 0, tabUs = 0, pageUs = 0, statusUs = 0, thumbsUs = 0;
@@ -1810,6 +1818,9 @@ void Ui::loop(uint32_t nowMs) {
 
   // The page: redraws what changed, and animation frames on the cadence.
   budget_ = governor_.update(nowMs, state_.ringMs, state_.underruns, state_.ringMatters);
+  // (... only while a track plays, the governor has nothing to say and the
+  // ring holds its guard or more: listframes::keepAllowed().)
+  scan_.allowKeep(listframes::keepAllowed(budget_.level == ScrollGovernor::Level::Normal, state_.ringMatters, state_.ringMs));
   // (A list's frames have their own period; another page's animation, Now
   // Playing's scrub, keeps the governor's 30 a second.)
   clock_.setPeriod(budget_.level == ScrollGovernor::Level::Normal && list_.attached() ? listFrameMs() : budget_.frameMs);
@@ -3112,6 +3123,23 @@ void Ui::command(const char* a) {
                   (unsigned)w.pictures, (unsigned)w.atOnce, (unsigned)(w.pictures - w.atOnce), (unsigned)w.met,
                   (unsigned)w.cut);
     return;
+  } else if (a[0] == 'k') {
+    // uik0 / uik1: a list that moves, by itself or under a finger, as
+    // before (its passes below the decoder between two holds) / away after
+    // its hold and above the decoder from its waking to the next, for the
+    // whole of a finger's gesture too (lib/core ListFrames, "between two
+    // holds" and "the whole of a finger's gesture"), to compare the two.
+    if (a[1] == '0' || a[1] == '1') scan_.setKeep(a[1] == '1');
+    if (!scan_.ok()) {
+      Serial.println("[ui] a moving list between two holds: as it comes (the scan can't be read)");
+    } else if (scan_.keepOn()) {
+      Serial.printf("[ui] a moving list between two holds: away after its hold, then above the decoder to the next, and for the "
+                    "whole of a finger's gesture (while a track plays and its ring holds %lu ms or more)\n",
+                    (unsigned long)listframes::kKeepRingMs);
+    } else {
+      Serial.println("[ui] a moving list between two holds: as before (uik0): its passes below the decoder");
+    }
+    return;
   } else if (a[0] == 'f') {
     // uif<ms>: the frame clock's period for a moving list (uif: as it is by itself).
     forcedFrameMs_ = static_cast<uint32_t>(atoi(a + 1));
@@ -3154,7 +3182,8 @@ void Ui::command(const char* a) {
                    "card's); uit/uih/uis/uid/uip a scripted finger; uiM the Albums list's mood filter (uiMa<hex> set "
                    "it, uiMa0 clear it, uiMe the editor); uiv the panel's scan and the list's frames (uiv0 / uiv1 "
                    "ignore / follow it, uiv! time it again), uif<ms> the frame clock's period; uiw the pictures put in "
-                   "place (uiw0 / uiw1 as before / whole on the scan); uiB the list's bench, "
+                   "place (uiw0 / uiw1 as before / whole on the scan); uik0 / uik1 a moving list's passes below the decoder "
+                   "as before / above it between two holds and under a finger; uiB the list's bench, "
                    "uiBv the sprites' text checked against M5GFX's, uiBf0 / uiBf1 their fast text off / on; uiS the "
                    "listening stats' pages (no wake: a dark screen stays dark), uiSh their hub (as the entry row's "
                    "tap; the push's ms), uiS<shelf>[w] a shelf over it (0-4: Most played, its window w 0-2, New "

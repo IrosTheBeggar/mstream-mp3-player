@@ -248,6 +248,34 @@ void test_a_window_just_closed_is_still_planned_when_late_is_allowed() {
 // A step too big for its hold to fit behind the scan (the full 84 lines
 // down the list): the address still lands outside the band; only the
 // strip's first rows show a refresh early.
+// opensUs(): where in a refresh a move's window opens, from the band's first
+// row. It is plan()'s earliest start for a refresh whose band begins as the
+// scan is read, for a move either way and every size; and from any other
+// reading whose window is still ahead, the same moment (a frame shown at
+// `showsUs`: the next refresh's window opens at showsUs + opensUs()).
+void test_where_in_a_refresh_a_window_opens() {
+  const ScanSync s = sync();
+  for (int d : {1, 5, 20, 28, 42, 84, -1, -20, -28, -42, -84}) {
+    const uint32_t hold = holdFor(d);
+    const ScanSync::Window w = s.plan(kTop + kFirstRow, d, hold);  // (its own refresh's window is over: the next one's)
+    TEST_ASSERT_FALSE(w.late);
+    TEST_ASSERT_EQUAL_INT32(static_cast<int32_t>(kFrameUs), w.showsUs);
+    TEST_ASSERT_EQUAL_INT32(w.earliestUs, s.opensUs(d, hold));
+    TEST_ASSERT_TRUE(s.opensUs(d, hold) >= 0 && s.opensUs(d, hold) <= static_cast<int32_t>(kFrameUs));
+    for (int line = 0; line < kLines; line += 7) {
+      const ScanSync::Window at = s.plan(line, d, hold);
+      if (at.earliestUs == 0) continue;  // (open already: its start is now)
+      TEST_ASSERT_EQUAL_INT32(at.showsUs - static_cast<int32_t>(kFrameUs) + s.opensUs(d, hold), at.earliestUs);
+    }
+  }
+  // A shorter hold's window opens later (its address waits for the scan to
+  // leave the band): 9.4 ms into the refresh for a line or two, 5.7 ms for
+  // 28 lines.
+  TEST_ASSERT_TRUE(s.opensUs(1, holdFor(1)) > s.opensUs(28, holdFor(28)));
+  TEST_ASSERT_INT32_WITHIN(300, 9400, s.opensUs(1, holdFor(1)));
+  TEST_ASSERT_INT32_WITHIN(300, 5700, s.opensUs(28, holdFor(28)));
+}
+
 void test_a_step_too_big_keeps_the_address_on_time() {
   const ScanSync s = sync();
   for (int scan = 0; scan < kLines; scan += 5) {
@@ -528,6 +556,7 @@ int main(int, char**) {
   RUN_TEST(test_a_shorter_hold_waits_for_the_scan_to_leave_the_band);
   RUN_TEST(test_a_missed_window_is_the_next_refresh);
   RUN_TEST(test_a_window_just_closed_is_still_planned_when_late_is_allowed);
+  RUN_TEST(test_where_in_a_refresh_a_window_opens);
   RUN_TEST(test_a_step_too_big_keeps_the_address_on_time);
   RUN_TEST(test_rows_a_list_row_is_slower_than_the_scan);
   RUN_TEST(test_rows_a_cover_is_quicker_than_the_scan);

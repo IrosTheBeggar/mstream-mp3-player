@@ -12,8 +12,7 @@ int32_t ScanSync::untilBand(int scanLine) const {
   return lineTime(ahead);
 }
 
-ScanSync::Window ScanSync::plan(int scanLine, int d, uint32_t holdUs, uint32_t lateUs) const {
-  Window w;
+ScanSync::Span ScanSync::span(int d, uint32_t holdUs) const {
   const int n = d < 0 ? -d : d;
   const int32_t frame = static_cast<int32_t>(panel_.frameUs);
   const int32_t hold = static_cast<int32_t>(holdUs);
@@ -28,24 +27,35 @@ ScanSync::Window ScanSync::plan(int scanLine, int d, uint32_t holdUs, uint32_t l
   const int stripFirst = d > 0 ? 0 : height_ - n;
   const int32_t behind = lineTime(stripFirst + config_.enterLines + std::max<int32_t>(0, n - holdLines));
   const int32_t left = lineTime(height_ + config_.leaveLines) - hold;
-  int32_t earliest = std::max(behind, left);
-  const int32_t latest = frame - lineTime(config_.exitLines) - hold;
-  w.clean = earliest <= latest;
-  if (!w.clean) earliest = latest;  // the address on time: the strip's first rows show early
+  Span s;
+  s.earliest = std::max(behind, left);
+  s.latest = frame - lineTime(config_.exitLines) - hold;
+  s.clean = s.earliest <= s.latest;
+  if (!s.clean) s.earliest = s.latest;  // the address on time: the strip's first rows show early
+  return s;
+}
+
+int32_t ScanSync::opensUs(int d, uint32_t holdUs) const { return span(d, holdUs).earliest; }
+
+ScanSync::Window ScanSync::plan(int scanLine, int d, uint32_t holdUs, uint32_t lateUs) const {
+  Window w;
+  const int32_t frame = static_cast<int32_t>(panel_.frameUs);
+  const Span s = span(d, holdUs);
+  w.clean = s.clean;
   // The first refresh whose window isn't over: its band's first row is
   // `ahead` from now, the one before it a frame earlier.
   const int32_t ahead = untilBand(scanLine);
   int32_t base = ahead - frame;  // the refresh under way (or just done)
-  if (base + latest < 0) {
+  if (base + s.latest < 0) {
     // Its window is over: late within `lateUs`, else the next refresh's.
-    if (base + latest + static_cast<int64_t>(lateUs) < 0) {
+    if (base + s.latest + static_cast<int64_t>(lateUs) < 0) {
       base += frame;
     } else {
       w.late = true;
     }
   }
-  w.earliestUs = std::max<int32_t>(0, base + earliest);
-  w.latestUs = std::max<int32_t>(0, base + latest);
+  w.earliestUs = std::max<int32_t>(0, base + s.earliest);
+  w.latestUs = std::max<int32_t>(0, base + s.latest);
   w.addressUs = base + lineTime(height_ + config_.leaveLines);
   w.showsUs = base + frame;
   return w;
