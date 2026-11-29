@@ -1004,6 +1004,9 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       frames is for, and when the loop keeps above the audio
                       decoder from one hold to the next (a list that moves by
                       itself, a finger on its rows, a track playing)
+  ListTouch           What a finger does to a list: a press on what is under
+                      it, a list caught while it moves, a drag, a tap and a
+                      hold, the A-Z rail, the empty state's buttons
   RefillPacer         The decoder's gentle refill after a track start (on)
   BtControl           Bluetooth decisions: media stream (StreamControl), volume
                       (AbsVolumePolicy, GainRamp), reconnect (ReconnectPlanner)
