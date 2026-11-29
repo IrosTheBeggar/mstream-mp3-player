@@ -1007,6 +1007,9 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
   ListTouch           What a finger does to a list: a press on what is under
                       it, a list caught while it moves, a drag, a tap and a
                       hold, the A-Z rail, the empty state's buttons
+  ListBand, ListStage A list's band drawn in place a row a pass (a scrub's
+                      jump) and the rail's letter; what a recount of the
+                      rows still owes the glass, and the order it is paid in
   RefillPacer         The decoder's gentle refill after a track start (on)
   BtControl           Bluetooth decisions: media stream (StreamControl), volume
                       (AbsVolumePolicy, GainRamp), reconnect (ReconnectPlanner)

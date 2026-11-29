@@ -8,7 +8,9 @@
 
 #include "InputEvent.h"
 #include "KineticScroll.h"
+#include "ListBand.h"
 #include "ListFrames.h"
+#include "ListStage.h"
 #include "ListTouch.h"
 #include "ListLayout.h"
 #include "NavModel.h"
@@ -588,7 +590,25 @@ private:
   // a piece can go where it shows.
   bool inPlace() const;
   // A recount's stale items are owed (recountStaged()).
-  bool staged() const { return stageLead_ || stageLeft_ > 0 || stageEmpty_; }
+  bool staged() const { return liststage::staged(owed()); }
+  // What a recount owes, for lib/core's rules (ListStage), and back: its
+  // bytes are where ListView had room for them (below).
+  liststage::Owed owed() const {
+    liststage::Owed o;
+    o.lead = stageLead_;
+    o.next = stageNext_;
+    o.left = stageLeft_;
+    o.empty = stageEmpty_;
+    o.band = stageBand_;
+    return o;
+  }
+  void setOwed(const liststage::Owed& o) {
+    stageLead_ = o.lead;
+    stageNext_ = o.next;
+    stageLeft_ = o.left;
+    stageEmpty_ = o.empty;
+    stageBand_ = o.band;
+  }
   void dropStaging();
   bool stageStep();
   void setEdge();
@@ -657,15 +677,9 @@ private:
   uint8_t stageLeft_ = 0;
   int32_t railOffset_ = -1;  // the offset the rail on screen was drawn for (-1: not up, or drawn again at rest)
   int railY_ = -1;           // the A-Z thumb's top row in the rail on screen (-1: none, or the scrollbar)
-  // A scrub's band drawn a row a pass (bandStep()): what is left of it.
-  struct Band {
-    bool active = false;
-    int32_t from = 0, off = 0;
-    VScrollMap::Span span[VScrollMap::kMaxSpans];
-    int spans = 0, at = 0;
-    int32_t line = 0;  // the next content line
-    uint32_t startUs = 0, renders = 0, renderUs = 0;
-  } band_;
+  // A scrub's band drawn a row a pass (bandStep()): what is left of it
+  // (lib/core ListBand).
+  listband::Band band_;
   int railKeyShown_ = -1;    // the scrub's last letter (a tick at each new one)
   ScrubPacer pacer_;         // a scrub: when the band follows the finger
   // The finger on the list, from its Down to its lift (lib/core ListTouch:
