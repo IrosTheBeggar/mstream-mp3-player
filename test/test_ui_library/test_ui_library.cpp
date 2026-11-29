@@ -33,6 +33,7 @@
 #include "IdlePolicy.h"
 #include "JumpIndex.h"
 #include "LibraryIndex.h"
+#include "LibrarySearch.h"
 #include "LibrarySynth.h"
 #include "LibraryText.h"
 #include "ListLayout.h"
@@ -42,6 +43,7 @@
 #include "QueueView.h"
 #include "RateConverter.h"
 #include "ScreenPower.h"
+#include "SearchLayout.h"
 #include "SeekBar.h"
 #include "SheetLayout.h"
 #include "SleepTimer.h"
@@ -79,6 +81,8 @@ std::string lineOf(S id, int k) {
 constexpr uistr::Lang kAllLangs[] = {uistr::Lang::En, uistr::Lang::De, uistr::Lang::Es, uistr::Lang::Fr,
                                      uistr::Lang::It, uistr::Lang::Ja, uistr::Lang::Pl, uistr::Lang::Pt,
                                      uistr::Lang::Ru, uistr::Lang::Zh};
+// The Library root's segments in their order (LibraryPage's kSegments).
+constexpr S kRootSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
 }  // namespace
 
 void setUp() { uistr::setLang(uistr::Lang::En); }  // (a test that changes it may fail half-way)
@@ -309,6 +313,205 @@ void test_jump_grid_cells() {
   TEST_ASSERT_EQUAL_INT(-1, jump::cellAt(5, 100, 6, 74, 44, 41));
   TEST_ASSERT_EQUAL_INT(-1, jump::cellAt(100, 238, 6, 74, 44, 41));
   TEST_ASSERT_EQUAL_INT(-1, jump::cellAt(314, 100, 6, 74, 44, 41));
+}
+
+// ---- the Library's search (lib/core SearchLayout) ----
+
+namespace {
+// What a panel reads for a finger at true x: the lab's uncorrected (it
+// reads right: TouchCalibration::labFitX(), saturating at 0 and at 319,
+// the edge's flag there) or a true one.
+struct Reading {
+  int x;
+  bool edge;
+};
+Reading labReading(int x) {
+  const long r = std::lround(TouchCalibration::labFitX().unmap(static_cast<float>(x)));
+  return r >= 319 ? Reading{319, true} : r <= 0 ? Reading{0, false} : Reading{static_cast<int>(r), false};
+}
+Reading trueReading(int x) { return Reading{x, x >= 319}; }
+}  // namespace
+
+// The letter grid's keys are the jump grid's (JumpGrid: 44 x 41 cells from
+// (6, 74), a 40 x 37 key 2 px in, radius 8): 'A'-'Z', the space, delete,
+// whose live bits are librarysearch's.
+void test_search_keys_are_the_jump_grids() {
+  namespace sl = searchlayout;
+  TEST_ASSERT_EQUAL_INT(28, sl::kKeys);
+  TEST_ASSERT_EQUAL_INT(jump::kGridCells, sl::kKeys);
+  for (int c = 0; c < sl::kKeys; ++c) {
+    TEST_ASSERT_EQUAL_INT(6 + 44 * (c % 7) + 2, sl::keyX(c));
+    TEST_ASSERT_EQUAL_INT(74 + 41 * (c / 7) + 2, sl::keyY(c));
+  }
+  TEST_ASSERT_EQUAL_INT(40, sl::kKeyW);
+  TEST_ASSERT_EQUAL_INT(37, sl::kKeyH);
+  TEST_ASSERT_EQUAL_INT(8, sl::kKeyR);
+  // The last row ends 4 px above the screen's bottom; the first starts 4 px under the header's rule.
+  TEST_ASSERT_EQUAL_INT(sl::kScreenH - 4, sl::keyY(sl::kKeys - 1) + sl::kKeyH);
+  TEST_ASSERT_EQUAL_INT(76, sl::keyY(0));
+  TEST_ASSERT_EQUAL_INT(312, sl::keyX(6) + sl::kKeyW);
+  for (int c = 0; c < 26; ++c) {
+    TEST_ASSERT_EQUAL_CHAR('a' + c, sl::keyChar(c));
+    TEST_ASSERT_EQUAL_INT(c, sl::keyOf(static_cast<char>('a' + c)));
+  }
+  TEST_ASSERT_EQUAL_CHAR(' ', sl::keyChar(sl::kSpaceKey));
+  TEST_ASSERT_EQUAL_INT(sl::kSpaceKey, sl::keyOf(' '));
+  TEST_ASSERT_EQUAL_CHAR(0, sl::keyChar(sl::kDeleteKey));
+  TEST_ASSERT_EQUAL_INT(-1, sl::keyOf('A'));
+  TEST_ASSERT_EQUAL_INT(-1, sl::keyOf('<'));
+  TEST_ASSERT_EQUAL_UINT32(librarysearch::kKeySpace, sl::keyBit(sl::kSpaceKey));
+  TEST_ASSERT_EQUAL_UINT32(librarysearch::kKeyDelete, sl::keyBit(sl::kDeleteKey));
+  TEST_ASSERT_EQUAL_UINT32(librarysearch::kKeyLetters, sl::keyBit(26) - 1);
+}
+
+// The keys' hits on the two kinds of panel. Calibrated (Input::calibrated():
+// its readings corrected, true): the columns split at their gaps' middles,
+// so every point of a key is that key, ~22 px either side of its centre.
+// With no correction saved (`skewed`): the splits move right by
+// filtergrid::skew(), so every key's centre is that key on the lab's
+// uncorrected panel (it reads right: TouchCalibration::labFitX()) and on
+// a true one. The rows reach the header's rule and the screen's bottom, the
+// first column the left edge (a reading there saturates at 0), the last
+// the right edge (a clamped reading), in both.
+void test_search_keys_hit_on_both_panels() {
+  namespace sl = searchlayout;
+  const int plain[6] = {50, 94, 138, 182, 226, 270};
+  const int skewed[6] = {50, 94, 138, 188, 239, 283};
+  for (int k = 1; k <= 6; ++k) {
+    TEST_ASSERT_EQUAL_INT(plain[k - 1], sl::colSplit(k, false));
+    TEST_ASSERT_EQUAL_INT(skewed[k - 1], sl::colSplit(k, true));
+  }
+  TEST_ASSERT_EQUAL_INT(115, sl::rowSplit(1));
+  TEST_ASSERT_EQUAL_INT(156, sl::rowSplit(2));
+  TEST_ASSERT_EQUAL_INT(197, sl::rowSplit(3));
+  // Calibrated: every pixel of every key (a true reading) is that key, and
+  // the gaps between keys go to the nearer one.
+  int leastPlain = 1000;
+  for (int c = 0; c < sl::kKeys; ++c) {
+    for (int y = sl::keyY(c); y < sl::keyY(c) + sl::kKeyH; ++y) {
+      for (int x = sl::keyX(c); x < sl::keyX(c) + sl::kKeyW; ++x) {
+        const Reading r = trueReading(x);
+        const int k = sl::keyAt(r.x, y, r.edge, false);
+        if (k == c) continue;
+        char msg[96];
+        snprintf(msg, sizeof(msg), "calibrated: key %d at x %d, y %d reads key %d", c, x, y, k);
+        TEST_FAIL_MESSAGE(msg);
+      }
+    }
+    const int cx = sl::keyX(c) + sl::kKeyW / 2, col = c % 7;
+    if (col > 0) leastPlain = std::min(leastPlain, cx - sl::colSplit(col, false));
+    if (col < 6) leastPlain = std::min(leastPlain, sl::colSplit(col + 1, false) - 1 - cx);
+  }
+  // No correction saved: each key's centre on the lab's panel and a true one.
+  int least = 1000;
+  for (int panel = 0; panel < 2; ++panel) {
+    for (int c = 0; c < sl::kKeys; ++c) {
+      const int cx = sl::keyX(c) + sl::kKeyW / 2, cy = sl::keyY(c) + sl::kKeyH / 2;
+      const Reading r = panel ? trueReading(cx) : labReading(cx);
+      char msg[96];
+      snprintf(msg, sizeof(msg), "%s: key %d's centre %d reads %d%s", panel ? "true" : "lab", c, cx, r.x,
+               r.edge ? " (edge)" : "");
+      TEST_ASSERT_EQUAL_INT_MESSAGE(c, sl::keyAt(r.x, cy, r.edge, true), msg);
+      const int col = c % 7;
+      if (!r.edge) {
+        if (col > 0) least = std::min(least, r.x - sl::colSplit(col, true));
+        if (col < 6) least = std::min(least, sl::colSplit(col + 1, true) - 1 - r.x);
+      }
+    }
+  }
+  printf("the letter grid: the least margin at a key's centre is %d px calibrated, %d px with no correction (the "
+         "lab's panel and a true one)\n",
+         leastPlain, least);
+  TEST_ASSERT_TRUE(leastPlain >= 19);
+  TEST_ASSERT_TRUE(least >= 7);
+  for (int mode = 0; mode < 2; ++mode) {
+    const bool sk = mode == 1;
+    // The band's edges: the header's rule is the header's, y 72 the first
+    // row, the screen's last row the last; x 0 (the left edge) the first
+    // column, a clamped reading the last whatever its x.
+    TEST_ASSERT_EQUAL_INT(-1, sl::keyAt(100, 71, false, sk));
+    TEST_ASSERT_EQUAL_INT(2, sl::keyAt(100, 72, false, sk));
+    TEST_ASSERT_EQUAL_INT(2, sl::keyAt(100, 114, false, sk));
+    TEST_ASSERT_EQUAL_INT(9, sl::keyAt(100, 115, false, sk));
+    TEST_ASSERT_EQUAL_INT(23, sl::keyAt(100, 239, false, sk));
+    TEST_ASSERT_EQUAL_INT(0, sl::keyAt(0, 80, false, sk));
+    TEST_ASSERT_EQUAL_INT(21, sl::keyAt(0, 239, false, sk));
+    TEST_ASSERT_EQUAL_INT(6, sl::keyAt(319, 80, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kDeleteKey, sl::keyAt(150, 239, true, sk));
+    // Every point of the band is one key, the columns in order along a row.
+    for (int y = 72; y < 240; ++y) {
+      int last = -1;
+      for (int x = 0; x < 320; ++x) {
+        const int k = sl::keyAt(x, y, false, sk);
+        TEST_ASSERT_TRUE(k >= 0 && k < sl::kKeys);
+        TEST_ASSERT_TRUE(k >= last);
+        last = k;
+      }
+    }
+  }
+  // Space against delete, the pair a stray tap costs most: on a calibrated
+  // panel the gap's middle; with no correction, 13 px right of it.
+  TEST_ASSERT_EQUAL_INT(sl::kSpaceKey, sl::keyAt(269, 220, false, false));
+  TEST_ASSERT_EQUAL_INT(sl::kDeleteKey, sl::keyAt(270, 220, false, false));
+  TEST_ASSERT_EQUAL_INT(sl::kSpaceKey, sl::keyAt(282, 220, false, true));
+  TEST_ASSERT_EQUAL_INT(sl::kDeleteKey, sl::keyAt(283, 220, false, true));
+}
+
+// The keys page's header: "‹" from the left edge to x 55 (Header::hit()'s
+// and the toast's zone), the count pill from x 240 to the edge (a clamped
+// reading too) and only while one is drawn, the field between them no
+// control; the field 216 px, ending 4 px before a pill that reaches it; the
+// pill as wide as the count, the pad and the chevron, ending at 314; the
+// query's room in it after the magnifier, with the caret 1 px after the
+// text. In every language, 99,999 found leaves the query 130 px at least.
+void test_search_header_rules() {
+  namespace sl = searchlayout;
+  TEST_ASSERT_EQUAL_INT(sl::kHitBack, sl::headerHit(0, false, true));
+  TEST_ASSERT_EQUAL_INT(sl::kHitBack, sl::headerHit(55, false, false));
+  TEST_ASSERT_EQUAL_INT(sl::kHitNone, sl::headerHit(56, false, true));
+  TEST_ASSERT_EQUAL_INT(sl::kHitNone, sl::headerHit(239, false, true));
+  TEST_ASSERT_EQUAL_INT(sl::kHitPill, sl::headerHit(240, false, true));
+  TEST_ASSERT_EQUAL_INT(sl::kHitPill, sl::headerHit(150, true, true));
+  TEST_ASSERT_EQUAL_INT(sl::kHitNone, sl::headerHit(300, true, false));  // no query: no pill
+  TEST_ASSERT_EQUAL_INT(uitext::kHeaderPillZoneX, 240);
+  // The field and what is in it.
+  TEST_ASSERT_EQUAL_INT(216, sl::fieldW(0));
+  TEST_ASSERT_EQUAL_INT(248, sl::kFieldX + sl::fieldW(0));
+  TEST_ASSERT_EQUAL_INT(41, sl::kFieldX + sl::kFieldPad);  // the magnifier's left
+  TEST_ASSERT_EQUAL_INT(61, sl::kFieldTextX);
+  TEST_ASSERT_EQUAL_INT(175, sl::textRoom(sl::fieldW(0)));
+  TEST_ASSERT_EQUAL_INT(sl::kFieldTextX, sl::caretX(0));
+  TEST_ASSERT_EQUAL_INT(sl::kFieldTextX + 31, sl::caretX(30));
+  // The widest query that fits leaves its caret 9 px clear of the field's end.
+  TEST_ASSERT_EQUAL_INT(sl::kFieldX + sl::fieldW(0) - sl::kFieldPad,
+                        sl::caretX(sl::textRoom(sl::fieldW(0))) + sl::kCaretW);
+  TEST_ASSERT_EQUAL_INT(65, sl::kPlaceholderX);
+  TEST_ASSERT_EQUAL_INT(uitext::kSearchPlaceholderW, sl::kPlaceholderW);
+  TEST_ASSERT_TRUE(sl::kCaretY >= sl::kFieldY && sl::kCaretY + sl::kCaretH <= sl::kFieldY + sl::kFieldH);
+  // The pill, and the field beside it.
+  TEST_ASSERT_EQUAL_INT(36 + 33, sl::pillW(33));
+  TEST_ASSERT_EQUAL_INT(314 - 69, sl::pillX(sl::pillW(33)));
+  TEST_ASSERT_EQUAL_INT(216, sl::fieldW(sl::pillW(26)));  // a pill from x 252: the field as it is
+  TEST_ASSERT_EQUAL_INT(215, sl::fieldW(sl::pillW(27)));
+  TEST_ASSERT_EQUAL_INT(sl::pillX(sl::pillW(61)) - 4, sl::kFieldX + sl::fieldW(sl::pillW(61)));
+  // The count 12 px in, the chevron (6 px) 6 px after it, 12 px of pill after that.
+  const int px = sl::pillX(sl::pillW(33));
+  TEST_ASSERT_EQUAL_INT(px + sl::pillW(33), sl::pillChevronX(px, 33) + 3 + 12);
+  TEST_ASSERT_EQUAL_INT(px + 12 + 33 + 6, sl::pillChevronX(px, 33) - 3);
+  const Vlw bold(kVlwSansBold16);
+  int least = 1000;
+  for (uistr::Lang lang : kAllLangs) {
+    if (!uistr::hasCatalogue(lang)) continue;
+    uistr::setLang(lang);
+    const int w = sl::pillW(bold.width(uistr::grouped(99999).str()));
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s: the pill for 99,999 is %d px", uistr::tag(lang), w);
+    TEST_ASSERT_TRUE_MESSAGE(sl::pillX(w) >= sl::kBackZoneX + 100, msg);
+    least = std::min(least, sl::textRoom(sl::fieldW(w)));
+  }
+  uistr::setLang(uistr::Lang::En);
+  printf("the search field: a query's room beside 99,999 found is %d px at the least\n", least);
+  TEST_ASSERT_TRUE(least >= 130);
 }
 
 // ---- a list's step a frame ----
@@ -3169,15 +3372,13 @@ void test_library_texts_fit() {
       fitsIn(bold, small, tr(S::queue_action_play_now), queueW);
       fitsIn(body, small, tr(S::queue_action_play_next), queueW);
       fitsIn(body, small, tr(S::queue_action_remove), queueW);
-      // The Library root's segments (Bold, else Small: Japanese's アーティスト).
-      for (S seg : {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders}) {
-        fitsIn(bold, small, tr(seg), 100 - kSegmentPad);
-      }
+      // The Library root's segments beside the search button, each in its
+      // own room (Bold, else Small: Japanese's アーティスト, Spanish's
+      // "Carpetas"): test_root_header_fits measures them with the dot.
+      for (int k = 0; k < 3; ++k) fitsIn(bold, small, tr(kRootSegments[k]), searchlayout::segmentRoom(k));
     }
     uistr::setLang(uistr::Lang::En);
-    for (S seg : {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders}) {
-      fits(bold, tr(seg), 100 - kSegmentPad);  // English in Bold
-    }
+    for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), searchlayout::segmentRoom(k));  // English in Bold
   }
   fits(body, tr(S::library_updating_wait), kToastTextRight - kToastTextX);
   // A card swapped while on: the toasts before the restart.
@@ -5025,26 +5226,162 @@ void test_filter_row_fits() {
   uistr::setLang(uistr::Lang::En);
 }
 
-// The dot on the Albums segment (fillRoundRect(203, 15, 6, 6, 3)) clears
-// the segment's word, drawn centred on x 160 in Bold (Small when Bold
-// doesn't fit), in every language: Russian's "Альбомы" ends a pixel
-// before it.
+// The dot on the Albums segment (fillRoundRect(searchlayout::kDotX, 15, 6,
+// 6, 3): 1 px inside the segment's right end, as before the search button
+// narrowed it) clears the segment's word, drawn centred on the segment in
+// Bold (Small when Bold doesn't fit), in every language: Russian's
+// "Альбомы" ends a pixel before it, as it did.
 void test_filter_dot_clears_the_label() {
   const Vlw bold(kVlwSansBold16), small(kVlwSans13);
+  const int centre = searchlayout::segmentCentre(1);
+  int least = 1000;
   for (uistr::Lang lang : kAllLangs) {
     if (!uistr::hasCatalogue(lang)) continue;
     uistr::setLang(lang);
     const char* label = tr(S::library_segment_albums);
-    const int room = 100 - uitext::kSegmentPad;
+    const int room = searchlayout::segmentRoom(1);
     const int w = bold.width(label) <= room ? bold.width(label) : small.width(label);
-    const int end = 160 - (w >> 1) + w;  // its right, centred as M5GFX centres
+    const int end = centre - (w >> 1) + w;  // its right, centred as M5GFX centres
     char msg[96];
-    snprintf(msg, sizeof(msg), "%s: \"%s\" ends at %d, the dot at %d", uistr::tag(lang), label, end, filtergrid::kDotX);
-    TEST_ASSERT_TRUE_MESSAGE(end < filtergrid::kDotX, msg);
+    snprintf(msg, sizeof(msg), "%s: \"%s\" ends at %d, the dot at %d", uistr::tag(lang), label, end,
+             searchlayout::kDotX);
+    TEST_ASSERT_TRUE_MESSAGE(end < searchlayout::kDotX, msg);
+    least = std::min(least, searchlayout::kDotX - end);
   }
   uistr::setLang(uistr::Lang::En);
-  // Inside the segment (x 110-209), under the header's bottom line.
-  TEST_ASSERT_TRUE(filtergrid::kDotX + filtergrid::kDotD <= 110 + 100);
+  TEST_ASSERT_EQUAL_INT(1, least);  // (Russian's: the most the segment's width allows)
+  // Inside the segment, 1 px from its right end, under the header's bottom line.
+  TEST_ASSERT_EQUAL_INT(searchlayout::segmentX(1) + searchlayout::segmentW(1) - 1,
+                        searchlayout::kDotX + filtergrid::kDotD);
+}
+
+// The Library root's header: the search button and Artists | Albums |
+// Folders on the plate (x 8-311 inside it), 2 px apart, the button 26 px at
+// least; every language's label fits its segment's room in Bold, else Small,
+// English's in Bold (as LibraryPage::drawSegments() picks, Fonts::fitting()).
+// The widths are the narrowest that keep that and the dot's rule
+// (test_filter_dot_clears_the_label): Artists 100 (Japanese's アーティスト,
+// 96 in Small), Albums 99 (Russian's "Альбомы", 83 in Bold, ends a pixel
+// before the dot), Folders the rest.
+void test_root_header_fits() {
+  namespace sl = searchlayout;
+  TEST_ASSERT_EQUAL_INT(sl::kPlateX + 2, sl::kButtonX);
+  TEST_ASSERT_TRUE(sl::kButtonW >= 26);
+  TEST_ASSERT_EQUAL_INT(sl::kButtonX + sl::kButtonW + 2, sl::segmentX(0));
+  TEST_ASSERT_EQUAL_INT(sl::segmentX(0) + sl::segmentW(0) + 2, sl::segmentX(1));
+  TEST_ASSERT_EQUAL_INT(sl::segmentX(1) + sl::segmentW(1) + 2, sl::segmentX(2));
+  TEST_ASSERT_EQUAL_INT(312, sl::segmentX(2) + sl::segmentW(2));
+  TEST_ASSERT_EQUAL_INT(sl::kPlateX + sl::kPlateW - 2, sl::segmentX(2) + sl::segmentW(2));
+  TEST_ASSERT_TRUE(sl::segmentW(0) >= 100);
+  TEST_ASSERT_TRUE(sl::kSegmentY >= sl::kPlateY && sl::kSegmentY + sl::kSegmentH <= sl::kPlateY + sl::kPlateH);
+  const Vlw bold(kVlwSansBold16), small(kVlwSans13);
+  int boldLeft[3] = {1000, 1000, 1000};
+  for (uistr::Lang lang : kAllLangs) {
+    if (!uistr::hasCatalogue(lang)) continue;
+    uistr::setLang(lang);
+    for (int k = 0; k < 3; ++k) {
+      const char* label = tr(kRootSegments[k]);
+      fitsIn(bold, small, label, sl::segmentRoom(k));
+      const int spare = sl::segmentRoom(k) - bold.width(label);
+      if (spare >= 0) boldLeft[k] = std::min(boldLeft[k], spare);
+    }
+  }
+  uistr::setLang(uistr::Lang::En);
+  for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), sl::segmentRoom(k));
+  printf("the root header: the segments %d, %d, %d px (rooms %d, %d, %d); the least spare of a label in Bold %d, %d, "
+         "%d px\n",
+         sl::segmentW(0), sl::segmentW(1), sl::segmentW(2), sl::segmentRoom(0), sl::segmentRoom(1), sl::segmentRoom(2),
+         boldLeft[0], boldLeft[1], boldLeft[2]);
+  // English's Folders, the narrowest segment's Bold label, with 2 px to spare.
+  TEST_ASSERT_EQUAL_INT(2, sl::segmentRoom(2) - bold.width(tr(S::library_segment_folders)));
+}
+
+// The root header's hits: the button from the left edge to its gap's
+// middle, each segment to the next gap's middle (moved right by
+// filtergrid::skew() with no correction saved), a clamped reading Folders.
+// Calibrated (true readings): every pixel of a zone's plate is that zone.
+// With no correction: the button's and each segment's centre are
+// themselves on a true panel and on the lab's uncorrected one.
+void test_root_header_hits_on_both_panels() {
+  namespace sl = searchlayout;
+  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(0, false));
+  TEST_ASSERT_EQUAL_INT(137, sl::rootSplit(1, false));
+  TEST_ASSERT_EQUAL_INT(238, sl::rootSplit(2, false));
+  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(0, true));
+  TEST_ASSERT_EQUAL_INT(137, sl::rootSplit(1, true));
+  TEST_ASSERT_EQUAL_INT(238 + 13, sl::rootSplit(2, true));
+  for (int mode = 0; mode < 2; ++mode) {
+    const bool sk = mode == 1;
+    TEST_ASSERT_EQUAL_INT(0, sl::rootHit(0, false, sk));
+    TEST_ASSERT_EQUAL_INT(0, sl::rootHit(34, false, sk));
+    TEST_ASSERT_EQUAL_INT(1, sl::rootHit(35, false, sk));
+    TEST_ASSERT_EQUAL_INT(1, sl::rootHit(136, false, sk));
+    TEST_ASSERT_EQUAL_INT(2, sl::rootHit(137, false, sk));
+    TEST_ASSERT_EQUAL_INT(sk ? 2 : 3, sl::rootHit(250, false, sk));
+    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(251, false, sk));
+    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(319, false, sk));
+    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(120, true, sk));
+  }
+  // Calibrated: each zone's whole plate (the button x 8-33, the segments).
+  for (int z = 0; z < 4; ++z) {
+    const int x0 = z == 0 ? sl::kButtonX : sl::segmentX(z - 1);
+    const int x1 = z == 0 ? sl::kButtonX + sl::kButtonW : sl::segmentX(z - 1) + sl::segmentW(z - 1);
+    for (int x = x0; x < x1; ++x) {
+      const Reading r = trueReading(x);
+      char msg[96];
+      snprintf(msg, sizeof(msg), "calibrated: zone %d at x %d", z, x);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(z, sl::rootHit(r.x, r.edge, false), msg);
+    }
+  }
+  int least = 1000;
+  for (int panel = 0; panel < 2; ++panel) {
+    const int centres[4] = {sl::kButtonCentre, sl::segmentCentre(0), sl::segmentCentre(1), sl::segmentCentre(2)};
+    for (int z = 0; z < 4; ++z) {
+      const Reading r = panel ? trueReading(centres[z]) : labReading(centres[z]);
+      char msg[96];
+      snprintf(msg, sizeof(msg), "%s: zone %d's centre %d reads %d%s", panel ? "true" : "lab", z, centres[z], r.x,
+               r.edge ? " (edge)" : "");
+      TEST_ASSERT_EQUAL_INT_MESSAGE(z, sl::rootHit(r.x, r.edge, true), msg);
+      if (!r.edge) {
+        if (z > 0) least = std::min(least, r.x - sl::rootSplit(z - 1, true));
+        if (z < 3) least = std::min(least, sl::rootSplit(z, true) - 1 - r.x);
+      }
+    }
+  }
+  printf("the root header: the least margin at a zone's centre with no correction is %d px\n", least);
+  TEST_ASSERT_TRUE(least >= 10);
+}
+
+// The search's texts in their rooms, every language (English's alone today:
+// a language without one draws English): the field's placeholder (Body), the
+// results' quoted query (Bold, its worst a 24-letter query: a wider one is
+// cut), their count (Small, beside the title or under it) and the list's
+// last line past the ranked rows (Small), at every count.
+void test_search_texts_fit() {
+  const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16);
+  char t[160];
+  for (uistr::Lang lang : kAllLangs) {
+    if (!uistr::hasCatalogue(lang)) continue;
+    uistr::setLang(lang);
+    fits(body, tr(S::search_placeholder), uitext::kSearchPlaceholderW);
+    uistr::trf(t, sizeof(t), S::search_quoted, "abcdefghijklmnopqrstuvwx");
+    fits(bold, t, uitext::kSearchTitleW);
+    for (uint32_t n : {1u, 2u, 3u, 5u, 11u, 21u, 22u, 101u, 1234u, 19443u, 99999u}) {
+      uistr::trnf(t, sizeof(t), S::search_results, n, uistr::grouped(n));
+      fits(small, t, uitext::kSearchTitleW);
+      uistr::trnf(t, sizeof(t), S::search_more, n, uistr::grouped(n));
+      fits(small, t, uitext::kSearchMoreW);
+    }
+  }
+  uistr::setLang(uistr::Lang::En);
+  uistr::trnf(t, sizeof(t), S::search_results, 1, uistr::grouped(1));
+  TEST_ASSERT_EQUAL_STRING("1 result", t);
+  uistr::trnf(t, sizeof(t), S::search_results, 19443, uistr::grouped(19443));
+  TEST_ASSERT_EQUAL_STRING("19,443 results", t);
+  uistr::trf(t, sizeof(t), S::search_quoted, "gla");
+  TEST_ASSERT_EQUAL_STRING("\xE2\x80\x9C" "gla" "\xE2\x80\x9D", t);
+  // The more line in the row beside the scroll bar (8 px in at each side).
+  TEST_ASSERT_EQUAL_INT(312 - 16, uitext::kSearchMoreW);
 }
 
 // The Albums list's line when no album fits (Body, centred).
@@ -5809,6 +6146,9 @@ int main(int, char**) {
   RUN_TEST(test_jump_second_key);
   RUN_TEST(test_jump_second_level_on_a_big_library);
   RUN_TEST(test_jump_grid_cells);
+  RUN_TEST(test_search_keys_are_the_jump_grids);
+  RUN_TEST(test_search_keys_hit_on_both_panels);
+  RUN_TEST(test_search_header_rules);
   RUN_TEST(test_list_steps_toward_the_finger);
   RUN_TEST(test_list_steps_in_whole_rows_never_exceed_the_cap);
   RUN_TEST(test_tabbar_texts_fit_in_every_state);
@@ -5872,6 +6212,9 @@ int main(int, char**) {
   RUN_TEST(test_filter_title_row_fits);
   RUN_TEST(test_filter_row_fits);
   RUN_TEST(test_filter_dot_clears_the_label);
+  RUN_TEST(test_root_header_fits);
+  RUN_TEST(test_root_header_hits_on_both_panels);
+  RUN_TEST(test_search_texts_fit);
   RUN_TEST(test_filter_empty_line_fits);
   RUN_TEST(test_stats_entry_line_fits);
   RUN_TEST(test_stats_phase_lines_fit);

@@ -7,6 +7,7 @@
 #include "BitSet.h"
 #include "FilteredAlbums.h"
 #include "LibraryIndex.h"
+#include "LibrarySearch.h"
 #include "LibraryText.h"
 #include "MoodFilter.h"
 #include "OutputModel.h"
@@ -431,26 +432,43 @@ private:
 // move under it). Its tap opens the hub: the stats' pages are StatsPage's,
 // below.
 //
-// The tab's pages are two objects (Ui::pageFor()): LibraryPage, these
-// lists, and StatsPage; what they share is LibraryTabPage and
+// The search (SearchPage, the letter grid): the root's header has its
+// button, a magnifier at the plate's left (lib/core/SearchLayout: the
+// segments narrowed beside it, Folders the narrowest, from one set of
+// numbers with their hits and the dot), and the jump grid its last key; a
+// tap opens the keys (Ui::openSearch()). What it found is LibraryPage's
+// SearchResults: its ranked rows (500 at most) as the Library's own Artist,
+// Album and Track rows (an album's "Artist · 2001", a song's note and
+// "Artist · Album", the part of a title the query found in the accent),
+// then a line saying how many more there are. No top bar, no crumb (‹ goes
+// back to the keys), no rail. Taps as anywhere: an artist or an album
+// opens, a song its bar (Play: its album from it; Play next, + Queue: the
+// song), a hold its sheet. The engine's query changed since its push (or
+// its block gone): no rows.
+//
+// The tab's pages are three objects (Ui::pageFor()): LibraryPage, these
+// lists (the search's results too), StatsPage, and SearchPage, the search's
+// keys (below); what the first two share is LibraryTabPage and
 // ui/LibraryParts.h's pieces.
 
 // The Library tab's header texts: a line (the title's; on the Artists root,
 // its first row's) and a longer one (a folder's path; a closed shelf's
-// line, the empty hub's two). One set for the tab's two pages: one of them
-// shows at a time, and each writes a text anew before the draw that reads
-// it. Here, in PSRAM with the Ui, not in static RAM.
+// line, the empty hub's two). One set for the tab's two list pages
+// (LibraryPage, StatsPage; the search's keys draw their own header): one
+// of them shows at a time, and each writes a text anew before the draw
+// that reads it. Here, in PSRAM with the Ui, not in static RAM.
 struct LibraryTexts {
   char sub[64] = "";
   char path[160] = "";
 };
 
-// A page of the Library tab, and what its two have in common
-// (LibraryTabPage.cpp): the place shown (its kind, its id, its nav entry)
-// and the way in; what plays now and its mark in the rows; an album's cover
-// arriving; a row's and a container's Play, Play next and + Queue with
-// their toasts; a held row's sheet. A page says what its rows are
-// (rowAt()), which of them holds what plays (playingRow()) and what a
+// A list page of the Library tab (LibraryPage, StatsPage; the search's
+// keys, SearchPage, are a Page of their own), and what the two have in
+// common (LibraryTabPage.cpp): the place shown (its kind, its id, its nav
+// entry) and the way in; what plays now and its mark in the rows; an
+// album's cover arriving; a row's and a container's Play, Play next and
+// + Queue with their toasts; a held row's sheet. A page says what its rows
+// are (rowAt()), which of them holds what plays (playingRow()) and what a
 // row's action does (onRowAction()).
 class LibraryTabPage : public Page, public ListView::Source, public ListView::HeadRows, public ListView::Rail {
 public:
@@ -484,8 +502,12 @@ protected:
   // row in the snapshot's list); Section, Recently played's heading, drawn
   // as a Disc; StatsTryAgain, a shelf's one row when its ask came to
   // nothing or the card is back; Not played yet's albums are Album rows.
+  // The search's results (PageKind::SearchResults): its artists, albums
+  // and songs are Artist, Album and Track rows (index: the result's row);
+  // SearchMore, the last when more were found than ranked ("19,248 more:
+  // add a letter to narrow them": its id the count), no control.
   enum class RowKind : uint8_t { None, Artist, Album, AllTracks, Track, Folder, File, Disc, Ranked, Section,
-                                 StatsTryAgain };
+                                 StatsTryAgain, SearchMore };
   struct RowRef {
     RowKind kind = RowKind::None;
     uint32_t id = 0;     // the artist, album, folder or track; a divider's disc
@@ -638,6 +660,19 @@ private:
   void switchSegment(LibrarySegment s);
   // drawRow()'s for the Library's own rows (an artist, an album, a track...).
   __attribute__((noinline)) void drawLibraryRow(ListView::Row& r);
+
+  // ---- the search's results (PageKind::SearchResults; the keys are SearchPage's) ----
+  // Nothing to show: the engine closed, its query changed since the push
+  // (id_, its generation then), or over another index than `i`.
+  bool searchStale(const LibraryIndex* i) const;
+  // ListView::lines() for a result: its title in Body with the part the
+  // query found in the accent (Search::highlight(); the "…" where the room
+  // runs out: in the found part, in the accent), its line under it.
+  __attribute__((noinline)) void drawFound(ListView::Row& r, int x, int right, const char* title, size_t len,
+                                           const char* sub, size_t subLen);
+  // A song's Play: its album from it (its place in tracksOfAlbum()), as on
+  // the album's page.
+  void playFound(uint32_t track);
 
   // ---- the listening stats' way in (the end of LibraryPage.cpp) ----
   // The Artists root's entry row (7.3): none, its line drawn while the
@@ -928,6 +963,115 @@ private:
   // The page's counting days as latched (statsview::latchDays(), 7.10:
   // taken at its enter() and the wake, held to the next).
   uint8_t days_ = 0;
+};
+
+// ---- the Library's search: the letter grid (the owner's pick of the
+// design canvas's keyboards) ----
+//
+//   36-71    ‹  [(magnifier) gla|               ]  (10 >)
+//            the field: the query (Bold; its end, after "…", when it is
+//            too long), the caret in the accent after it; empty, the caret
+//            and "Search" dim. With a query, the count pill (the accent,
+//            DARK: the last finished work's count, never a count under way)
+//            ending at x 314, the field ending 4 px before it when it is
+//            wide. ‹ back (x 0-55), the pill from x 240 to the edge.
+//   72-239   the jump grid's keys (lib/core/SearchLayout: 7 x 4, 40 x 37):
+//            A-Z, the space, delete. A key that leaves something found is
+//            live (a BTN plate, the accent under a finger); one that would
+//            leave nothing is faint, no plate, and nothing happens on it
+//            (no press, no tick). A hold on delete clears the query.
+// The query and everything it found are the engine's (lib/core
+// LibrarySearch, its block in PSRAM: carved at the way in, given back when
+// no Search page is left in the Library tab's stack, a rebuild, the
+// update's fence or a synthetic library: Ui::showTop(), libraryChanged()...),
+// kept while the page is left for the results, another tab, the dark. Each
+// key's work is sliced over the loop's passes (update(): about 8 ms a pass);
+// a key tapped while it runs waits (4 at most, the oldest first) and is
+// applied when it ends, checked against the keys live then. The field is
+// drawn at once; the keys whose look changed and the pill when the work
+// ends, never the whole grid for a key.
+class SearchPage : public Page {
+public:
+  explicit SearchPage(Ui& ui);
+  const char* name() const override { return "Search"; }
+  // (No list: Ui::ensureScroller(false) keeps the band's mapping, and every
+  // push goes through it.)
+  bool scrolls() const override { return false; }
+  void enter(NavModel::PageRef& ref) override;
+  void leave() override;
+  void repaint() override;
+  void repaintHeader() override;
+  bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
+  // Its work runs, or keys wait for it: the loop keeps the frame cadence.
+  bool animating() const override;
+  void onEvent(const InputEvent& e) override;
+  void describe(char* buf, size_t size) const override;
+
+  // The engine (the results' rows read it: LibraryPage's SearchResults).
+  librarysearch::Search& engine() { return search_; }
+  const librarysearch::Search& engine() const { return search_; }
+  // Opens it over `index` (the precompute begun: update() runs it), the
+  // page's own state forgotten (a press, the keys waiting); and lets it go.
+  librarysearch::Search::Open open(const LibraryIndex& index);
+  void close();
+  // The work left and the keys waiting, done now (the pill's tap before the
+  // results, the console). `draw`: the keys and the header drawn as they
+  // then are (the page shows).
+  void finish(bool draw);
+  // Key `key` (0-27) as a tap presses it: applied now, or waiting while
+  // the work runs. False: a dead key (as drawn), refused.
+  bool press(int key);
+  // To "" (the console's uiQ-; a hold on delete), drawn when it shows.
+  void clearQuery(bool draw);
+  // The console's (uiQ): the engine's state, the last work.
+  void print() const;
+  // "gla" 10 (2 artists, 3 albums, 5 songs) live abcz_< (the log's and
+  // the console's words).
+  size_t summary(char* buf, size_t size) const;
+
+private:
+  static constexpr int kQueueMax = 4;
+  // A step() between two looks at the clock (items: an artist, an album or
+  // a song looked at, each up to three names read: the slice overshoots by
+  // one step at most, a few hundred us on long titles).
+  static constexpr uint32_t kStepItems = 32;
+  static constexpr uint32_t kSliceUs = 8000;   // a pass's work, about
+  // What a finger is on (down_): a key, the pill, "‹", nothing.
+  static constexpr int8_t kDownNone = -1, kDownPill = 28, kDownBack = 29;
+  bool pillShown() const;
+  // The keys as drawn live (drawGrid()): the engine's, every letter while
+  // the way in's fold runs.
+  uint32_t shownLive() const;
+  // A key applied (typed, erased): the field drawn at once (`draw`).
+  bool apply(int key, bool draw);
+  // The oldest key waiting, applied if the work just ended left it live
+  // (else dropped, said, and the next one tried). False: none applied.
+  bool applyQueued(bool draw);
+  // A slice of the work (its time counted in workUs_), and its end's log
+  // line.
+  void step(uint32_t items);
+  void logWork();
+  // Everything ended: the keys whose look changed and the header (`draw`).
+  void workDone(bool draw);
+  void drawHeader();
+  // The band: every key (with its margins), or those in `which` (bits).
+  void drawGrid();
+  void drawKeys(uint32_t which);
+  // One key alone, in place, as one picture (a press or its end).
+  void drawKey(int key);
+  // Key `key` into `s` at (x, y) (ui/Overlays' paintKey(): the jump grid's
+  // look): its letter, the space's or delete's icon; live as drawn.
+  void paintCell(M5Canvas& s, int key, int x, int y) const;
+  void unpress();
+
+  librarysearch::Search search_;
+  uint32_t enteredMs_ = 0;   // (a Down sooner than Sheet::kSettleMs after it is the tap that came here)
+  uint32_t drawnLive_ = 0;   // the keys' live bits as drawn: what a finger can press
+  uint32_t workUs_ = 0;      // the work since the last change (its step() calls)
+  int8_t down_ = kDownNone;
+  uint8_t queuedN_ = 0;
+  uint8_t queued_[kQueueMax] = {};
+  bool opening_ = false;     // the work under way is the precompute (open())'s
 };
 
 // ---- Queue (spec §6.4, mockups 16-18, with the review's grafts and the

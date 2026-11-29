@@ -33,6 +33,7 @@
 #include "DialogLayout.h"
 #include "FilterGrid.h"
 #include "GlyphStore.h"
+#include "SearchLayout.h"
 #include "SheetLayout.h"
 #include "TextFit.h"
 #include "TextFold.h"

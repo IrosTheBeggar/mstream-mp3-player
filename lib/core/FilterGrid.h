@@ -215,11 +215,13 @@ constexpr int textRoom(int right, bool on) { return on ? crossX(right) - 72 : ri
 enum class Top : uint8_t { Editor, Cross, Rail };
 Top topHit(int x, bool rightEdge, int right, bool on);
 
-// The dot on the Albums segment (7.2): fillRoundRect(203, 15, 6, 6, 3) in
+// The dot on the Albums segment (7.2): fillRoundRect(x, 15, 6, 6, 3) in
 // the header strip's coordinates (y 54 on the screen), the Library's
-// accent. Shown while a filter is on, Albums is the segment on show, and
-// the list is scrolled past its first row.
-inline constexpr int kDotX = 203, kDotY = 15, kDotD = 6;
+// accent, 1 px inside the segment's right end: its x is the root header's
+// (searchlayout::kDotX, from the segments' widths; 203 until the search
+// button narrowed them, 230 since). Shown while a filter is on, Albums is
+// the segment on show, and the list is scrolled past its first row.
+inline constexpr int kDotY = 15, kDotD = 6;
 constexpr bool dotShown(bool active, bool albums, int scrollPx) { return active && albums && scrollPx >= kTopRowH; }
 
 }  // namespace filtergrid

@@ -177,7 +177,11 @@ public:
   void libraryUpdating();
   // ---- for the card worker (app/CardTasks, ScanScheduler's inputs) ----
   // A list moves (the page's animating(): a drag, a fling, a snap, a finger
-  // down on it, a page of its A-Z rail's arrows on its way to the glass).
+  // down on it, a page of its A-Z rail's arrows on its way to the glass). A
+  // page with no list counts by its animating() too, and holds what a
+  // moving list holds: Now Playing while a finger scrubs its seek bar, the
+  // Library's search's keys while their work runs or keys wait for it
+  // (SearchPage::animating()).
   // None while its page draws no frame: the screen dark, identify()'s
   // banner, a modal over it (loop() draws the page under none of them). The page
   // then owes its list's frame to the wake, or to the modal's end (a
@@ -250,7 +254,8 @@ public:
   // ui<n>: tab n; uib back; uic the coach cards; uiL<tag> the language
   // (uiL the list, uiL- forget it and the tips); uiP the first boot's picker;
   // uiS the stats pages' state (a dark screen left dark), uiSh their hub,
-  // uiS<shelf>[w] a shelf, uiSw Last 7 days, uiSx<n> a made-up view.
+  // uiS<shelf>[w] a shelf, uiSw Last 7 days, uiSx<n> a made-up view; uiQ
+  // the Library's search (searchCommand()).
   void command(const char* a);
 
   // ---- the language ----
@@ -289,6 +294,34 @@ public:
   // What the Library shows (the card's index, or a synthetic one).
   LibraryIndex* browseIndex() { return browse_ ? browse_ : library_.index(); }
   bool browsingSynthetic() const { return browse_ != nullptr; }
+  // ---- the Library's search (SearchPage: the letter grid; its results a
+  // LibraryPage list) ----
+  // Its engine (the query, what it found, its block: SearchPage's).
+  librarysearch::Search& search() { return searchPage_.engine(); }
+  // There is an index to search: browseIndex() ready, not behind the
+  // library update's fence (the jump grid's search key live).
+  bool searchAvailable();
+  // The keys (the Library root's button, the jump grid's key, the console):
+  // back to the Search page in the Library tab's stack, its query kept (the
+  // pages over it left undrawn), or the engine opened over browseIndex()
+  // and the page pushed (shown over the Library's root from another tab).
+  // Refused, a toast: no index (searchAvailable()), no memory for its
+  // block. True: the keys show.
+  bool openSearch();
+  // The count pill's tap: the work left (and the keys waiting) done now,
+  // the results ranked and pushed, their ref keeping the engine's
+  // generation.
+  void openSearchResults();
+  // The library update's memory check (main.cpp's give-back, inside the
+  // card tasks' pass): the search's block given back at once, as the fence
+  // would a moment later, nothing drawn; its bytes (0: none held). Its
+  // pages go at that pass's end: dropSearchPages().
+  size_t giveSearchBack();
+  // A Search or results page left in the Library tab over a closed engine
+  // (giveSearchBack(), when no fence followed): the tab at its root again,
+  // drawn if it shows. Nothing left (the fence's own reset), or the engine
+  // open: nothing. main.cpp asks each pass, after the card tasks'.
+  void dropSearchPages();
   Thumbs& thumbs() { return thumbs_; }
   Waves& waves() { return waves_; }
   // A list page's repaint() after an overlay went: the band from the rows
@@ -535,7 +568,7 @@ private:
   void followSheet(int pressed = -1);
   SheetFollow sheetFollow_[Sheet::kMaxRows] = {};
   uint8_t sheetStays_ = 0;      // a bit per row
-  uint32_t sheetOpenedMs_ = 0;  // (the settle: Sheet::kSettleMs; the Sleep timer sheet's and the editor's too)
+  uint32_t sheetOpenedMs_ = 0;  // (the settle: Sheet::kSettleMs; the sleep sheet's, the editor's, the jump grid's)
   // The shuffle mode the last pass saw, and a qu since: when the queue's
   // undo goes (a toggle drops it, qu uses it), an Undo toast up goes too.
   queueview::UndoWatch undoWatch_;
@@ -566,6 +599,9 @@ private:
   // Every text drawn again in the language just set (chooseLanguage(), the
   // console's uiL-).
   void languageChanged();
+  // A language change: the search closed, its pages with it (the Library
+  // at its root: the stack alone, page_ left by the caller).
+  void dropSearchForLanguage();
   void languageCommand(const char* a);
   void updateLostDialog();
   // A play that waited for the headphones failed (PlayGate): "Couldn't
@@ -582,6 +618,8 @@ private:
   void openJumpLetters();
   void onJumpCell(int cell);
   void resetLibraryTab();
+  // The Library tab's stack at its root (its segment kept): the nav only.
+  void setLibraryRoot();
   // uiM: the Albums filter; uiMa<hex> / uiMa0 sets or clears it; uiMe the
   // editor (docs/MOOD-FILTERS.md 9.3).
   void filtersCommand(const char* a);
@@ -632,6 +670,18 @@ private:
   void statsCommand(const char* a);
   // The console's uiO<p|j|l|a|d>: a page of the Output tab pushed over its root.
   void outputCommand(char which);
+  // ---- the Library's search ----
+  // Its block given back when no Search page (nor a results page) is left
+  // in the Library tab's stack (showTop(), after the navigation: never in a
+  // page's leave(), which tapTab() calls after the pop).
+  void searchEdge();
+  // uiQ (the state, no wake), uiQk<keys> (pressed as taps press them, each
+  // key's work done at once), uiQr (the results), uiQ- (the query cleared),
+  // uiQb<query> (a bench of each prefix's work, nothing drawn).
+  void searchCommand(const char* a);
+  void searchBench(const char* query);
+  // The keys page shown for the console (openSearch()); false: refused.
+  bool searchKeysUp();
   // uiSx<n> (9.3, look only: S12): made-up view n on (1-9) or off (0).
   // Refused for the synthetic library (uil0 first) and, for a view that
   // writes a snapshot (1, 3, 4), with the Dance tab up (its block can't be
@@ -718,8 +768,9 @@ private:
   uint32_t cardHoldsSeen_ = 0;
 
   NowPlayingPage nowPlaying_;
-  // The Library tab's two pages (its own lists; the listening stats'), and
-  // the header texts they share.
+  // The Library tab's two list pages (its own lists, the search's results
+  // among them; the listening stats'), and the header texts they share (its
+  // third page, the search's keys, is searchPage_, below).
   LibraryTexts libraryTexts_;
   LibraryPage libraryPage_;
   StatsPage statsPage_;
@@ -732,6 +783,8 @@ private:
   LanguagePage languagePage_;
   AboutPage aboutPage_;
   DeviceInfoPage deviceInfoPage_;
+  // The Library's search, its letter grid (its results are libraryPage_'s).
+  SearchPage searchPage_;
   NowPlayingPage glance_;  // the glance's (Mode::Glance): never page_, never given an event
   Page* page_ = nullptr;
 

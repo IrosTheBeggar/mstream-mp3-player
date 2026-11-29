@@ -1884,31 +1884,103 @@
     "translate": "maybe",
     "bytes": 64
   },
+  "search.placeholder": "Search",
+  "@search.placeholder": {
+    "context": "The Library's search, its letter grid's page (from the magnifier on the Library's header, or the jump grid's last key): the field's dim word while nothing is typed, after the caret.",
+    "room": {
+      "font": "Body",
+      "px": 174,
+      "const": "uitext::kSearchPlaceholderW"
+    }
+  },
+  "search.quoted": "“{0}”",
+  "@search.quoted": {
+    "context": "The Library's search, its results' page: the header's title, the query typed between the language's quotation marks.",
+    "room": {
+      "font": "Bold",
+      "px": 282,
+      "const": "uitext::kSearchTitleW"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the query typed (letters a-z and spaces, up to 24; the header cuts a wider one with …)",
+        "type": "text",
+        "worst": "abcdefghijklmnopqrstuvwx"
+      }
+    },
+    "translate": "maybe",
+    "bytes": 160
+  },
+  "search.results": {
+    "one": "{0} result",
+    "other": "{0} results"
+  },
+  "@search.results": {
+    "context": "The Library's search, its results' page: the header's line beside the quoted query (under it when it doesn't fit whole there): the artists, albums and songs found.",
+    "room": {
+      "font": "Small",
+      "px": 282,
+      "const": "uitext::kSearchTitleW"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the results",
+        "type": "grouped",
+        "worst": 99999
+      }
+    },
+    "count": "0",
+    "bytes": 64
+  },
+  "search.more": {
+    "one": "{0} more: add a letter to narrow them",
+    "other": "{0} more: add a letter to narrow them"
+  },
+  "@search.more": {
+    "context": "The Library's search, its results' page: the list's last row (dim, centred, no control) when more were found than it lists (500): how many more, and how to see them.",
+    "room": {
+      "font": "Small",
+      "px": 296,
+      "const": "uitext::kSearchMoreW"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the results not listed",
+        "type": "grouped",
+        "worst": 99999
+      }
+    },
+    "count": "0",
+    "bytes": 160
+  },
   "library.segment_artists": "Artists",
   "@library.segment_artists": {
-    "context": "The Library's root header: the Artists segment (one of three); also the jump grid's title on that list.",
+    "context": "The Library's root header: the Artists segment (the first of three, after the search button); also the jump grid's title on that list.",
     "room": {
       "font": "Bold",
       "else": "Small",
-      "px": 96
+      "px": 96,
+      "const": "searchlayout::segmentRoom(0)"
     }
   },
   "library.segment_albums": "Albums",
   "@library.segment_albums": {
-    "context": "The Library's root header: the Albums segment (one of three); also the jump grid's title on that list.",
+    "context": "The Library's root header: the Albums segment (the second of three; the mood filter's dot sits at its right end, and its word must end before it); also the jump grid's title on that list.",
     "room": {
       "font": "Bold",
       "else": "Small",
-      "px": 96
+      "px": 95,
+      "const": "searchlayout::segmentRoom(1)"
     }
   },
   "library.segment_folders": "Folders",
   "@library.segment_folders": {
-    "context": "The Library's root header: the Folders segment (one of three); also the jump grid's title on that list.",
+    "context": "The Library's root header: the Folders segment (the last of three, the narrowest); also the jump grid's title on that list.",
     "room": {
       "font": "Bold",
       "else": "Small",
-      "px": 96
+      "px": 69,
+      "const": "searchlayout::segmentRoom(2)"
     }
   },
   "library.action_play": "Play",

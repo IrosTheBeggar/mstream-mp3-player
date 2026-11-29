@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// What the Library tab's two pages share (the class is in Pages.h):
-// LibraryPage, the Library's own lists, and StatsPage, the listening stats'
-// pages. The place shown and its way in, what plays now and its mark in the
-// rows, an album's cover arriving, the rail's names, and what a row or a
-// container does: Play, Play next and + Queue, each with a toast and Undo
-// (and View after an add: the Queue at the added tracks), a held row's
-// sheet, "Auto DJ from here". Browsing a synthetic library ('uil<n>' on the
-// console, to see the lists at the scale of thousands) is look-only: its
-// ids aren't the player's.
+// What the Library tab's two list pages share (the class is in Pages.h):
+// LibraryPage, the Library's own lists (the search's results too), and
+// StatsPage, the listening stats' pages. The place shown and its way in,
+// what plays now and its mark in the rows, an album's cover arriving, the
+// rail's names, and what a row or a container does: Play, Play next and
+// + Queue, each with a toast and Undo (and View after an add: the Queue at
+// the added tracks), a held row's sheet, "Auto DJ from here". Browsing a
+// synthetic library ('uil<n>' on the console, to see the lists at the
+// scale of thousands) is look-only: its ids aren't the player's.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -213,8 +213,10 @@ void LibraryTabPage::repaint() {
 
 void LibraryTabPage::home() { ui_.list().scrollTo(0); }
 
-// Two levels down (the root > an artist > an album), the root crumb.
-bool LibraryTabPage::crumb() const { return ui_.nav().depth() > 2; }
+// Two levels down (the root > an artist > an album), the root crumb; never
+// on the search's results, whose ‹ goes back to the keys (the pill there
+// was the count's: a double tap would have left the search).
+bool LibraryTabPage::crumb() const { return kind_ != PageKind::SearchResults && ui_.nav().depth() > 2; }
 
 bool LibraryTabPage::animating() const { return ui_.list().animating(); }
 
@@ -425,7 +427,7 @@ void LibraryTabPage::onHold(uint32_t row) {
   held_ = rowAt(row);
   const LibraryIndex* i = index();
   if (!i || held_.kind == RowKind::None || held_.kind == RowKind::Disc || held_.kind == RowKind::Section ||
-      held_.kind == RowKind::StatsTryAgain) {
+      held_.kind == RowKind::StatsTryAgain || held_.kind == RowKind::SearchMore) {
     held_ = RowRef{};
     return;
   }

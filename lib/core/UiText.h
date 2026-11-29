@@ -422,8 +422,9 @@ inline constexpr int kListBarPad = 4;
 // A list's lone line when it has no rows (Body, centred: "Nothing here",
 // library.updating_list), 10 px from each edge: nothing is beside it.
 inline constexpr int kListLineW = 300;
-// The Library root's segments (Artists | Albums | Folders, 100 px each):
-// a label (Bold) in its segment less kSegmentPad, else Small.
+// The Library root's segments (Artists | Albums | Folders beside the search
+// button: 100, 99 and 73 px, lib/core/SearchLayout's): a label (Bold) in
+// its segment less kSegmentPad, else Small.
 inline constexpr int kSegmentPad = 4;
 // A header's pill (Ui::drawHeader(): as wide as its label, kHeaderPillPad
 // of pill around it, and the crumb's chevron, kHeaderChevronW): its label
@@ -483,6 +484,18 @@ constexpr HeaderSub headerSub(int x, int titleW, int right, int subW, bool whole
 // kJumpSubRight (12 px before its ✕ pill).
 inline constexpr int kJumpTitleW = 120, kJumpSubRight = 250;
 constexpr int jumpSubRoom(int titleW) { return kJumpSubRight - (12 + titleW + 8); }
+// The Library's search (ui/SearchPage, its results: a LibraryPage list;
+// lib/core/SearchLayout has the geometry). The keys page's field: its
+// placeholder (search.placeholder, Body) after the caret, to 9 px before
+// the field's end (searchlayout::kPlaceholderW, which checks it). The
+// results' header (Ui::drawHeader(), no pill): the quoted query
+// (search.quoted, Bold) from x 28 to 310, cut with "…" past it, and the
+// count (search.results, Small) beside it when it fits whole, else under
+// it, the same width. Past the ranked rows, one centred line (search.more,
+// Small) in the list's width beside the scroll bar, 8 px in at each side.
+inline constexpr int kSearchPlaceholderW = 174;
+inline constexpr int kSearchTitleW = headerRight(0) - 28;  // 282
+inline constexpr int kSearchMoreW = 312 - 16;              // 296
 
 // ---- the Library's names (ui/LibraryPage; librarytext, docs/METADATA.md 5.4) ----
 // An album of more than one disc: a divider row before each disc's first

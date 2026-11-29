@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// What the Library tab's two pages say and draw alike (ui/LibraryPage, the
-// Library's own lists; ui/StatsPage, the listening stats' pages; what they
-// share as a page is LibraryTabPage): the three actions' names, the stats
-// rows' recipe and the entry row's bars, an album's row, and a place on the
-// tab for Ui::push().
+// What the Library tab's two list pages say and draw alike
+// (ui/LibraryPage, the Library's own lists; ui/StatsPage, the listening
+// stats' pages; what they share as a page is LibraryTabPage): the three
+// actions' names, the stats rows' recipe and the entry row's bars, an
+// album's row, and a place on the tab for Ui::push().
 #pragma once
 #include <cstddef>
 #include <cstdint>
