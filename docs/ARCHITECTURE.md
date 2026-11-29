@@ -41,6 +41,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  WaveShape  WaveBar  WaveState (the waveform)                 |
               |  MoodFilter (the mood tail, the word, the filter's rules)     |
               |  FilterGrid  FilteredAlbums (the filters' editor, Albums)     |
+              |  LibrarySearch  SearchLayout (the Library's search)           |
               |  PlayLog (the play log: slot, files, tracker, outbox, gate)   |
               |  StatsFold  StatsFile  StatsGlue (the listening stats)        |
               |  StatsRank  StatsMap  PathHashWalk (their lists, their map)   |
@@ -68,6 +69,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         Fonts (VLW DejaVu + CJK store), Icons, Gfx, Thumbs,   |
               |         EmptyState, FilterSheet (the mood filters' editor)    |
               |         StatsPage (the Library tab's listening stats pages)   |
+              |         SearchPage (the Library's search: the letter grid)    |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
@@ -419,7 +421,7 @@ The rules that keep it deadlock- and glitch-free:
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
 | speaker pump | 1 | 3 | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
 | M5.Speaker | 1 | 2 | mixes to 44.1 kHz mono (its input is always 44.1 kHz now); runs only while the amp is on |
-| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves: `Ui::listMoving()`), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
+| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves, and while the Library's search works on its page: `Ui::listMoving()`; "The Library's search" below), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves, the search works or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
 | Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
 
 ### The loop's pass
@@ -501,8 +503,10 @@ The rules that keep it deadlock- and glitch-free:
      left of the heard track, the seeks);
    - `alsoFreed`, what the step frees besides the index: the queue's
      entries and undo snapshot, a `queue.txt` snapshot write under way
-     (`QueueStore::savingBytes()`), Thumbs' pools, and Auto DJ's join
-     (`AutoDj::fenceBytes()`: 0 while Auto DJ is off);
+     (`QueueStore::savingBytes()`), Thumbs' pools, Auto DJ's join
+     (`AutoDj::fenceBytes()`: 0 while Auto DJ is off) and the Library's
+     search's block (`Ui::search().bytes()`: 0 with no search open; the
+     fence closes it);
    - `autoDjOwed`: a pick is due but Auto DJ's index still joins or
      reopens (`autodj::decide()`'s `owed`, this pass's: `stepAutoDj()`
      ran before). The step then waits before its fence
@@ -510,7 +514,10 @@ The rules that keep it deadlock- and glitch-free:
      pick lands. A held Auto DJ (Repeat One, the sleep timer's End of
      queue, its failure pause) never owes one, so it never blocks a step.
    Then the act: `Fence` (`enterFence()`), `Live` (`leaveFence()`) or
-   `Deferred`.
+   `Deferred`. After it, `Ui::dropSearchPages()`: a Search or results
+   page left over a block the memory check gave back takes the Library
+   tab to its root. Last, the card worker's toast, if one waits
+   (`CardTasks::takeToast()`, shown 3 s).
 8. The USB visualizer, the host's queries, a screenshot, the screen's
    step, the `[stats]` line, and the loop's sleep: `Ui::idleMs()` (1-5
    ms, 20 ms dark), at most 2 ms while Auto DJ's join works
@@ -528,6 +535,7 @@ The rules that keep it deadlock- and glitch-free:
   Behind the fence the trigger says "the library update's fence" and
   nothing is picked.
 - **The give-back** (`LibraryUpdate::setGiveBack()`, main.cpp's
+  `updateGiveBack()`: the Library's search's block, below, then Auto DJ's
   `autoDjGiveBack()`): the join's blocks that fit no smaller free block
   sit at the top of PSRAM's largest free block (`Join::setPlacement()`),
   which the memory check can't see past. When the check fails only
@@ -537,6 +545,14 @@ The rules that keep it deadlock- and glitch-free:
   joins again after the step's Live, or at once when the step defers or
   fails. So Auto DJ never puts a library update off to the next boot
   (logged: `[dj] the library update's memory check: the join given back
+  ...`). It gives back the Library's search's block first
+  (`Ui::giveSearchBack()`; 188,656 B at 21,889 items, in
+  `alsoFreed` too), which the fence would close a moment later: carved
+  at the search's way in from the largest free block's low end, it splits
+  that block wherever the user is (another tab, the dark). Its pages go
+  in that same loop pass, right after the card tasks'
+  (`Ui::dropSearchPages()`, the Library tab at its root; logged `[lib]
+  the library update's memory check: the search's block given back
   ...`).
 
 **One rule for the loop's own card writes** (2026-11-27). The loop task
@@ -555,7 +571,7 @@ so a join is taken first) and its word handed to all three:
 | the gapless window | the heard track's last 5 s, the decoder at its end | waits | the same | waits |
 | the ring | playing, the ring under half | waits | the same | waits |
 | an underrun | 5 s after one | waits | the same | waits |
-| a list moving | it rests (`Ui::listMoving()`) | waits | waits, however long | waits |
+| a list moving | it rests, or the Library's search's work ends (`Ui::listMoving()`: the page's `animating()`) | waits | waits, however long | waits |
 | a finger down | it lifts, or has rested still 15 s (`Input::touching()`) | waits | waits, however long | waits |
 
 The queue's file alone has a limit on the audio's reasons
@@ -563,11 +579,12 @@ The queue's file alone has a limit on the audio's reasons
 (7 s) never leaves them, and the file must not wait for its end (the soak
 that gave it its 30 s rule, Library and queue below; host-tested with every
 pass held: a write at most every 37.4 s). A list or a finger holds it
-however long: a hand comes off the glass. A write under way stops between
-two passes, its temporary file open, and goes on at the pass that lets
-it. The position and the resume point are NVS's and wait for nothing
-(1-2 ms each); `flushNow()` (a power-off, the library update's fence, the
-guard's restart) takes no hold.
+however long: a hand comes off the glass (the search's work ends with the
+keys it was given). A write under way stops between two passes, its
+temporary file open, and goes on at the pass that lets it. The position
+and the resume point are NVS's and wait for nothing (1-2 ms each);
+`flushNow()` (a power-off, the library update's fence, the guard's
+restart) takes no hold.
 
 Until then only the play log waited. `queue.txt` was written 2 s after an
 edit and the Opus cache 3 s after an open, whatever the list did: add an
@@ -1642,10 +1659,10 @@ waits; the loop writes it when `WriteGate` lets it (not from 5 s before
 the heard track's end to 2 s after the next one's start, not during a
 seek or a start's refill, not with the ring under half, not within 5 s of
 an underrun, not while a list moves or a finger is
-anywhere on the glass, the write being on the loop that draws the list's
-frames and answers the finger; the loop's one rule for its own card
-writes, "The loop's pass" above): the file's size and
-FAT time (`f_stat`), its start from the
+anywhere on the glass, nor while the Library's search works, the write
+being on the loop that draws the list's frames and answers the finger;
+the loop's one rule for its own card writes, "The loop's pass" above):
+the file's size and FAT time (`f_stat`), its start from the
 board's clock (`boardclock::at()`; 0 while unset), the seq in NVS
 ("plays"/"seq") first, then one append and its `f_sync`, rotating into
 `plays.1.jnl` at 6,553 slots with a drop note when plays no software read
@@ -2551,7 +2568,7 @@ strings.
   queue's next ones, the Library tab's page, then the rest), a file a step,
   into `tags.jnl`; **compactions** fold the journals into `tags.bin`. Each
   hand-off is `ScanScheduler`'s, which holds the walk and the scan while a
-  list moves (on a lit screen, its page
+  list moves or the Library's search works (on a lit screen, its page
   drawn: in the dark or under a modal none is seen moving, whatever its
   page owes), input just came (a list moving counts as input, so a fling's
   end is followed by the same 500 ms of quiet as a touch),
@@ -3282,9 +3299,13 @@ strings.
   `Hc0`, `Hc1`, `Hc` the cap. `.bss` is 16 B over main's (`StatsLists`
   24 to 44 B); `DanceMode`, `ui::Ui`, `CardTasks` and Auto DJ's object
   are main's sizes (`ui::Ui` held at 9,416 B by a `static_assert` since
-  S3b; 9,520 B since the pages' untangling, the UI section's "The pages'
-  objects"). S3a first carved the snapshot as a plain block, and
-  the device's run 3a-4 (2026-11-21) found that, held, it moved main's
+  S3b; 9,520 B since the pages' untangling, 9,584 B since `StatsPage`,
+  9,608 B since the list's row source in parts, 9,560 B since the A-Z
+  rail's three buttons, 9,568 B since Now Playing's volume keys and
+  9,608 B since the Library's search: the UI
+  section's "The pages' objects"). S3a first
+  carved the snapshot as a plain block, and the device's run 3a-4
+  (2026-11-21) found that, held, it moved main's
   PSRAM (free 3,908 B under, the largest free block 24,576-90,112 B
   under from the second library update on), where the visits alone,
   nothing held, were main's to the byte. The loan carves nothing, so
@@ -3341,8 +3362,9 @@ strings.
   in its padding. `LibraryPage` stays 836 B (the entry row's latch, the
   minute, the drawn shape and texts and the counting days held are in its
   holes; gdb; 608 B, and `StatsPage` 68 B with those four, since the
-  stats' pages are their own object), and `ListView` 432 B and
-  `ListLayout` 12 B (each a `static_assert`).
+  stats' pages are their own object), and `ListView` 432 B (408 B since
+  the A-Z rail's three buttons) and `ListLayout` 12 B (each a
+  `static_assert`).
   `.iram0.text`, `.dram0.data` and `.dram0.bss` are main's (`StatsLists`
   44 B); flash grows by 35,888 B of `.flash.text` and 26,376 B of
   `.flash.rodata` over main 37ed055, the strings and their nine
@@ -3691,7 +3713,8 @@ layer is suspended).
   recognised, both played by the input layer. On the glass the feedback is
   played by whatever acts on the touch (`tapTick()`, `holdTick()`), so it
   confirms only what did something: a tap on a control, a long press on a
-  list row that has a hold (an artist, an album, a Queue row). A long press
+  list row that has a hold (an artist, an album, a Queue row), the search's
+  delete key (it clears the query) or an arrow of the A-Z rail. A long press
   on anything else is no hold: its lift, where it pressed, is a tap (the Ui
   converts it). Nothing on scroll frames. The lists' A-Z rail is buttons:
   its taps and a held arrow's pages tick as any tap. (`railTick()`, a tick
@@ -3967,12 +3990,12 @@ Queue, Dance and Output (with its Pair and About pages).
   `LanguagePage.cpp`, `AboutPage.cpp`). What they share is `OutputTabPage`
   (the header and its touch, the list's, the way in and out, the console's
   line) and `ui/OutputParts.h`'s pieces (the radio, the spinner and its
-  step pushed alone, the signal bars). The Library tab's pages are two
-  objects since 2026-11-29 (one `LibraryPage` served its eight kinds until
-  then, the stats' three through 25 tests of its kind): `LibraryPage`, the
-  Library's own lists (the root's three segments, an artist, an album, all
-  an artist's tracks, a folder; the Albums list's mood filter; the Artists
-  root's first row, the way in to the stats), and `StatsPage`, the
+  step pushed alone, the signal bars). The Library tab's list pages are
+  two objects since 2026-11-29 (one `LibraryPage` served its eight kinds
+  until then, the stats' three through 25 tests of its kind): `LibraryPage`,
+  the Library's own lists (the root's three segments, an artist, an album,
+  all an artist's tracks, a folder; the Albums list's mood filter; the
+  Artists root's first row, the way in to the stats), and `StatsPage`, the
   listening stats' hub, shelves and Last 7 days (`src/ui/StatsPage.cpp`,
   `LibraryStats.cpp` until then). What they share is `LibraryTabPage`
   (`src/ui/LibraryTabPage.cpp`: the place shown and the way in, what plays
@@ -3986,8 +4009,14 @@ Queue, Dance and Output (with its Pair and About pages).
   what a row's action does (`rowAt()`, `playingRow()`, `onRowAction()`).
   The code moved function by function (a script: every line of the two old
   files carried once, or one of the 25 tests dropped), and an album's row,
-  which both draw, is one inline piece. **`ui::Ui`'s size
-  is the owner's call, byte for byte** (a `static_assert`,
+  which both draw, is one inline piece. The Library's search adds a third
+  object, its keys (`SearchPage`: no list, so not a `LibraryTabPage`; it
+  draws its own header), and its results to `LibraryPage`'s kinds
+  (`SearchResults`; "The Library's search", below). A found album's row,
+  but the one that plays, is `LibraryPage`'s own copy of that inline piece,
+  its name and line through `drawFound()` (`drawLibraryRow()`): a change
+  to the piece's look goes in the copy too.
+  **`ui::Ui`'s size is the owner's call, byte for byte** (a `static_assert`,
   `src/ui/Ui.cpp`): 9,416 B until then (S3b's "Byte-exact", 2026-11-22: its
   new bytes in padding holes), and for the untangling one TLSF block up
   (2026-11-27: the carve is the size and 12 B rounded to 256, 9,472 B
@@ -3998,8 +4027,8 @@ Queue, Dance and Output (with its Pair and About pages).
   20 B of bases and touch state). IRAM, `.data` and `.bss` are main's to
   the byte; the image is 3.9 KB larger (six vtables, the console's `uiO`).
   The stats' pages as their own object made it **9,584 B** (+64:
-  `StatsPage` is 68 B, the 60 that a page of the Library tab is and 6 of
-  state; `LibraryPage` went from 836 B to 608, and its header texts are
+  `StatsPage` is 68 B, the 60 that a list page of the Library tab is and
+  6 of state; `LibraryPage` went from 836 B to 608, and its header texts are
   the tab's now, `LibraryTexts`' 224 B); IRAM, `.data` and `.bss` again
   main's, the image 2.3 KB larger.
   **The list's row source** (`ListView::Source`: what a page hands the
@@ -4013,8 +4042,8 @@ Queue, Dance and Output (with its Pair and About pages).
   played's tray), `Rail` (rows sorted by name: the A-Z rail's rows, a
   row's name, the jump grid's title; `alphabetical()` is gone,
   a rail with rows says it) and `Selection` (the Queue's selection mode).
-  The Library tab's pages have the first two, the Queue the third, the
-  Output tab's none. Five hooks one page alone answers are left in the
+  The Library tab's list pages have the first two, the Queue the third,
+  the Output tab's none. Five hooks one page alone answers are left in the
   core, each a list's own matter with a default: a tap with its place on
   the row (the Output card's buttons), and the stats pages' rows that are
   no control but say why, rows still to come, and a body drawn in the
@@ -4023,6 +4052,18 @@ Queue, Dance and Output (with its Pair and About pages).
   pointer for each part a page has, two in `LibraryPage` and in
   `StatsPage`, one in `QueuePage`, and 4 B of the `Ui`'s 8-byte
   alignment); `ListView` is 432 B still, IRAM, `.data` and `.bss` main's.
+  The A-Z rail's thumb taken out for three buttons (2026-11-30, "Lists"
+  below) gave 48 B back, **9,560 B**: 24 of `ListView`'s (408 B since)
+  and 24 of the rail scrub's counts (20 B, and 4 B of their alignment).
+  Now Playing's volume keys (2026-11-29, the volume design's E1) made it
+  **9,568 B** (+8: each of the page's two instances, the page and the
+  glance, keeps when the level's value goes, 4 B).
+  The Library's search made `ui::Ui` **9,608 B** (+40 over main 8324f5d's
+  9,568, `SearchPage`; gdb, 2026-11-27: its 8 B of base, the engine's 12 B
+  handle, its clock, the keys as drawn, the work's time, the finger, the
+  keys waiting and their count, whether the work is the fold, and 1 B of
+  padding); IRAM, `.data` and `.bss` main's to the byte again, the image
+  21,680 B larger (against main 8324f5d, 2026-11-30); not yet on a device.
   **The console's commands have files of their own** (2026-11-29, the
   round's housekeeping; they are in every build still, the release's
   checks drive the device through them). The UI's (`ui...`:
@@ -4030,6 +4071,8 @@ Queue, Dance and Output (with its Pair and About pages).
   the mood filters, the text path's check, the Output tab's pages, the
   listening stats' `uiS` and its made-up views) are `src/ui/UiConsole.cpp`,
   members of `ui::Ui` as before: `Ui.cpp` went from 3,644 lines to 2,926.
+  The Library's search's (`uiQ...`: `Ui::searchCommand()` and what it
+  hands on) joined them in `UiConsole.cpp`.
   main.cpp's commands and benches (`s`, `l`, `q...`, `a...`, the spike's
   screens and `uil`, the scripted finger, `R...`, `G...`, `O...`, `B...`)
   are `src/app/MainConsole.cpp`: `main.cpp` went from 4,458 lines to
@@ -4210,7 +4253,13 @@ Queue, Dance and Output (with its Pair and About pages).
   ("Ka", "Ke", "Ki"... in the library's folding: "Kæthe" is "Ka"), with a
   way back (`JumpIndex`, host-tested: binary searches on the names, no
   index, no memory). In 5,000 artists any one is three taps and a short
-  scroll away. The **volume
+  scroll away. Over a Library list its last cell at the first level is
+  the search's way in (a magnifier: the Library's search, below; faint
+  with no index or behind the update's fence), and each level has a
+  sheet's settle: a touch within 300 ms of its opening goes nowhere (a
+  double tap on the rail's letters' button lands there, on M or T; one
+  on a big letter, on its second level; one on '<', on the search's
+  key). The **volume
   HUD** covers the tab bar for 1.5 s after an A/C hold or the headphones'
   volume keys, with or without absolute volume (20 blocks and the value; a
   change within 2 s of connecting is the link-up cap, not shown; a B hold
@@ -5395,8 +5444,9 @@ Queue, Dance and Output (with its Pair and About pages).
   (never, if the choice is never Track). `ui` says `up, GLANCE (...)` and
   what the glance shows.
 - **The Library** (spec §6.2, mockups 07-15, with the grafts): the root's
-  header is the segmented control **Artists | Albums | Folders** (the root
-  PageRef's id is the segment; each keeps its own scroll; the Library opens
+  header is the search's magnifier (the Library's search, below) and the
+  segmented control **Artists | Albums | Folders** (the root PageRef's id
+  is the segment; each keeps its own scroll; the Library opens
   on the last one). Artists A-Z (a disc with the initial, "1 album, 14
   tracks") > an artist (its Play / Play next / + Queue bar, "All tracks",
   its albums with covers, newest first: "2001 · 14 tracks") > an album's
@@ -5427,7 +5477,9 @@ Queue, Dance and Output (with its Pair and About pages).
   one level the header's pill is **"‹ Library"**, the root crumb (its
   label in Bold up to 82 px, else Small: the title keeps its room; hit
   from x 240 to the edge, or, when it starts left of English's, from its
-  round end and chevron in: `uitext::headerPillZoneX()`). The row
+  round end and chevron in: `uitext::headerPillZoneX()`); never on the
+  search's pages (below): the keys draw their own header, and the
+  results' ‹ goes back to the keys. The row
   holding what plays (its artist, album, track, the folders on its path) is
   tinted in every list. The rail and the jump grid are on the Artists and
   Albums lists and on folders of folders, once over 30. **Mood filters**
@@ -5494,6 +5546,76 @@ Queue, Dance and Output (with its Pair and About pages).
   reading (the boot fold's end, a re-read's end, the clock set).
   The lists are the visit's snapshot, asked as the pages come up and
   released as they go (Library and queue's Listening stats bullet).
+- **The Library's search** (the search canvas's letter grid, the owner's
+  pick of its five keyboards, 2026-11-27; built and host-tested, not yet
+  on a device): two ways in, a magnifier at the left of the root's
+  header (the segments narrowed beside it: Artists 100 px, Albums 99,
+  Folders 73, measured in the ten languages first: Folders' 69 px of room
+  drops Spanish, French and Italian to Small and fits Japanese フォルダ in
+  Bold by 1 px; the Albums dot moved to x 230, 1 px inside its segment)
+  and the jump grid's last cell over a Library list (above). The keys
+  are a page of their own, `SearchPage` (`src/ui/SearchPage.cpp`,
+  PageKind `Search`: no list, no status line): ‹, the field (a magnifier,
+  the query in Bold, its end after "…" when long, the caret; "Search"
+  dim while empty) and, with a query, the count pill (the last finished
+  work's count, grouped, with a chevron: its tap the results); under them
+  A-Z, the space and delete at the jump grid's 7 x 4 places, drawn by its
+  painter (`ui::paintKey()`). A key that would leave nothing found is
+  faint and does nothing (no press, no tick), so a search never ends
+  empty; a hold on delete clears the query. `lib/core/SearchLayout` holds
+  the numbers and the hits (test_ui_library): on a calibrated panel the
+  keys' and the root header's splits are the gaps' middles (every pixel
+  of a key its own); with no correction saved they move right by
+  `filtergrid::skew()`, for a panel that reads right as the lab's did. The
+  engine is `lib/core/LibrarySearch` (test_library_search, against a
+  brute-force oracle over nine libraries): an item is found when every
+  typed word starts one of its words (an artist's name; an album's name
+  and its artist line; a song's title, its artist and its album's name)
+  and at least one starts a word of its own name, folded as the sort
+  folds (`textfold`'s Full replacements: "pene" finds Pénélope, an
+  apostrophe joins). The results are artists, then albums, then songs,
+  each led by the names whose first word, or the word after a leading
+  article, starts with the first typed word ("the" and "l" both lead
+  with The Lantern Choir), in their lists' own orders, 500 at most and then
+  "N more: add a letter to narrow them". They are `LibraryPage`'s
+  `SearchResults` (its id the engine's generation: a page of another
+  query shows nothing), the Library's own rows: an album's "Artist ·
+  2001", a song's note and "Artist · Album"; in a title the first of its
+  words a typed word starts is in the accent, as far as the longest typed
+  word that starts it goes (one part a row, the line under it dim: "lan
+  cho" lights the Lan of The Lantern Choir); an artist or an album opens,
+  a song's bar plays its album from it (Play next and + Queue: the song),
+  a hold gives its sheet; no top bar, crumb or rail. Memory: one PSRAM block
+  (two u32 masks an item, four bitmaps, the ranked rows and the state:
+  188,656 B at 21,889 items) carved at the way in and given back once no
+  Search or results page is left in the Library tab (`Ui::searchEdge()`, in
+  `showTop()`); at a rebuild, the update's fence, its memory check when the
+  new track table's block would not fit otherwise ("The loop's pass", the
+  give-back), a synthetic library and any language picked (a compilation's
+  "Various Artists" is the UI's words), its pages go too and the Library tab
+  starts at its root (its segment kept). The work is
+  resumable: the way in folds every name once (the masks: the first
+  letters of each item's words, its leads; the letters show live
+  meanwhile, a tap waiting for it), so a first letter answers from the
+  masks alone, a longer query reads only the names its masks and the last
+  relaxed set let through, and erasing the last space typed costs
+  nothing. `update()` runs it about 8 ms a pass in steps of 32 items;
+  keys tapped meanwhile wait (4 at most) and are checked against the keys
+  live at its end, when the keys whose look changed and the pill are
+  drawn (the field at once). While it works, or keys wait for it, the page
+  animates (`SearchPage::animating()`: the loop keeps its frame cadence),
+  and the loop takes that for a list moving (`Ui::listMoving()`, a page
+  with no list counting by its `animating()` too). The card worker starts
+  nothing but the library update's build and drops any other step under
+  way to 0 (a slice of the walk or the scan ends after its unit). The
+  walk, the scan and a compaction then wait the input's 500 ms of quiet.
+  The loop's own card writes (a play's slot, the stats' saves, the queue's
+  file, the Opus cache), Auto DJ's join and the listening stats' walk wait
+  for the work's end. MEASURED-HOST at 20,000 songs (Apple clang,
+  the native build's test_measured_host_20k_user_shape): the fold 4.5 ms
+  in album order and 8.7-9.2 ms interleaved, a first letter 0.1-0.25 ms, a
+  second 0.6-4.4 ms (the slowest the "h" of "th", interleaved); the
+  device's figures are `uiQb`'s to take.
 - **The Queue** (spec §6.4, mockups 16-18, with the grafts): opened on the
   playing track (tinted, on top; there again with no row open when the
   queue changed while you were away); the header's summary "4 of 16 · 12
@@ -5997,7 +6119,21 @@ Queue, Dance and Output (with its Pair and About pages).
   a tap on its row opens it (p Pair, whose search starts as a tap's does
   and stops on the way out; j Auto DJ, l Language, a About, d About's
   Device info over About), so a session has no need of a finger on a list
-  of settings. A stats page logs a `[ui] stats` line for each item it stages
+  of settings. `uiQ` prints the Library's search (open or not, over which
+  index, the query, what it found, the keys live, the last work's items,
+  names and time, its block; no wake); `uiQk<keys>` presses keys as taps
+  do (a-z, `_` the space, `<` delete; each key's work done at once and
+  logged: `[ui] search: "gla" 10 (2 artists, 3 albums, 5 songs) live
+  abcz_< in 3.2 ms`), bringing the keys up first (back to them, or
+  pushed); `uiQr` the results, `uiQ-` the query cleared; `uiQb<query>`
+  times each prefix's last key (5 runs, each erased and typed again; no
+  prefix begun once it has held the loop 2 s, counted from the command
+  with the way in and a fold still to finish, the prefix under way and the
+  typing back on top) and types the old query back. They are refused under
+  a dialog or a sheet over the keys, and each but `uiQ` first gives back a
+  boost a moving list kept for its next frame (its work runs at once, in
+  that pass: below the decoder, not above it).
+  A stats page logs a `[ui] stats` line for each item it stages
   in place and for each act or tap it refuses, and `[ui] slow pass`'s
   snapshot part counts the stats' news pass. The screenshot (`X`) reads the list band back through the scroll
   offset, as before. For tests without a hand on the device there is a
