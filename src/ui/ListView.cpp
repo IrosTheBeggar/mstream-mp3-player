@@ -13,14 +13,12 @@
 
 #include <esp_timer.h>
 
-#include "PixelZoom.h"
-#include "ScrubLetter.h"
+#include "ListRail.h"
 #include "UiText.h"
 #include "app/Psram.h"
 #include "ui/Gfx.h"
 #include "ui/HotMem.h"
 #include "ui/Icons.h"
-#include "ui/Overlays.h"
 #include "ui/PanelScan.h"
 #include "ui/Theme.h"
 
@@ -28,8 +26,10 @@ namespace ui {
 
 namespace {
 constexpr int kPitch = ListLayout::kPitch;
-constexpr int kRailW = 36;   // the rail's column, x 284-319 (its touch zone starts at kEdgeHitX)
-constexpr int kThumbH = 30;
+constexpr int kRailW = listrail::kColumnW;  // the rail's column, x 284-319 (its touch zone starts at kEdgeHitX)
+// The letters' button reads "A - Z" a letter a line (its plate is 30 px
+// wide) where the plate is this tall; in a shorter band, "A-Z" on one.
+constexpr int kLettersTall = 46;
 constexpr size_t kRowBytes = static_cast<size_t>(kW) * kRowH * 2;
 constexpr size_t kRailBytes = static_cast<size_t>(kRailW) * ListView::kHeight * 2;
 constexpr size_t line32(size_t n) { return (n + 31) & ~static_cast<size_t>(31); }
@@ -43,87 +43,13 @@ constexpr int32_t kSpinUs = 250;
 // (The hold's priority and sleepUntil() are ui/PanelScan's: a picture put
 // in place goes by them too.)
 
-// ---- a scrub's letter over the list (lib/core ScrubLetter has its rules) ----
-namespace sl = scrubletter;
-// Where the overlays' panel holds its pictures: the card at the top left,
-// the glyph's line beside it, the spinner under that.
-constexpr int kLineX = sl::kCardPx + 8;
-constexpr int kSpinY = sl::kGlyphLine + 8;
-// The panel holds the letter's picture: its owner's tag (ui/Overlays).
-constexpr char kLetterOwner = 0;
-// ... and, in five of its own pixels under the spinner's box, what the card
-// shows: the letter and its ink's box on the card. Read back at the next
-// letter, so that only what the two inked is drawn and pushed (the list has
-// no byte to keep them in: ListView's size is pinned).
-constexpr int kStashX = kLineX;
-constexpr int kStashY = kSpinY + sl::kSpinBox + 4;
-
-// A colour as the sprites hold it (the bytes swapped).
-constexpr uint16_t storedOf(uint16_t rgb565) { return static_cast<uint16_t>((rgb565 >> 8) | (rgb565 << 8)); }
-
-// The card with `key` on it, at the panel's top left. The fonts' largest is
-// the 22 px Title: its glyph is drawn at that size beside the card, white
-// on black (its coverage), and laid in three times as large in the card's
-// two colours, each pixel mixed from the four it lies between
-// (pixelzoom::tinted(): a smooth edge, where a zoom that repeats pixels
-// steps by three). Its ink's box alone (scrubletter::zoom()): the letter
-// that was there is filled over first, the panel knows its box. `card`:
-// the card too (else it is there, with another letter).
-// Returns the part of the card that changed (card coordinates; x1 and y1
-// one past): the whole card, or what the letter before and this one inked
-// between them (a third of the card on the bus, for most pairs of letters).
-pixelzoom::Box drawLetter(M5Canvas& p, char key, uint16_t accent, bool card) {
-  auto* px = static_cast<uint16_t*>(p.getBuffer());
-  if (!px) return sl::kCard;
-  const int stride = p.width();
-  uint16_t* const stash = px + static_cast<int32_t>(kStashY) * stride + kStashX;
-  pixelzoom::Box changed = sl::kCard;
-  if (card) {
-    p.fillRect(0, 0, sl::kCardPx, sl::kCardPx, col::BG);
-    p.fillRoundRect(0, 0, sl::kCardPx, sl::kCardPx, sl::kCardR, accent);
-  } else {
-    // (Nothing known of the letter there: its whole box.)
-    changed = pixelzoom::Box{stash[1], stash[2], stash[3], stash[4]};
-    if (!sl::onCard(changed)) changed = sl::kGlyphBox;
-    p.fillRect(changed.x0, changed.y0, changed.x1 - changed.x0, changed.y1 - changed.y0, accent);
-  }
-  p.fillRect(kLineX, 0, sl::kGlyphLine, sl::kGlyphLine, TFT_BLACK);
-  const char text[2] = {key, 0};
-  Fonts::instance().draw(p, Font::Title, text, kLineX + sl::kGlyphLine / 2, sl::kGlyphLine / 2, sl::kGlyphLine,
-                         TFT_WHITE, TFT_BLACK, Fonts::Align::Centre);
-  const uint16_t* line = px + kLineX;
-  stash[0] = static_cast<uint16_t>(key);
-  stash[1] = stash[2] = stash[3] = stash[4] = 0;
-  pixelzoom::Box ink;
-  if (!pixelzoom::inked(line, sl::kGlyphLine, sl::kGlyphLine, stride, storedOf(TFT_BLACK), &ink)) return changed;
-  const sl::Zoom z = sl::zoom(ink);
-  if (z.sw <= 0 || z.sh <= 0) return changed;
-  pixelzoom::tinted(line + static_cast<int32_t>(z.sy) * stride + z.sx, z.sw, z.sh, stride,
-                    px + static_cast<int32_t>(z.on.y0) * stride + z.on.x0, z.on.x1 - z.on.x0, z.on.y1 - z.on.y0, stride,
-                    storedOf(accent), storedOf(col::DARK));
-  stash[1] = static_cast<uint16_t>(z.on.x0);
-  stash[2] = static_cast<uint16_t>(z.on.y0);
-  stash[3] = static_cast<uint16_t>(z.on.x1);
-  stash[4] = static_cast<uint16_t>(z.on.y1);
-  return card ? sl::kCard : sl::joined(changed, z.on);
-}
-
-// The spinner at its place in the panel: eight dots on a ring, the one at
-// `step` lit.
-void drawSpinner(M5Canvas& p, uint8_t step, uint16_t accent) {
-  static const int8_t kDot[8][2] = {{0, -9}, {6, -6}, {9, 0}, {6, 6}, {0, 9}, {-6, 6}, {-9, 0}, {-6, -6}};
-  p.fillRect(kLineX, kSpinY, sl::kSpinBox, sl::kSpinBox, col::BG);
-  for (int k = 0; k < 8; ++k) {
-    p.fillCircle(kLineX + sl::kSpinBox / 2 + kDot[k][0], kSpinY + sl::kSpinBox / 2 + kDot[k][1], 2,
-                 k == (step & 7) ? accent : col::DIV);
-  }
-}
 }  // namespace
 
 // ui::Ui holds one (Ui.h): S3b's staging state sits in its padding, so the
 // UI's object keeps main's carve (LISTENING-STATS.md 7.2, "Where S3b's UI
-// bytes live"; call 2).
-static_assert(sizeof(ListView) == 432, "ListView grew: ui::Ui's carve moves with it");
+// bytes live"; call 2). (432 B until the A-Z rail's thumb went, 2026-11-30:
+// its scrub's pacer, letter and thumb gave 24 B back.)
+static_assert(sizeof(ListView) == 408, "ListView's size changed: ui::Ui's carve moves with it");
 static_assert(ListView::kMaxStep == listframes::kMaxStep, "the list's step and lib/core's rules for it are one figure");
 
 size_t ListView::hotBytes() {
@@ -178,12 +104,6 @@ bool ListView::begin(ListScroller& scroller, Input& input) {
     }
   }
   if (scan_) scan_->setBand(kTop, height_);
-  // A scrub's bands follow one another: each is drawn a row a loop pass
-  // (bandStep()), so none holds the loop, and the next may start when the
-  // last is done. (uir0's bands, drawn in one go, come as the finger moves.)
-  ScrubPacer::Config pc = pacer_.config();
-  pc.cadenceMs = 0;
-  pacer_.setConfig(pc);
   return true;
 }
 
@@ -229,7 +149,6 @@ void ListView::attach(Source* src, NavModel::PageRef* ref, int32_t defaultOffset
   src_ = src;
   ref_ = ref;
   listtouch::attached(touch_);
-  railKeyShown_ = -1;
   layout_ = ListLayout();
   layout_.set(src->rows(), src->topBar(), leadRow());  // (src_ is `src` by now)
   const int32_t exp = ref ? ref->expanded : -1;
@@ -257,7 +176,6 @@ void ListView::detach() {
   src_ = nullptr;
   ref_ = nullptr;
   touch_.on = listframes::Touch::None;
-  letter_ &= sl::kOn;
 }
 
 void ListView::invalidate() {
@@ -269,7 +187,6 @@ void ListView::invalidate() {
   railUp_ = false;  // the frame redraws the band; the rail with it if it's wanted
   railOffset_ = -1;
   dropStaging();  // (and a recount's stale items with it)
-  letter_ &= sl::kOn;  // (a scrub's letter: the frame draws the rows over it)
 }
 
 void ListView::redraw() {
@@ -278,7 +195,6 @@ void ListView::redraw() {
   railUp_ = false;
   railOffset_ = -1;
   dropStaging();  // (a stale item's slot was dropped at the recount: rendered again)
-  letter_ &= sl::kOn;  // (a scrub's letter: the frame draws the rows over it)
 }
 
 void ListView::dropStaging() {
@@ -286,6 +202,7 @@ void ListView::dropStaging() {
   stageEmpty_ = false;
   stageLeft_ = 0;
   stageBand_ = false;
+  pageOwed_ = false;  // (a page with it: whoever drops these draws the band whole, or begins one)
 }
 
 bool ListView::inPlace() const {
@@ -293,7 +210,7 @@ bool ListView::inPlace() const {
 }
 
 // The source's parts, asked of a source that may have none (Source::
-// headRows(), rail()): no such row, and the rail's '#'.
+// headRows()): no such row.
 bool ListView::topBarIsRow() const {
   HeadRows* const h = src_->headRows();
   return h && h->topBarIsRow();
@@ -302,11 +219,6 @@ bool ListView::topBarIsRow() const {
 bool ListView::leadRow() const {
   HeadRows* const h = src_->headRows();
   return h && h->leadRow();
-}
-
-char ListView::railKey(uint32_t row) const {
-  Rail* const r = src_->rail();
-  return r ? r->railKey(row) : '#';
 }
 
 bool ListView::emptyUnderLead() const {
@@ -414,9 +326,12 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
   // from changedRow on) no longer presses it, nor is its Down an inert
   // row's (listtouch::pressKept()).
   listtouch::recounted(touch_, from, layout_, changedRow, keepPresses);
+  // (A finger on the rail: its button let go with the recount, and the rail
+  // is drawn again without the press.)
+  if (touch_.on == listframes::Touch::Rail && railUp_) railOffset_ = -1;
   const int32_t want = ListLayout::clamp(target >= 0 ? target : offset(), layout_.maxOffset(height_));
   // Nothing on screen to keep (the first frame owed, the screen dark, a
-  // band half drawn: a scrub's, or a recount's own, Way::Band below): the
+  // band half drawn: a recount's own, Way::Band below): the
   // next frame draws the band whole anyway. (Inside a recount's band that
   // is one whole-band draw; no planned caller recounts there: ListView.h.)
   if (!slots_ || band_.active || !inPlace()) {
@@ -452,10 +367,7 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
   // The scrollbar or the rail is drawn again once the items are (7.10: "the
   // scrollbar at rest"): still up meanwhile, so the rows keep beside it,
   // and hidden as ever if the list moves.
-  if (s.rail && railUp_) {
-    railOffset_ = -1;
-    railY_ = -1;  // (pushRail(): the whole rail, not the thumb's rows)
-  }
+  if (s.rail && railUp_) railOffset_ = -1;
   if (inMotion) return;
   // (Still: the scroll stands at the target, whatever a jump owed before
   // said.)
@@ -472,16 +384,12 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
       // every line on screen is drawn again, so nothing else is owed. The
       // edge is drawn again at rest after it, for the new offset, whatever
       // staging() said (the same content can stand elsewhere): the band
-      // pushes no thumb without a finger on the rail, and startBand()
-      // shows the rail only when it isn't up (a move's frame puts it back
-      // itself: prepareFixed(), pushFixed()).
+      // pushes no edge, and startBand() shows it only when it isn't up (a
+      // move's frame puts it back itself: prepareFixed(), pushFixed()).
       dropStaging();
       stageBand_ = true;
       jumped_ = true;
-      if (railUp_) {
-        railOffset_ = -1;
-        railY_ = -1;
-      }
+      if (railUp_) railOffset_ = -1;
       break;
   }
 }
@@ -491,6 +399,7 @@ int32_t ListView::offset() const { return static_cast<int32_t>(std::lround(scrol
 void ListView::scrollTo(int32_t off) {
   scroll_.jumpTo(static_cast<float>(ListLayout::clamp(off, layout_.maxOffset(height_))));
   jumped_ = true;
+  pageOwed_ = false;  // (another jump than a page of the rail's: drawn as jumps are)
 }
 
 bool ListView::visibleRows(uint32_t* first, uint32_t* last) const {
@@ -739,12 +648,12 @@ void ListView::push(const VScrollMap::Span& span, bool committing) {
 void ListView::prepareFixed(int32_t off) {
   railDue_ = edge_ != Edge::None && railWanted_ && rail_;
   if (!railDue_) return;
-  railY_ = drawRailSprite(off);
+  drawRailSprite(off);
   railOffset_ = off;  // (pushFixed() follows in the same frame)
 }
 
-// Under a scrub the rail stays up: it goes back to its place after every
-// move, in the move's bus hold (~2 ms).
+// Where the edge stays up through a move (a recount's, one hold of new
+// lines): it goes back to its place after it, in the move's bus hold (~2 ms).
 void ListView::pushFixed() {
   if (!railDue_) return;
   railDue_ = false;
@@ -863,8 +772,10 @@ void ListView::drawEmpty() {
 
 // ---- the rail / scrollbar ----
 
-// Returns the A-Z thumb's top row in it (-1: the scrollbar's sprite).
-int ListView::drawRailSprite(int32_t off) {
+// The edge's sprite for the list at `off`: the A-Z rail's three buttons
+// (lib/core ListRail: where each is, which do something there), the one
+// under a finger pressed; or the scrollbar.
+void ListView::drawRailSprite(int32_t off) {
   M5Canvas& s = *rail_;
   s.fillSprite(col::BG);
   const int32_t maxOff = layout_.maxOffset(height_);
@@ -874,236 +785,105 @@ int ListView::drawRailSprite(int32_t off) {
     const int th = std::max(16, static_cast<int>(static_cast<int64_t>(track) * height_ / layout_.contentPx()));
     const int y = 4 + ListLayout::thumbTop(off, maxOff, track, th);
     s.fillRoundRect(2, y, 3, th, 1, col::FAINT);
-    return -1;
+    return;
   }
-  const int y = 2 + ListLayout::thumbTop(off, maxOff, height_ - 4, kThumbH);
-  const char key[2] = {railKey(listband::railRow(layout_, off)), 0};
-  s.drawFastVLine(22, 4, height_ - 8, col::DIV);
-  const uint16_t thumb = touch_.on == listframes::Touch::Rail ? src_->accent() : col::BTN_HI;
-  s.fillRoundRect(11, y, 22, kThumbH, 5, thumb);
-  Fonts::instance().draw(s, Font::Bold, key, 22, y + kThumbH / 2, 20,
-                         touch_.on == listframes::Touch::Rail ? col::DARK : col::TXT, thumb, Fonts::Align::Centre);
-  return y;
+  // A button's plate as the jump grid's cells are: the accent under a
+  // finger; one with nothing to do now (an arrow at the list's end) darker,
+  // its mark faint.
+  const int pressed = touch_.on == listframes::Touch::Rail ? touch_.pressedButton : -1;
+  Fonts& f = Fonts::instance();
+  for (int b = 0; b < listrail::kButtons; ++b) {
+    const listrail::Rect r = listrail::plate(b, height_);
+    if (r.h <= 0) continue;
+    const bool live = listrail::acts(b, off, maxOff, railHost_ != nullptr);
+    const bool down = live && pressed == b;
+    const uint16_t plate = down ? src_->accent() : live ? col::BTN : col::CARD;
+    const uint16_t ink = down ? col::DARK : live ? col::TXT : col::FAINT;
+    s.fillRoundRect(r.x, r.y, r.w, r.h, listrail::kPlateR, plate);
+    const int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (b != listrail::kLetters) {
+      icons::drawCentred(s, b == listrail::kUp ? icons::kChevronUp : icons::kChevronDown, cx, cy, ink);
+    } else if (r.h >= kLettersTall) {
+      f.draw(s, Font::Bold, "A", cx, cy - 15, r.w, ink, plate, Fonts::Align::Centre);
+      s.fillRect(cx - 4, cy - 1, 8, 2, ink);
+      f.draw(s, Font::Bold, "Z", cx, cy + 15, r.w, ink, plate, Fonts::Align::Centre);
+    } else {
+      f.draw(s, Font::Small, "A-Z", cx, cy, r.w, ink, plate, Fonts::Align::Centre);
+    }
+  }
 }
 
 void ListView::hideRail() {
   gfx::fill(railX(), kTop, kW - railX(), height_, col::BG);
   railUp_ = false;
   railOffset_ = -1;
-  railY_ = -1;
 }
 
 void ListView::showRail(int32_t off) {
   if (!rail_ || !vs_->active()) return;
-  railY_ = drawRailSprite(off);
+  drawRailSprite(off);
   gfx::push(*rail_, railX(), kTop, kW - railX(), height_);
   railUp_ = true;
   railOffset_ = off;
 }
 
-// A scrub's frame between two band draws: the thumb and its letter where
-// the finger is now, over the band as it stands (through the scroll
-// mapping, like pushFixed()). With the rail on the glass, only the rows
-// the thumb left and the rows it takes (the rail's other rows are the same
-// pixels: the whole column was 12 KB on the bus, 2.4-2.9 ms; a thumb moved
-// a few rows is a tenth of that).
-void ListView::pushRail(int32_t off) {
-  if (!rail_ || !vs_->active()) return;
-  const int was = railUp_ ? railY_ : -1;
-  const int y = drawRailSprite(off);
-  if (was >= 0 && y >= 0) {
-    const int y0 = std::max(0, std::min(was, y));
-    const int y1 = std::min(height_, std::max(was, y) + kThumbH);
-    if (y1 > y0) vs_->pushRectAtScreen(*rail_, 0, y0, kW - railX(), y1 - y0, railX(), kTop + y0, &gfx::holds());
-  } else {
-    vs_->pushAtScreen(*rail_, railX(), kTop, &gfx::holds(), height_);
+// A button of the rail drawn again where it shows, as it is now (pressed
+// under the finger, or let go): its plate's rows alone, as one picture
+// (ui/PanelScan's Whole: begun where the panel's scan won't show it half
+// written). With the rail off the glass, or the band owed whole, nothing
+// here: the frame that is owed draws the rail with it, and the next still
+// pass puts it up, as the touch has it by then.
+void ListView::pushRailButton(int button) {
+  if (!rail_ || edge_ != Edge::Rail || !railUp_ || !inPlace()) return;
+  const listrail::Rect r = listrail::plate(button, height_);
+  if (r.h <= 0) return;
+  drawRailSprite(offset());
+  Whole whole(scan_, kTop + r.y, r.h, kRailW);
+  vs_->pushRectAtScreen(*rail_, 0, r.y, kRailW, r.h, railX(), kTop + r.y, &gfx::holds());
+}
+
+// An arrow's page (lib/core ListRail): the list a page up (-1) or down (1),
+// on a row, within the list. A jump, drawn as a page is (listframes::
+// pageInPlace(), pageStep()). True: there is more of the list that way.
+bool ListView::page(int dir) {
+  const int32_t maxOff = layout_.maxOffset(height_);
+  const int32_t from = offset();
+  const int32_t to = listrail::page(from, dir, maxOff, height_, kPitch);
+  railPagedMs_ = millis();
+  if (to != from) {
+    scroll_.jumpTo(static_cast<float>(to));
+    jumped_ = true;
+    pageOwed_ = true;
   }
-  railY_ = y;
-  railUp_ = true;
-  railOffset_ = off;
+  return listrail::acts(listrail::arrowOf(dir), to, maxOff, true);
 }
 
-void ListView::scrub(uint32_t ms, int y) {
-  const int32_t o = ListLayout::scrubOffset(y - kTop, layout_.maxOffset(height_), height_, kThumbH);
-  if (o != offset()) pacer_.targetChanged(ms);
-  scroll_.jumpTo(static_cast<float>(o));
-  jumped_ = true;
-  // (The letter the thumb shows, drawRailSprite()'s: a lead item or a top
-  // bar reads the first row's, so reaching one is no new letter and no
-  // tick: listband::railRow().)
-  const int key = railKey(listband::railRow(layout_, o));
-  if (listband::letterTicks(railKeyShown_, key)) input_->railTick();  // a tick at each new letter
-  railKeyShown_ = key;
-  letterTake();  // (the letter takes the band, where it shows)
-}
-
-// ---- a scrub's letter over the band ----
-//
-// From the finger's first move on the rail the rows are off the glass: the
-// letter the finger is at stands in the middle of the band, on a card, and
-// the rows around it are filled (a piece a pass: letterClear()); the letter
-// is drawn again at each new one (what the two inked, no more). The band is
-// owed whole from then on (force_), so nothing is pushed in place under
-// the letter (a cover that arrives is painted into its row's sprite and
-// waits there), and no row is drawn while the finger is on the rail: the
-// thumb alone follows it (listframes::choose(), Pass::letter). The rows of
-// where the finger leaves the rail come back together at its lift
-// (letterLoad()). The rules are lib/core ScrubLetter's.
-//
-// The scrub's event only takes the band (letterTake()). Everything the
-// letter puts on the glass is a pass's, when a frame may be drawn
-// (update()'s frameDue: the frame clock's word, and the scroll governor's
-// for the audio's sake: fewer frames, or none, when the decoder's buffer
-// runs low), as every frame of the list's.
-
-// The letter can take this list's band: it is on (uirl0: off), and there is
-// a panel to draw it in and room for it over the rows.
-bool ListView::letterFits() const {
-  return (letter_ & sl::kOn) && overlayPanel() && src_ && slots_ && !gfx::dark() && vs_->active() &&
-         vs_->map().valid() && sl::fits(height_);
-}
-
-void ListView::letterTake() {
-  if (!letterFits() || railKeyShown_ <= 0) return;  // (no panel, or no room for it: the scrub by its rows)
-  const sl::Take t = sl::take(letter_);
-  if (t.took) {
-    band_.active = false;
-    dropStaging();
-    force_ = true;
-  }
-  if (t.spinnerGoes) {
-    // (On the rail again before the rows were shown: a box of 26 px.)
-    const sl::Rect r = sl::spinner(railX(), height_);
-    gfx::fill(r.x, kTop + r.y, r.w, r.h, col::BG);
-  }
-  letter_ = t.bits;
-}
-
-// The card on the glass with the letter the finger is at: put there (the
-// first time: the whole card), or its letter changed. True: something was
-// pushed. (A pass's frame may be drawn: the caller's word.)
-bool ListView::letterDraw() {
-  M5Canvas* const panel = overlayPanel();
-  if (!panel || gfx::dark() || railKeyShown_ <= 0) return false;
-  const auto* px = static_cast<const uint16_t*>(panel->getBuffer());
-  const bool card = !sl::carded(letter_) || panelOwner() != &kLetterOwner || !px;
-  const char key = static_cast<char>(railKeyShown_);
-  // (The card that is up shows this letter: the panel says which.)
-  if (!card && px[static_cast<int32_t>(kStashY) * panel->width() + kStashX] == static_cast<uint16_t>(key)) return false;
-  const pixelzoom::Box changed = drawLetter(*panel, key, src_->accent(), card);
-  setPanelOwner(&kLetterOwner);  // (a sheet's or the grid's picture is gone: it renders its own again)
-  // (One picture to the eye: begun where the panel's scan won't show it half
-  // written, as every picture that changes in place.)
-  gfx::pushRectWhole(*panel, changed.x0, changed.y0, changed.x1 - changed.x0, changed.y1 - changed.y0,
-                     sl::cardLeft(railX()) + changed.x0, kTop + sl::cardTop(height_) + changed.y0);
-  letter_ = sl::cardDrawn(letter_);
-  return true;
-}
-
-// The rows around the card, filled a piece a pass once the card is up: the
-// thumb and the next letter go between two pieces. True: a piece was
-// filled.
-bool ListView::letterClear() {
-  const int n = sl::nextPiece(letter_);
-  if (n < 0) return false;
-  const sl::Rect r = sl::piece(n, railX(), height_);
-  gfx::fill(r.x, kTop + r.y, r.w, r.h, col::BG);
-  letter_ = sl::pieceFilled(letter_);
-  return true;
-}
-
-// The finger rests on the rail under the letter (it has asked for no other
-// place for scrubletter::kRestMs): the rows of that place are rendered into
-// their sprites, one a pass, not pushed. A finger that lifts from its rest
-// finds them there (and their covers, which the card worker may load a
-// little into the rest: letterWaits()); one that moves on left a few ms of
-// work.
-void ListView::letterPrepare(uint32_t nowMs) {
-  if (!pacer_.rested(nowMs, sl::kRestMs)) return;
+// A pass of a page owed: the next of its rows that isn't in a sprite is
+// rendered there, not pushed (one a pass: the loop reads the finger between
+// two, and the glass stays as it was; the rows it shows give up their
+// sprites to the page's). With all of them there, the band is drawn in
+// place from them, in one go: no move of the band, however near the page
+// goes, so the rail's column is never taken along; the rail is pushed again
+// after the rows, as it is for where the list stands now (an arrow that
+// reached the list's end, or left it, changes its look). True: the band was
+// drawn.
+bool ListView::pageStep(int32_t off) {
   const uint32_t n = layout_.itemCount();
-  const rowslots::Keep k = rowslots::shown(offset(), height_, n);
+  const rowslots::Keep k = rowslots::shown(off, height_, n);
   setKeep(k);
-  pacer_.settled();  // (the rows kept are this rest's: a lift's smear goes back to them, letterLoad())
   cost_ = FrameCost{};
   for (uint32_t item = k.first; item <= k.last && item < n; ++item) {
     renderedSlot(item);
-    if (cost_.renders) return;  // (one a pass: the finger is read between two)
+    if (cost_.renders) return false;
   }
-}
-
-// The rows under a letter may be loaded now (their covers: the card worker
-// is not held, Ui::listHoldsCard()): the finger has lifted and the letter
-// waits for them, or it rests on the rail.
-bool ListView::letterWaits() const {
-  return src_ && sl::waits(letter_, scroll_.moving(), touch_.on == listframes::Touch::Rail,
-                           pacer_.rested(millis(), sl::kCoverRestMs));
-}
-
-// A pass after the lift, the letter still over the band (scrubletter::
-// lift() says what it does). First the place: a lift that follows a rest
-// by a move or two was the fingertip rolling as it left (a lift's smear),
-// and the list goes back to where it rested. The rows of that place that
-// aren't in their sprites yet are rendered, not pushed (their covers are
-// asked for by their render, and painted into the sprites as they come).
-// Rows that wait for nothing are shown at once: the letter gives the band
-// back and it is drawn whole in that pass, its rows together from their
-// sprites (a finger that rested before its lift has them a frame's push
-// after it). Else the letter waits for their load a little
-// (Rail::rowsLoading()), a spinner under the card after a moment, and then
-// gives the band back. `frameDue`: a frame may be drawn in this pass.
-// True: something was drawn.
-bool ListView::letterLoad(uint32_t nowMs, bool frameDue) {
-  if (!(letter_ & sl::kLoading) && sl::carded(letter_)) {
-    if (pacer_.smeared(nowMs, sl::kSmearMoves, sl::kSmearMs)) {
-      const int32_t maxOff = layout_.maxOffset(height_);
-      const int32_t rested = sl::restedOffset(keepFirst_, maxOff, kPitch);
-      if (sl::smearBack(offset(), rested, sl::smearReach(maxOff, height_ - kThumbH, kPitch))) {
-        scroll_.jumpTo(static_cast<float>(rested));
-        railKeyShown_ = railKey(listband::railRow(layout_, rested));
-      }
-    }
-    const uint32_t n = layout_.itemCount();
-    const rowslots::Keep k = rowslots::shown(offset(), height_, n);
-    setKeep(k);
-    cost_ = FrameCost{};
-    for (uint32_t item = k.first; item <= k.last && item < n; ++item) renderedSlot(item);
-  }
-  Rail* const rail = src_->rail();
-  sl::LiftIn in;
-  in.bits = letter_;
-  in.loading = rail && rail->rowsLoading();
-  in.frameDue = frameDue;
-  in.phase = (millis() / sl::kSpinMs) & 1;
-  const sl::LiftOut out = sl::lift(in);
-  switch (out.act) {
-    case sl::Lift::Hold: return false;
-    case sl::Lift::Drop:
-    case sl::Lift::Step:
-      letter_ = out.bits;
-      return false;
-    case sl::Lift::Reveal:
-      letter_ = out.bits;
-      drawFrame(offset());  // (the band is owed whole since the letter took it)
-      return true;
-    case sl::Lift::Begin:
-      while (letterClear()) {
-      }
-      letter_ = out.bits;
-      return false;
-    case sl::Lift::Spin: {
-      letter_ = out.bits;
-      M5Canvas* const panel = overlayPanel();
-      if (!panel || gfx::dark()) return false;
-      cost_ = FrameCost{};
-      cost_.kind = FrameCost::Kind::Piece;  // (no frame of the list's: the motion's report counts none)
-      drawSpinner(*panel, out.spin, src_->accent());
-      setPanelOwner(&kLetterOwner);
-      const sl::Rect r = sl::spinner(railX(), height_);
-      gfx::pushRect(*panel, kLineX, kSpinY, r.w, r.h, r.x, kTop + r.y);
-      return true;
-    }
-  }
-  return false;
+  force_ = true;  // (in place: render() keeps the band's start address)
+  const uint32_t t0 = micros();
+  drawFrame(off);
+  // (For the console: how long a page takes to turn, and to come.)
+  Serial.printf("[ui] page: offset %ld to %ld, its rows on the glass in %lu ms, %lu ms after it was asked\n",
+                (long)cost_.from, (long)cost_.to, (unsigned long)((micros() - t0 + 500) / 1000),
+                (unsigned long)(millis() - railPagedMs_));
+  return true;
 }
 
 // ---- frames ----
@@ -1120,21 +900,18 @@ bool ListView::stagingOnly() const {
   return src_ && staged() && !(scroll_.moving() || force_ || band_.active || offset() != drawnOffset_);
 }
 
-// ---- a scrub's band, a row a pass ----
+// ---- a band in place, a row a pass ----
 //
-// Every position a scrub asks for is a jump: the band's 168 lines drawn
-// again in place, 35-47 ms with nothing playing and 80-100 ms with an MP3
-// (MEASURED). Drawn in one go, that was the loop standing still: no touch
-// read, the thumb at 10-19 frames a second, the next band 60 ms after (so
-// the loop could breathe): 5-7 bands a second. So under a finger on the
-// rail the band is drawn a row a loop pass instead: the row's render and
-// its push (8-15 ms), then the loop's pass (the finger read, the thumb
-// drawn where it is now), then the next row. The band takes as long as it
-// did; the thumb never waits for it, and the next band starts when this
-// one is done (ScrubPacer's cadence, 0 here).
+// A jump further than a move is the band's 168 lines drawn again in place,
+// 35-47 ms with nothing playing and 80-100 ms with an MP3 (MEASURED). Drawn
+// in one go, that is the loop standing still: no touch read. So a recount
+// that has to move the list is drawn a row a loop pass instead: the row's
+// render and its push (8-15 ms), then the loop's pass (the finger read),
+// then the next row. The band takes as long as it did. (A page of the
+// rail's arrows has its rows rendered a pass each too, and pushed together:
+// pageStep().)
 
-// (Whether a jump is drawn so, under a finger on the rail or for a recount,
-// is listframes::bandInRows().)
+// (Whether a jump is drawn so is listframes::bandInRows().)
 void ListView::startBand(int32_t off) {
   // (Every line on screen is drawn again: a recount's stale items with it.)
   dropStaging();
@@ -1147,19 +924,12 @@ void ListView::startBand(int32_t off) {
   if (!railUp_ && railWanted_) showRail(off);
 }
 
-// The band's next row (and first the thumb, if the finger moved on:
-// listband::thumbFirst()). True: something was drawn (lastFrame() says
-// what).
+// The band's next row. True: something was drawn (lastFrame() says what).
 bool ListView::bandStep() {
   cost_ = FrameCost{};
   cost_.kind = FrameCost::Kind::Piece;
   cost_.from = band_.from;
   cost_.to = band_.off;
-  const int32_t finger = offset();
-  if (listband::thumbFirst(touch(), rail_ != nullptr, railWanted_, railOffset_, finger)) {
-    pushRail(finger);
-    cost_.rail = true;
-  }
   // The rows of the band keep their slots while it is drawn.
   const uint32_t n = layout_.itemCount();
   setKeep(rowslots::shown(band_.off, height_, n));
@@ -1176,7 +946,6 @@ bool ListView::bandStep() {
     cost_.renderUs = band_.renderUs;
     cost_.bandUs = micros() - band_.startUs;
     if (n == 0 || emptyUnderLead()) drawEmpty();
-    pacer_.bandDrawn(millis());
     ++frames_;
     if (!moving() && ref_) saveRef();
   }
@@ -1208,11 +977,11 @@ void ListView::drawFrame(int32_t off) {
     noteAddress(line, readUs, gate.sentUs);
     ++scanStats_.unsynced;
   }
-  if (touch_.on == listframes::Touch::Rail) pacer_.bandDrawn(millis());
   drawnOffset_ = off;
   force_ = false;
   jumped_ = false;
   stageBand_ = false;  // (the jump it was for is drawn)
+  pageOwed_ = false;
   ++frames_;
   if (!moving() && ref_) saveRef();
 }
@@ -1361,6 +1130,7 @@ bool ListView::scanFrame(bool rows) {
   lastStep_ = n;
   drawnOffset_ = off;
   stageBand_ = false;
+  pageOwed_ = false;
   ++frames_;
   if (!moving() && ref_) saveRef();
   if (keep) {
@@ -1400,7 +1170,7 @@ void ListView::restStill() {
 }
 
 // What a pass finds, for listframes::choose().
-listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) const {
+listframes::Pass ListView::pass(bool frameDue, bool wholeRows) const {
   listframes::Pass p;
   p.at = offset();
   p.drawn = drawnOffset_;
@@ -1411,17 +1181,12 @@ listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) c
   p.bandActive = band_.active;
   p.staged = staged();
   p.stageBand = stageBand_;
+  p.page = pageOwed_;
   p.frameDue = frameDue;
   p.wholeRows = wholeRows;
   p.edge = edge_ != Edge::None;
   p.touch = touch();
-  p.pacing = pacing_;
-  p.pacerOwed = pacer_.owed();
-  p.pacerDue = pacer_.bandDue(nowMs);
-  p.railSprite = rail_ != nullptr;
   p.railUp = railUp_;
-  p.railOffset = railOffset_;
-  p.letter = letter_ & sl::kUp;
   p.dark = gfx::dark();
   p.hwScroll = vs_->active() && vs_->map().valid();
   p.scan = scan_ && scanOn_ && scan_->ready() && p.hwScroll && !p.dark;
@@ -1431,13 +1196,14 @@ listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) c
 }
 
 // What the pass does is lib/core's (listframes::choose(): the rail off the
-// glass while the list moves, a band's next row, a frame owed and due as
-// the rail alone, a move on the panel's scan, a band or a frame drawn now,
-// a recount's stale item at a still pass); the list carries it out.
+// glass while the list moves, a band's next row, a move on the panel's
+// scan, a page of the rail's arrows, a band or a frame drawn now, a
+// recount's stale item at a still pass); the list carries it out.
 bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   if (!src_ || !slots_) return false;
   scroll_.update(nowMs);
-  const listframes::Pass p = pass(nowMs, frameDue, wholeRows);
+  pageHeld(nowMs);  // (an arrow of the rail held: its next page, when it is due)
+  const listframes::Pass p = pass(frameDue, wholeRows);
   const listframes::Choice c = listframes::choose(p);
   bool held = false;  // the pass is above the decoder for a finger
   if (scan_) {
@@ -1459,23 +1225,10 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   if (c.hideRail) hideRail();
   switch (c.frame) {
     case listframes::Frame::BandRow: return bandStep();
-    case listframes::Frame::Rail:
-      // A scrub's position waits for the pacer's cadence, or the finger to
-      // rest: until then the rail alone follows the finger (ScrubPacer).
-      cost_ = FrameCost{};
-      cost_.kind = FrameCost::Kind::Rail;
-      cost_.from = cost_.to = c.off;
-      pushRail(c.off);
-      if (letter_ & sl::kUp) {
-        letterDraw();   // (the letter with the thumb, if it is another now)
-        letterClear();  // (the rows around the card: a piece after them)
-      }
-      ++frames_;
-      return true;
     case listframes::Frame::OnScan: return scanFrame(c.rows);
+    case listframes::Frame::Page: return pageStep(c.off);
     case listframes::Frame::Band:
-      // A scrub's jump (or a recount's): the band a row a pass, the thumb
-      // between them.
+      // A recount's jump: the band a row a pass.
       startBand(c.off);
       if (band_.active) return bandStep();
       drawFrame(c.off);
@@ -1494,33 +1247,13 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
       // animating() true with them.
       if (stageStep()) return true;
       break;
+    case listframes::Frame::Rail:  // (a paced scrub's, the thumb alone: the list asks for none)
     case listframes::Frame::None: break;
-  }
-  // A scrub's letter over the band.
-  if (letter_ & sl::kUp) {
-    // The finger gone: the rows' render, their load, the spinner, the band
-    // (letterLoad()).
-    if (touch_.on != listframes::Touch::Rail) return letterLoad(nowMs, frameDue);
-    // The finger on the rail, the thumb where it is. When a frame may be
-    // drawn: the card, or its letter if it is another now, and of the rows
-    // around the card a piece a pass. Then, where the finger rests, its
-    // rows are made ready.
-    if (frameDue) {
-      const bool letter = letterDraw();
-      const bool piece = letterClear();
-      if (letter || piece) {
-        cost_ = FrameCost{};
-        cost_.kind = FrameCost::Kind::Piece;  // (no frame of the clock's: the next pass may draw the next)
-        return true;
-      }
-    }
-    letterPrepare(nowMs);
-    return false;
   }
   // The edge at rest, or drawn again for a recount once its items are
   // (railOffset_ -1 with it up: 7.10, "the scrollbar at rest"). Under a
-  // finger resting on the A-Z rail it comes up at once, the thumb in the
-  // accent, whatever is owed (the items wait for the finger to go).
+  // finger on the A-Z rail it comes up at once, its button pressed,
+  // whatever is owed (the items wait for the finger to go).
   if (listframes::showRail(c.owed, touch(), staged(), railWanted_, railUp_, railOffset_)) showRail(drawnOffset_);
   // Nothing drawn with a finger on the rows (a move on the scan has its own
   // way out, scanFrame()): the finger rests.
@@ -1611,9 +1344,7 @@ bool ListView::renderNeighbours() {
 
 void ListView::forgetHidden() {
   if (!src_ || !slots_ || drawnOffset_ < 0) return;
-  // (Under a scrub's letter no row is on the glass, and drawnOffset_ is of
-  // before the scrub: every sprite goes, and is rendered again.)
-  const rowslots::Items band = (letter_ & sl::kUp) ? rowslots::Items{} : rowslots::inBand(drawnOffset_, height_);
+  const rowslots::Items band = rowslots::inBand(drawnOffset_, height_);
   for (int i = 0; i < kSlots; ++i) {
     if (slots_[i].item < band.first || slots_[i].item > band.last) slots_[i].item = -1;
   }
@@ -1712,6 +1443,10 @@ struct ListView::TouchHost final : listtouch::Host {
     return true;
   }
   bool onRail(const InputEvent& e) override { return v.edge_ == Edge::Rail && e.inRightEdgeZone(kEdgeHitX); }
+  int railButton(const InputEvent& e) override {
+    const int b = listrail::buttonAt(e.y - kTop, v.height_);
+    return listrail::acts(b, v.offset(), v.layout_.maxOffset(v.height_), v.railHost_ != nullptr) ? b : -1;
+  }
   int32_t itemUnder(const InputEvent& e) override {
     return v.drawnOffset_ == v.offset() ? v.layout_.itemAt(v.offset() + e.y - kTop) : -1;
   }
@@ -1741,23 +1476,8 @@ struct ListView::TouchHost final : listtouch::Host {
   void tapTick() override { v.input_->tapTick(); }
   void holdTick() override { v.input_->holdTick(); }
   void grab() override { v.input_->grab(); }
-  void railDown(uint32_t ms) override {
-    // The rail comes up at once (railWanted_), the thumb in the accent.
-    v.railKeyShown_ = -1;
-    v.railUp_ = false;
-    v.pacer_.begin(ms);
-    // Where the scrub's letter shows, the touch is a slider's:
-    // a drag after a moment's small move, or by resting, with no 12 px to
-    // cross first (the letter follows the finger and nothing moves until
-    // the lift). Else as it was: a drag past the slop, never a long press.
-    if (v.letterFits()) {
-      v.input_->slide();
-    } else {
-      v.input_->noHold();
-    }
-  }
-  void railLifted() override { v.railUp_ = false; }  // redrawn in the resting colours
-  void scrub(uint32_t ms, int y) override { v.scrub(ms, y); }
+  void railLook(int button) override { v.pushRailButton(button); }
+  bool railPage(int dir) override { return v.page(dir); }
   void forgetItem(int32_t item) override {
     for (int i = 0; i < kSlots; ++i) {
       if (v.slots_[i].item == item) v.slots_[i].item = -1;
@@ -1782,27 +1502,22 @@ struct ListView::TouchHost final : listtouch::Host {
   void hold(uint32_t row) override { v.src_->onHold(row); }
 };
 
-// What the event does is lib/core's (listtouch::onEvent(): a Down on the
-// rail, on a moving list, on a still one; a drag; a tap on what was pressed;
-// a hold; the empty state's buttons); the list carries it out.
+// What the event does is lib/core's (listtouch::onEvent(): a Down on a
+// moving list, on a still one, on the rail's buttons; a drag; a tap on what
+// was pressed; a hold; the empty state's buttons); the list carries it out.
 void ListView::onEvent(const InputEvent& e) {
   if (!src_) return;
   TouchHost host(*this);
-  // A scrub's letter has the band: the rows under it aren't on the
-  // glass, so a finger that lands on them presses nothing, its whole touch
-  // long. (On the rail: the scrub is on again.)
-  using T = InputEvent::Type;
-  // (A touch's first event: its Down, or the DragStart of a swipe up from
-  // the button strip, which has none and is never the rail's.)
-  const bool strip = e.type == T::DragStart && e.fromStrip;
-  if (e.type == T::Down || strip) letter_ = sl::touchBegins(letter_, host.onRail(e), strip);
-  if (letter_ & sl::kSwallow) {
-    if (e.type == T::Tap || e.type == T::Release || e.type == T::DragEnd || e.type == T::Cancel) {
-      letter_ = sl::touchEnds(letter_);
-    }
-    return;
-  }
   listtouch::onEvent(touch_, e, layout_, scroll_, host);
+}
+
+// An arrow of the rail held: its next page when it is due (lib/core
+// ListRail's pace, ListTouch's rule: a tick and the page, and at the list's
+// end the arrow lets go).
+void ListView::pageHeld(uint32_t nowMs) {
+  if (touch_.on != listframes::Touch::Rail || !touch_.paging || !listrail::repeatDue(nowMs, railPagedMs_)) return;
+  TouchHost host(*this);
+  listtouch::repeat(touch_, host);
 }
 
 // ---- the standard row pieces ----

@@ -84,6 +84,10 @@ struct Pass {
   bool bandActive = false;  // a band is being drawn a row a pass
   bool staged = false;      // a recount's stale items are owed
   bool stageBand = false;   // ... and its jump is drawn as a band
+  // The jump owed is a page of the A-Z rail's arrows (lib/core ListRail):
+  // its rows rendered first, then the band drawn in place from them
+  // (Frame::Page).
+  bool page = false;
   // The clock.
   bool frameDue = false;   // a frame may be drawn (the frame clock)
   bool wholeRows = false;  // the governor: move in whole rows
@@ -115,6 +119,7 @@ enum class Frame : uint8_t {
   Rail,     // the rail alone follows the finger (a paced scrub's position waits)
   OnScan,   // a move, timed to the panel's scan
   Band,     // a jump drawn a row a pass: its band begins (should it have none to draw, a Whole)
+  Page,     // a page of the rail's arrows: a row of it rendered, or all of them there, the band in place
   Whole,    // a frame drawn now: a move off the scan, a jump, a redraw in place
   Stage,    // a recount's next stale item, at a still pass
 };
@@ -138,6 +143,19 @@ constexpr bool bandInRows(const Pass& p, int32_t off) {
   return d > p.maxStep || -d > p.maxStep;
 }
 
+// A jump to `off` is a page of the A-Z rail's arrows, drawn as one: its rows
+// are rendered first, one a pass, with the glass as it was (the finger is
+// read between two: a second tap, a hold's lift), and then the band is drawn
+// in place from them in one go: the push alone, 23 ms for its four rows on
+// the Core2, where a band drawn a row a pass changes the glass for 50-100.
+// In place however near the page goes (the list's last page is a row or two
+// away): a move would take the rail's column with the rows, and put it back
+// a moment later. Where the band is owed whole anyway, or nothing is on the
+// glass to keep: a frame drawn now, as any jump.
+constexpr bool pageInPlace(const Pass& p, int32_t off) {
+  return p.page && !p.force && p.drawn >= 0 && !p.dark && p.hwScroll && off != p.mapOffset;
+}
+
 // The pass's choice. In its order:
 //   - the rail sits in the scrolled band, so it is off the glass while the
 //     list moves (still catching up with the finger, a step a frame, is
@@ -145,8 +163,8 @@ constexpr bool bandInRows(const Pass& p, int32_t off) {
 //   - a band under way goes on, a row a pass;
 //   - a frame owed and due: under a paced scrub the rail alone until the
 //     band is due; a step of a list that moves on the panel's scan when it
-//     can be followed; a jump under the rail (or a recount's) as a band;
-//     else drawn now;
+//     can be followed; a page of the rail's arrows as one (its rows first);
+//     a jump under the rail (or a recount's) as a band; else drawn now;
 //   - nothing owed: a recount's stale item, one a frame, at a still pass
 //     (no finger, the scroll at rest).
 inline Choice choose(const Pass& p) {
@@ -179,6 +197,8 @@ inline Choice choose(const Pass& p) {
       c.frame = p.railOffset == c.off || !p.railSprite ? Frame::None : Frame::Rail;
     } else if (stepped && p.scan && !c.railWanted) {
       c.frame = Frame::OnScan;
+    } else if (pageInPlace(p, c.off)) {
+      c.frame = Frame::Page;
     } else {
       c.frame = bandInRows(p, c.off) ? Frame::Band : Frame::Whole;
     }
@@ -357,9 +377,9 @@ constexpr bool keepAllowed(bool governorNormal, bool audioFlows, uint32_t ringMs
 constexpr bool fingerHolds(bool scan, Touch touch, bool allowed) { return scan && allowed && touch == Touch::List; }
 
 // What a pass draws that is not for the boost, whoever holds it: a band or
-// one of its rows, a frame drawn whole, the rail, a recount's item (tens of
-// milliseconds some of them: the decoder's turn comes first there, as it
-// did). A move on the scan, and a pass that draws nothing, are.
+// one of its rows, a page, a frame drawn whole, the rail, a recount's item
+// (tens of milliseconds some of them: the decoder's turn comes first there,
+// as it did). A move on the scan, and a pass that draws nothing, are.
 constexpr bool longDraw(Frame f) { return f != Frame::OnScan && f != Frame::None; }
 
 // After a frame the boost is kept past: whether the loop keeps away to the

@@ -298,6 +298,66 @@ void test_a_band_goes_on_a_row_a_pass() {
   TEST_ASSERT_TRUE(c.railWanted);
 }
 
+// A page of the A-Z rail's arrows (lib/core ListRail) is a jump drawn as a
+// page: its rows rendered first, then the band in place from them, the rail
+// standing beside it. However near it goes: the list's last page is a row or
+// two away, which the hardware scroll would take as a move, the rail's
+// column with it.
+void test_a_page_of_the_rail() {
+  Pass p = listAt(4200, 4200 + 4 * kPitch);
+  p.edge = true;
+  p.railUp = true;
+  p.jumped = true;
+  // (Any other jump that far is drawn now, in one go.)
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.page = true;
+  Choice c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::Page);
+  TEST_ASSERT_EQUAL_INT32(4200 + 4 * kPitch, c.off);
+  TEST_ASSERT_TRUE(c.railWanted);
+  TEST_ASSERT_FALSE(c.hideRail);
+  // It is no draw for the boost: the decoder's turn comes first.
+  TEST_ASSERT_TRUE(longDraw(c.frame));
+  // The same under a finger still on the arrow (its hold's pages).
+  p.touch = Touch::Rail;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  TEST_ASSERT_TRUE(choose(p).railWanted);
+  p.touch = Touch::None;
+  // A row away: a page still, where a recount's jump is one move.
+  p.at = 4200 + kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  p.at = 4200 - kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  p.page = false;
+  p.stageBand = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  // (A recount's jump further off stays a band a row a pass.)
+  p.at = 4200 + 4 * kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Band);
+  p.stageBand = false;
+  p.page = true;
+  // It waits for a pass whose frame may be drawn.
+  p.frameDue = false;
+  c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::None);
+  TEST_ASSERT_TRUE(c.owed);
+  p.frameDue = true;
+  // Where the band is owed whole, on a dark screen, or with the hardware
+  // scroll off: drawn now, as any jump.
+  p.force = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.force = false;
+  p.dark = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.dark = false;
+  p.hwScroll = false;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.hwScroll = true;
+  // A band under way comes first (a recount's): the page after it.
+  p.bandActive = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::BandRow);
+}
+
 // A scrub's letter over the band (ui/ListView's trial): no row is drawn
 // while it stands there. Under the finger the thumb alone follows it, a
 // frame due or not; after the lift nothing, the band owed whole to the pass
@@ -1649,6 +1709,7 @@ int main(int, char**) {
   RUN_TEST(test_the_rail_leaves_while_the_list_moves);
   RUN_TEST(test_a_finger_on_the_rail);
   RUN_TEST(test_a_band_goes_on_a_row_a_pass);
+  RUN_TEST(test_a_page_of_the_rail);
   RUN_TEST(test_a_letter_over_the_band);
   RUN_TEST(test_a_recounts_items_at_a_still_pass);
   RUN_TEST(test_one_frame_a_refresh);

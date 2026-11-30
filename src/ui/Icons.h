@@ -28,6 +28,8 @@ extern const Icon kPrev;
 extern const Icon kMore;
 extern const Icon kChevronRight;
 extern const Icon kChevronLeft;
+extern const Icon kChevronUp;     // the A-Z rail's arrows: the list a page up, a page down (18 x 10)
+extern const Icon kChevronDown;
 extern const Icon kCheck;
 extern const Icon kCross;
 extern const Icon kPlus;

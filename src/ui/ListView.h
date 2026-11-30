@@ -10,13 +10,12 @@
 #include "KineticScroll.h"
 #include "ListBand.h"
 #include "ListFrames.h"
+#include "ListRail.h"
 #include "ListStage.h"
 #include "ListTouch.h"
 #include "ListLayout.h"
 #include "NavModel.h"
 #include "RowSlots.h"
-#include "ScrubLetter.h"
-#include "ScrubPacer.h"
 #include "UiStrings.h"
 #include "ui/EmptyState.h"
 #include "ui/Fonts.h"
@@ -66,33 +65,21 @@ class PanelScan;
 //     inside the scrolled band, which moved them with every frame (the
 //     user's "the scroll bar on the right jitters when swiping"): they are
 //     hidden while the list moves (their column cleared once, the rows then
-//     pushed full width over it), and drawn again when it settles, or at
-//     once when a finger lands on the rail (x 280 to the edge). A drag on it
-//     scrubs (a tick per new letter); a tap opens the jump grid (the
-//     RailHost's: the Ui's overlay). Every position a scrub asks for is a
-//     jump, the band drawn whole (35-50 ms on the device, 80-100 with an
-//     MP3 playing: a 695-artist list moves five rows a pixel of finger), so
-//     rows drawn under the finger trail it. Where there is room for it, a
-//     scrub's letter takes the band instead (lib/core ScrubLetter;
-//     letterTake() .. letterLoad()): the rows are off the glass, the letter
-//     the finger is at stands on a card in their middle, the thumb follows
-//     the finger at the frame clock's word, and the rows of where the
-//     finger leaves the rail come back together at its lift, made ready
-//     under the letter if it paused there. The touch is a slider's then
-//     (TouchRecognizer::slide()): a drag after a moment's small move or a
-//     moment's rest, no 12 px to cross first. Without the letter (a band
-//     too short for it, console uirl0) the band is drawn under the finger,
-//     a row a loop pass (bandStep(): 8-15 ms a row), and between two rows
-//     the loop reads the finger and draws the thumb and its letter where it
-//     is now (the rows of the rail the thumb left and takes: under a
-//     millisecond), in every pass where the finger moved on
-//     (listband::thumbFirst()); the next band starts when this one is done.
-//     (Until 0.14.0 a band was one 47-100 ms stand of the loop and the next
-//     waited 60 ms: 5-7 bands and 10-19 thumbs a second.) While a finger is
-//     on the rail (railTouch()) the card worker is held as for a moving
-//     list (Ui::listMoving()): no cover, no slice of the walk or the scan
-//     reads the card under the scrub; but under a letter whose finger rests
-//     it loads the covers of the rows made ready (letterWaits()).
+//     pushed full width over it), and drawn again when it settles. The rail
+//     is three buttons (lib/core ListRail; x 284 to the edge, a finger's
+//     zone from x 280): an up arrow and a down arrow, whose tap takes the
+//     list a page their way and which page on while held, and between them
+//     the letters' button, whose tap opens the jump grid (the RailHost's:
+//     the Ui's overlay). A page's rows are rendered first, one a loop pass
+//     with the glass as it was, and the band is then drawn in place from
+//     them in one go (page(), pageStep()): the rail stands beside it, and
+//     the page turns in the push's 23 ms. An arrow at the list's end is
+//     faint and takes no press. A drag that starts on the rail moves the
+//     list, as one from a row does; a finger that lands in its column while
+//     the list moves catches the list (the rail isn't on the glass then).
+//     Until 2026-11-30 the rail was a thumb to drag, with the letter it was
+//     at over the band: the owner had it taken out for the jump grid, which
+//     goes to the same places with nothing drawn on the way.
 //
 // A move is drawn in steps of at most kMaxStep lines a frame, the hardware
 // scroll's one-hold step: a finger faster than that (over ~6,000 px/s at a
@@ -197,8 +184,8 @@ public:
     ~HeadRows() = default;
   };
 
-  // Rows sorted by name (Source::rail()): the A-Z rail on a long list, with
-  // each row's letter, and the jump grid.
+  // Rows sorted by name (Source::rail()): the A-Z rail on a long list (its
+  // arrows and its letters' button), and the jump grid that button opens.
   class Rail {
   public:
     // The rail's rows: the first railRows() rows are sorted by name (the
@@ -211,10 +198,6 @@ public:
     virtual const char* railName(uint32_t row) = 0;
     // What the jump grid says it jumps in ("Artists").
     virtual const char* jumpTitle() = 0;
-    // The rows on screen still wait for something of theirs (an album's
-    // cover on its way from the card): a scrub's letter stays over them
-    // a little longer for it (scrubletter::lift()).
-    virtual bool rowsLoading() { return false; }
 
   protected:
     ~Rail() = default;
@@ -330,7 +313,7 @@ public:
     ~Source() = default;
   };
 
-  // A tap on the A-Z rail: the jump grid (the Ui opens it).
+  // A tap on the A-Z rail's letters: the jump grid (the Ui opens it).
   class RailHost {
   public:
     virtual void onRailTap() = 0;
@@ -385,7 +368,7 @@ public:
   //   where it stands now. Clamped to the new items, and ignored while the
   //   list moves (a finger, a fling: it stays with them). How it gets there
   //   is listlayout::wayOf()'s: in place, one move of up to kMaxStep, or
-  //   further the band in place there a row a pass (as a scrub's jump).
+  //   further the band in place there a row a pass (startBand()).
   //   `expanded`: the row whose bar is open after (-1: none; arrival()
   //   keeps it only within a visit, where the landing found 0 rows drawn,
   //   so no bar up: the one it puts back is staged with the rows). A
@@ -406,8 +389,8 @@ public:
   //   press, whatever `changedRow` restages.
   // A finger on an item that changed no longer presses it (its tap would
   // act on a row the listener didn't pick). With nothing on screen to keep
-  // (the first frame owed, the screen dark, a band under way: a scrub's, or
-  // a recount's own a row a pass) it is a reload(): the next frame draws
+  // (the first frame owed, the screen dark, a band under way: a recount's
+  // own, a row a pass) it is a reload(): the next frame draws
   // the band whole anyway. So a second recount inside a recount's band
   // (4-5 passes, the band at a kept scroll) costs one whole-band draw; no
   // planned caller makes one (at a landing at 420 the tray is off screen).
@@ -452,7 +435,7 @@ public:
   // Every loop pass while the page is up. `frameDue`: a frame may be drawn
   // (the UI's frame clock); `wholeRows`: the audio is short of time, move
   // in whole rows (ScrollGovernor). True if a frame was drawn (or a row of
-  // a scrub's band: lastFrame().kind).
+  // a band drawn a row a pass: lastFrame().kind).
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows);
   // The panel's scan (ui/PanelScan; nullptr: none): a moving list's
   // frames then go by it (lib/core ScanSync): each move's rows rendered
@@ -460,8 +443,8 @@ public:
   // a frame every refresh (71.5 a second on the Core2), a fling drawn
   // where it will be when the frame shows; a frame the loop comes too
   // late for is drawn at once (a tear, the pace kept). Without it, or
-  // when it can't be read: on the Ui's frame clock, as before. A scrub's
-  // frames (the rail up) and full redraws never wait for it. A row drawn
+  // when it can't be read: on the Ui's frame clock, as before. Full
+  // redraws never wait for it. A row drawn
   // again where it shows (a press, a cover that landed, a recount's row,
   // pushOnRow()'s piece) goes by it too, as one picture (PanelScan's
   // Whole): begun where the scan won't show it half written, in one bus
@@ -500,26 +483,6 @@ public:
   // motion of the list's (Ui::trackMotion() logs no "[ui] scroll" line for
   // pushes in place, and Ui::listMoving() holds no card work for them).
   bool stagingOnly() const;
-  // A scrub's letter stands over the band and its rows may load: after the
-  // lift, waiting for them, or under a finger that rests on the rail. The
-  // card worker isn't held: it is what loads them.
-  bool letterWaits() const;
-  // A scrub's letter has the band: the loop comes back at once
-  // (Ui::idleMs()), for the thumb, the next letter, the rows after the lift.
-  bool letterUp() const { return src_ && (letter_ & scrubletter::kUp); }
-  // A finger is on the A-Z rail: scrubbing, or resting on it to read the
-  // letter (it still scrubs when it slides). The card worker is held
-  // meanwhile, as for a moving list.
-  bool railTouch() const { return src_ && touch_.on == listframes::Touch::Rail; }
-  // The scrub's pacing (ScrubPacer) off: every position a band draw at
-  // once, as before 0.12.0 (console uir0, to compare by hand).
-  void setScrubPacing(bool on) { pacing_ = on; }
-  bool scrubPacing() const { return pacing_; }
-  // A scrub's letter over the band, off: the rows drawn under the finger,
-  // a band at a time, as before it (console uirl0, to compare by hand; RAM
-  // only, on at every start).
-  void setScrubLetter(bool on) { letter_ = on ? scrubletter::kOn : 0; }
-  bool scrubLetter() const { return letter_ & scrubletter::kOn; }
   // Between frames while the list moves: the item just past the edge it
   // moves toward, rendered into a spare slot now, so the frame that
   // brings it on screen only pushes it. On the device a row's render
@@ -559,30 +522,27 @@ public:
   const ListLayout& layout() const { return layout_; }
   const KineticScroll& scroll() const { return scroll_; }
   uint32_t framesDrawn() const { return frames_; }
-  // The last frame's items rendered, the time that took, and its move; or
-  // a scrub's frame of the rail alone (Kind::Rail: no items, no move).
-  // Or a row of a scrub's band (Kind::Piece: the band is drawn a row a
-  // loop pass under a finger on the rail; its last row's pass is the
-  // Kind::Band frame, with the whole band's rows, and its time from its
-  // first row to its last in bandUs). Or a recount's stale item pushed in
-  // place (Kind::Stage: recountStaged(), one a frame; from and to the drawn
-  // offset). `rail`: the thumb was drawn too.
+  // The last frame's items rendered, the time that took, and its move. Or
+  // a row of a band drawn a row a loop pass (Kind::Piece: a recount's jump;
+  // its last row's pass is the Kind::Band frame, with the whole band's
+  // rows, and its time from its first row to its last in bandUs). Or a
+  // recount's stale item pushed in place (Kind::Stage: recountStaged(), one
+  // a frame; from and to the drawn offset).
   struct FrameCost {
-    enum class Kind : uint8_t { Band, Rail, Piece, Stage };
+    enum class Kind : uint8_t { Band, Piece, Stage };
     static constexpr uint16_t kNoItem = 0xFFFF, kEmptyLine = 0xFFFE;
     Kind kind = Kind::Band;
-    bool rail = false;
     // A Stage frame's item pushed (kEmptyLine: the empty line), for the
     // stats pages' log line (D17); kNoItem otherwise. (In the padding after
-    // `rail`: ListView stays 432 B.)
+    // `kind`.)
     uint16_t item = kNoItem;
     uint32_t renders = 0, renderUs = 0;
     uint32_t bandUs = 0;
     uint32_t waitUs = 0;  // of the pass's time, waiting for the frame's window on the panel's scan
     int32_t from = 0, to = 0;
   };
-  // A scrub's band is being drawn: the loop comes back at once for its
-  // next row (Ui::idleMs()).
+  // A band is being drawn a row a pass (a recount's jump): the loop comes
+  // back at once for its next row (Ui::idleMs()).
   bool bandUnderWay() const { return src_ && band_.active; }
   const FrameCost& lastFrame() const { return cost_; }
   uint32_t aheadRenders() const { return aheadRenders_; }
@@ -640,7 +600,6 @@ private:
   // The source's parts, asked of a source that may have none.
   bool topBarIsRow() const;
   bool leadRow() const;
-  char railKey(uint32_t row) const;
   bool emptyUnderLead() const;
   // The band on the glass is the scroll map's as drawn (none owed whole):
   // a piece can go where it shows.
@@ -689,30 +648,24 @@ private:
   void noteAddress(int line, int64_t readUs, int64_t sentUs);
   bool pushItemInPlace(uint32_t item);
   void setExpanded(int32_t row);
-  int drawRailSprite(int32_t off);
+  void drawRailSprite(int32_t off);
   // What a pass finds, and where the finger is, for lib/core's ListFrames.
-  listframes::Pass pass(uint32_t nowMs, bool frameDue, bool wholeRows) const;
+  listframes::Pass pass(bool frameDue, bool wholeRows) const;
   listframes::Touch touch() const { return touch_.on; }
   void startBand(int32_t off);
   bool bandStep();
-  // A scrub's letter (lib/core ScrubLetter). It can take this list's band;
-  // it takes it (scrub(): no row is drawn from then on). In a pass whose
-  // frame may be drawn: its card put on the glass, or the letter on it
-  // changed (true: something was pushed); the rows around it filled, a
-  // piece a pass (true: one was). The rows of where the finger rests made
-  // ready under it. And what a pass does after the lift (true: something
-  // was drawn).
-  bool letterFits() const;
-  void letterTake();
-  bool letterDraw();
-  bool letterClear();
-  void letterPrepare(uint32_t nowMs);
-  bool letterLoad(uint32_t nowMs, bool frameDue);
   void hideRail();
   void showRail(int32_t off);
-  // The rail alone, for `off` (a scrub's frame between band draws).
-  void pushRail(int32_t off);
-  void scrub(uint32_t ms, int y);
+  // The A-Z rail's buttons (lib/core ListRail). One of them drawn again
+  // where it shows, as it is now (pressed under the finger, or let go). An
+  // arrow's page: the list a page that way (true: and more of it that way
+  // after); what a pass does for it (a row of it rendered, or the band
+  // drawn from them: true). And an arrow held: its next page, when it is
+  // due.
+  void pushRailButton(int button);
+  bool page(int dir);
+  bool pageStep(int32_t off);
+  void pageHeld(uint32_t nowMs);
   void drawEmpty();
   void saveRef();
   // ListScroller::Painter
@@ -725,7 +678,7 @@ private:
   Input* input_ = nullptr;
   RailHost* railHost_ = nullptr;
   Slot* slots_ = nullptr;     // PSRAM, kSlots
-  M5Canvas* rail_ = nullptr;  // PSRAM, 36 x 168
+  M5Canvas* rail_ = nullptr;  // PSRAM, 36 x 168: the A-Z rail's buttons, or the scrollbar
   Source* src_ = nullptr;
   NavModel::PageRef* ref_ = nullptr;
   int height_ = kHeight;
@@ -745,24 +698,17 @@ private:
   bool stageEmpty_ = false;
   uint8_t stageLeft_ = 0;
   int32_t railOffset_ = -1;  // the offset the rail on screen was drawn for (-1: not up, or drawn again at rest)
-  int railY_ = -1;           // the A-Z thumb's top row in the rail on screen (-1: none, or the scrollbar)
-  // A scrub's band drawn a row a pass (bandStep()): what is left of it
-  // (lib/core ListBand).
+  // A band drawn a row a pass (bandStep()): what is left of it (lib/core
+  // ListBand).
   listband::Band band_;
-  int railKeyShown_ = -1;    // the scrub's last letter (a tick at each new one)
-  ScrubPacer pacer_;         // a scrub: when the band follows the finger
+  uint32_t railPagedMs_ = 0;  // when an arrow of the rail last paged (its hold's next page: listrail::repeatDue())
   // The finger on the list, from its Down to its lift (lib/core ListTouch:
   // what is pressed, where the finger is, whether it moved the list or
-  // caught it moving and hasn't moved it yet). 24 bytes, and with the three
-  // bools and the letter's byte after it the 28 its fields and theirs took:
-  // ListView stays 432 B.
+  // caught it moving and hasn't moved it yet).
   listtouch::State touch_;
-  bool pacing_ = true;       // a scrub's band at ScrubPacer's pace, or at every position (uir0)
   bool stageBand_ = false;  // the jump owed is a recount's: drawn as a band a row a pass (listlayout::Way::Band)
+  bool pageOwed_ = false;   // ... or a page of the rail's arrows: its rows first, then the band in place (pageStep())
   bool bodyUp_ = false;     // render(): the source drew its body, push() fills nothing under it
-  // A scrub's letter: its state (scrubletter's bits), in the byte beside
-  // the bools.
-  uint8_t letter_ = scrubletter::kOn;
   uint32_t keepFirst_ = 0, keepLast_ = 0;
   uint32_t frames_ = 0;
   FrameCost cost_;

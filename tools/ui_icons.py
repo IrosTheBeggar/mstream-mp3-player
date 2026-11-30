@@ -152,6 +152,27 @@ def chevron_left():
     return chevron_right().transpose(Image.FLIP_LEFT_RIGHT)
 
 
+def chevron_up():
+    # The A-Z rail's arrows (the list a page up, a page down): the row
+    # chevron's stroke, larger, for a button's mark.
+    return from_art([
+        "........##........",
+        ".......####.......",
+        "......######......",
+        ".....###..###.....",
+        "....###....###....",
+        "...###......###...",
+        "..###........###..",
+        ".###..........###.",
+        "###............###",
+        "##..............##",
+    ])
+
+
+def chevron_down():
+    return chevron_up().transpose(Image.FLIP_TOP_BOTTOM)
+
+
 def check():
     return from_art([
         "..........##",
@@ -606,6 +627,8 @@ ICONS = [
     ("More", more),
     ("ChevronRight", chevron_right),
     ("ChevronLeft", chevron_left),
+    ("ChevronUp", chevron_up),
+    ("ChevronDown", chevron_down),
     ("Check", check),
     ("Cross", cross),
     ("Plus", plus),

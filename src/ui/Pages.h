@@ -448,9 +448,6 @@ public:
   void onHold(uint32_t row) override;
   char railKey(uint32_t row) override;
   const char* railName(uint32_t row) override;
-  // (For a scrub's letter: an album on screen whose cover is still on its
-  // way.)
-  bool rowsLoading() override;
   bool tinted(uint32_t row) override;
 
 protected:

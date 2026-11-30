@@ -35,7 +35,7 @@ using uistr::S;
 // The UI's object, byte-exact: every byte it gains is the owner's call.
 // For S3b that call was "no growth" (2026-11-22; docs/LISTENING-STATS.md
 // section 1): main's 9,416 B to the byte, the stats pages' few new bytes in
-// its padding holes (Ui's after railHold_, ListView's before lastHoldUs_,
+// its padding holes (Ui's after thumbsStale_, ListView's before lastHoldUs_,
 // LibraryPage's, ListLayout's after topBar_). For the pages' untangling
 // (2026-11-27) the owner let it go one TLSF block up. main.cpp carves it in
 // PSRAM (psramNew: the size and 12 B, rounded to its class's 256 B step):
@@ -50,9 +50,12 @@ using uistr::S;
 // HeadRows, Rail and Selection: interfaces of their own, for the lists that
 // have them) made it 9,608 B (+24: a pointer for each part a page has, two
 // in LibraryPage and in StatsPage, one in QueuePage, and 4 B of the Ui's
-// 8-byte alignment). A byte that isn't accounted for fails here: it goes to
-// the owner with the figure, not into the carve.
-static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what grew)");
+// 8-byte alignment). The A-Z rail's thumb taken out for three buttons
+// (2026-11-30) gave 48 B back, 9,560 B: 24 of ListView's (the scrub's pacer,
+// its letter and its thumb's place) and 24 of the motion report's (the
+// scrub's own counts). A byte that isn't accounted for fails here: it goes
+// to the owner with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9560, "ui::Ui is 9,560 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -1835,17 +1838,13 @@ void Ui::loop(uint32_t nowMs) {
   const uint32_t t0 = micros();
   frame = page_ && !modal && page_->update(nowMs, due, budget_.wholeRows);
   pageUs = micros() - t0;
-  // A row of a scrub's band (the band is drawn a row a pass): no frame of
-  // the clock's, unless the thumb was drawn with it.
+  // A row of a band drawn a row a pass (a recount's jump): no frame of the
+  // clock's.
   const ListView::FrameCost* cost = frame && list_.attached() ? &list_.lastFrame() : nullptr;
   const bool piece = cost && cost->kind == ListView::FrameCost::Kind::Piece;
   if (piece) {
     const uint32_t us = micros() - t0;
-    if (cost->rail) clock_.drawn(nowMs);
-    if (motion_.on) {
-      if (cost->rail) ++motion_.thumbs;
-      if (us > motion_.heldMaxUs) motion_.heldMaxUs = us;
-    }
+    if (motion_.on && us > motion_.heldMaxUs) motion_.heldMaxUs = us;
   } else if (frame) {
     clock_.drawn(nowMs);
     ++frames_;
@@ -1855,37 +1854,27 @@ void Ui::loop(uint32_t nowMs) {
       if (us > motion_.heldMaxUs) motion_.heldMaxUs = us;
       if (cost && cost->waitUs < us) us -= cost->waitUs;  // (its work, not its wait for the panel's scan)
       // A band drawn a row a pass: its time from its first row to its last.
-      if (cost && cost->kind == ListView::FrameCost::Kind::Band && cost->bandUs) {
-        us = cost->bandUs;
-        if (cost->rail) ++motion_.thumbs;
-      }
-      if (list_.attached() && list_.lastFrame().kind == ListView::FrameCost::Kind::Rail) {
-        // A scrub's frame of the rail alone (ScrubPacer): counted apart.
-        ++motion_.railFrames;
-        motion_.railSumUs += us;
-        if (us > motion_.railMaxUs) motion_.railMaxUs = us;
-      } else {
-        ++motion_.frames;
-        motion_.sumUs += us;
-        if (us > motion_.maxUs) motion_.maxUs = us;
-        if (us > kSlowFrameUs) ++motion_.slow;
-        if (cost) motion_.rowsOwn = static_cast<uint8_t>(std::min<uint32_t>(255, motion_.rowsOwn + cost->renders));
-        // A fling's cadence: the time between its frames while every
-        // refresh moves it (over ~150 px/s: 2 px a frame).
-        const uint32_t at = micros();
-        const KineticScroll& k = list_.scroll();
-        if (list_.attached() && k.phase() == KineticScroll::Phase::Flinging && std::fabs(k.velocity()) > 150.0f) {
-          if (motion_.lastFrameUs) {
-            const uint32_t gap = at - motion_.lastFrameUs;
-            const uint32_t period = scan_.ok() && list_.scanSync() ? scan_.sync().panel().frameUs : clock_.period() * 1000;
-            ++motion_.gaps;
-            if (gap > motion_.gapMaxUs) motion_.gapMaxUs = gap;
-            if (gap > period + period / 2) ++motion_.gapsLate;
-          }
-          motion_.lastFrameUs = at;
-        } else {
-          motion_.lastFrameUs = 0;
+      if (cost && cost->kind == ListView::FrameCost::Kind::Band && cost->bandUs) us = cost->bandUs;
+      ++motion_.frames;
+      motion_.sumUs += us;
+      if (us > motion_.maxUs) motion_.maxUs = us;
+      if (us > kSlowFrameUs) ++motion_.slow;
+      if (cost) motion_.rowsOwn = static_cast<uint8_t>(std::min<uint32_t>(255, motion_.rowsOwn + cost->renders));
+      // A fling's cadence: the time between its frames while every
+      // refresh moves it (over ~150 px/s: 2 px a frame).
+      const uint32_t at = micros();
+      const KineticScroll& k = list_.scroll();
+      if (list_.attached() && k.phase() == KineticScroll::Phase::Flinging && std::fabs(k.velocity()) > 150.0f) {
+        if (motion_.lastFrameUs) {
+          const uint32_t gap = at - motion_.lastFrameUs;
+          const uint32_t period = scan_.ok() && list_.scanSync() ? scan_.sync().panel().frameUs : clock_.period() * 1000;
+          ++motion_.gaps;
+          if (gap > motion_.gapMaxUs) motion_.gapMaxUs = gap;
+          if (gap > period + period / 2) ++motion_.gapsLate;
         }
+        motion_.lastFrameUs = at;
+      } else {
+        motion_.lastFrameUs = 0;
       }
       if (us > 50000 && list_.attached() && !(cost && cost->bandUs)) {  // (not a band drawn a row a pass)
         const ListView::FrameCost& fc = list_.lastFrame();
@@ -1935,19 +1924,15 @@ void Ui::loop(uint32_t nowMs) {
 // long they took to draw, the audio ring's low point and new underruns are
 // logged when it settles ("[ui] scroll: ..."), the numbers the scroll lab
 // printed for its stress runs. So is any other page that animates (Now
-// Playing while a finger scrubs its seek bar: "[ui] scrub: ..."), and a
-// finger on a list's A-Z rail, from its landing to the band's last catch-up
-// ("[ui] rail scrub: ...": the band frames, then the frames of the rail
-// alone between them).
+// Playing while a finger scrubs its seek bar: "[ui] scrub: ..."). The pages
+// of an arrow of the A-Z rail are a list's motion too: each the band drawn
+// in place, a frame of its line.
 void Ui::trackMotion(uint32_t nowMs) {
-  // (Under a modal the page draws no frame, so a motion ends there: a
-  // fling stopped by a finger on the rail that then opened the jump grid
-  // logged 46 s of "rail scrub" on the device, the grid's whole stay.)
-  const bool rail = list_.attached() && list_.railTouch();
-  // (A recount's stale items pushed in place one a pass, the list still,
+  // (Under a modal the page draws no frame, so a motion ends there. A
+  // recount's stale items pushed in place one a pass, the list still,
   // aren't a motion, LISTENING-STATS.md 7.2: no "[ui] scroll" line reads
   // as the list moving.)
-  const bool moving = page_ && !modalUp() && ((page_->animating() && !list_.stagingOnly()) || rail);
+  const bool moving = page_ && !modalUp() && page_->animating() && !list_.stagingOnly();
   if (moving && !motion_.on) {
     motion_ = Motion{};
     list_.takeScanStats();  // (counted from here)
@@ -1958,7 +1943,6 @@ void Ui::trackMotion(uint32_t nowMs) {
     motion_.ringMin = UINT32_MAX;
   }
   if (!motion_.on) return;
-  if (rail) motion_.rail = true;
   if (state_.ringMatters && state_.ringMs < motion_.ringMin) motion_.ringMin = state_.ringMs;
   if (moving) return;
   motion_.on = false;
@@ -1973,28 +1957,10 @@ void Ui::trackMotion(uint32_t nowMs) {
       },
       this);
   const uint32_t ms = nowMs - motion_.startMs;
-  if (motion_.frames + motion_.railFrames < 2) return;  // a tap's highlight, not a scroll
+  if (motion_.frames < 2) return;  // a tap's highlight, not a scroll
   char ring[24] = "n/a (not playing)";
   if (motion_.ringMin != UINT32_MAX) snprintf(ring, sizeof(ring), "%lu ms", (unsigned long)motion_.ringMin);
   const float meanMs = motion_.frames ? motion_.sumUs / 1000.0f / motion_.frames : 0.0f;
-  if (motion_.rail) {
-    // The thumb: its own frames (uir0's pacing), and the ones drawn with a
-    // row of a band.
-    const uint32_t thumbs = motion_.railFrames + motion_.thumbs;
-    char alone[56] = "";
-    if (motion_.railFrames) {
-      snprintf(alone, sizeof(alone), "; alone mean %.1f max %.1f ms", motion_.railSumUs / 1000.0f / motion_.railFrames,
-               motion_.railMaxUs / 1000.0f);
-    }
-    Serial.printf("[ui] rail scrub: %lu ms, %lu band frames (%.1f a second; a band mean %.1f max %.1f ms), the loop "
-                  "held %.1f ms at most; the thumb drawn %lu times (%.1f a second%s), ring min %s, underruns +%lu, "
-                  "governor %s\n",
-                  (unsigned long)ms, (unsigned long)motion_.frames, ms ? motion_.frames * 1000.0f / ms : 0.0f, meanMs,
-                  motion_.maxUs / 1000.0f, motion_.heldMaxUs / 1000.0f, (unsigned long)thumbs,
-                  ms ? thumbs * 1000.0f / ms : 0.0f, alone, ring,
-                  (unsigned long)(state_.underruns - motion_.underruns), ScrollGovernor::name(budget_.level));
-    return;
-  }
   Serial.printf("[ui] %s: %lu ms, %lu frames (%.1f fps), draw mean %.1f max %.1f ms (%lu over 35), ring min %s, underruns +%lu, "
                 "governor %s\n",
                 motion_.list ? "scroll" : "scrub", (unsigned long)ms, (unsigned long)motion_.frames,
@@ -2075,9 +2041,8 @@ uint32_t Ui::idleMs(uint32_t nowMs) const {
   // Nothing to draw (or the glance's seconds): touches read every 20 ms.
   if (dark_ && started_ && !suspended_) return 20;
   if (!started_ || suspended_ || !page_ || !page_->animating()) return 5;
-  // A scrub's band: its next row at once. A scrub's letter: the thumb as
-  // the finger moves, the rows as soon as they may come.
-  if ((list_.bandUnderWay() || list_.letterUp()) && !modalUp()) return 1;
+  // A band drawn a row a pass (a recount's jump): its next row at once.
+  if (list_.bandUnderWay() && !modalUp()) return 1;
   return std::max<uint32_t>(1, std::min<uint32_t>(5, clock_.msUntilDue(nowMs)));
 }
 
