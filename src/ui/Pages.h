@@ -425,7 +425,7 @@ struct LibraryTexts {
 // their toasts; a held row's sheet. A page says what its rows are
 // (rowAt()), which of them holds what plays (playingRow()) and what a
 // row's action does (onRowAction()).
-class LibraryTabPage : public Page, public ListView::Source {
+class LibraryTabPage : public Page, public ListView::Source, public ListView::HeadRows, public ListView::Rail {
 public:
   const char* name() const override { return "Library"; }
   bool scrolls() const override { return true; }
@@ -437,11 +437,15 @@ public:
   void thumbReady(uint32_t album) override;
   bool showsCover(uint32_t album) const override;
 
-  // ListView::Source
+  // ListView::Source, with the two parts a list of this tab has: rows of
+  // its own above its data rows (the Albums list's filters and the Artists
+  // list's stats row, LibraryPage's; Most played's tray, StatsPage's) and
+  // the A-Z rail (its rows and its title are the page's).
   uint16_t accent() override;
+  ListView::HeadRows* headRows() override { return this; }
+  ListView::Rail* rail() override { return this; }
   void onAction(int32_t row, int action) override;
   void onHold(uint32_t row) override;
-  bool alphabetical() override;
   char railKey(uint32_t row) override;
   const char* railName(uint32_t row) override;
   bool tinted(uint32_t row) override;
@@ -543,8 +547,9 @@ public:
   uint32_t rows() override;
   void drawRow(ListView::Row& r) override;
   bool topBar() override;
-  // The Albums list's top bar is its first row, the mood filters'; the
-  // Artists list's, the listening stats' row (while latched: topBar()).
+  // ListView::HeadRows: the Albums list's top bar is its first row, the
+  // mood filters'; the Artists list's, the listening stats' row (while
+  // latched: topBar()).
   bool topBarIsRow() override;
   void drawTopRow(ListView::Row& r) override;
   void onTopRowTap(int x, bool rightEdge) override;
@@ -744,12 +749,13 @@ public:
   // ListView::Source: a disabled hub row (7.2 item 2).
   bool inert(uint32_t row) override;
   void onInertTap(uint32_t row) override;
-  // ListView::Source: Most played's tray, its lead item (7.6: the picked
-  // window, a cell's tap; StatsPage.cpp), and a shelf's rows pending
-  // (7.2: its place kept in its ref until they land).
+  // ListView::HeadRows: Most played's tray, its lead item (7.6: the picked
+  // window, a cell's tap; StatsPage.cpp).
   bool leadRow() override;
   void drawLeadRow(ListView::Row& r) override;
   void onLeadRowTap(int x, bool rightEdge) override;
+  // ListView::Source: a shelf's rows pending (7.2: its place kept in its
+  // ref until they land).
   bool pending() override;
   // ListView::Source: Last 7 days' picture, strip by strip, through the
   // list's body hook (7.2 item 6, 7.7: no items; StatsPage.cpp). False on
@@ -928,7 +934,7 @@ private:
 // index (D4), or [Open Library] alone under "No track on this card fits
 // these filters" while Auto DJ's mood filter fits none (MOOD-FILTERS.md
 // 4.4); with no card and nothing queued, the no-card state.
-class QueuePage : public Page, public ListView::Source {
+class QueuePage : public Page, public ListView::Source, public ListView::Selection {
 public:
   // The band in selection mode: three rows over the bar.
   static constexpr int kEditBand = 126;
@@ -964,6 +970,8 @@ public:
     return !selecting_;  // selection mode
   }
   void onHold(uint32_t row) override;
+  // ListView::Selection: selection mode.
+  ListView::Selection* selection() override { return this; }
   bool selecting() override { return selecting_; }
   bool selected(uint32_t row) override { return selection_.get(row); }
   bool tinted(uint32_t row) override;

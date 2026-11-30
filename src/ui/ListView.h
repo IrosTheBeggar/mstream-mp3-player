@@ -143,13 +143,10 @@ public:
   };
   enum class Tap : uint8_t { Handled, Expand };
 
-  class Source {
+  // Rows of the source's own above its data rows (Source::headRows()): the
+  // top bar as a row, a lead row.
+  class HeadRows {
   public:
-    virtual uint32_t rows() = 0;
-    virtual void drawRow(Row& r) = 0;
-    virtual uint16_t accent() = 0;
-    // A top bar (item 0) with actions(-1, ...).
-    virtual bool topBar() { return false; }
     // The top bar is a row instead (docs/MOOD-FILTERS.md 7.6: the Albums
     // list's filters): drawTopRow() paints it and a tap on it goes to
     // onTopRowTap(); actions(-1) is never asked. It scrolls with the list
@@ -183,6 +180,54 @@ public:
       (void)x;
       (void)rightEdge;
     }
+
+  protected:
+    ~HeadRows() = default;
+  };
+
+  // Rows sorted by name (Source::rail()): the A-Z rail on a long list, with
+  // each row's letter, and the jump grid.
+  class Rail {
+  public:
+    // The rail's rows: the first railRows() rows are sorted by name (the
+    // rest, a folder's files after its folders, aren't in the jump grid).
+    // 0: no rail now.
+    virtual uint32_t railRows() = 0;
+    // A rail row's letter.
+    virtual char railKey(uint32_t row) = 0;
+    // The sorted name of a rail row (the jump grid's keys).
+    virtual const char* railName(uint32_t row) = 0;
+    // What the jump grid says it jumps in ("Artists").
+    virtual const char* jumpTitle() = 0;
+
+  protected:
+    ~Rail() = default;
+  };
+
+  // Selection mode (Source::selection()): every row with a checkbox, and a
+  // tap toggles it.
+  class Selection {
+  public:
+    virtual bool selecting() = 0;
+    virtual bool selected(uint32_t row) = 0;
+
+  protected:
+    ~Selection() = default;
+  };
+
+  // What a list shows, and what a touch on it does. The parts only some
+  // lists have are interfaces of their own, handed out here (nullptr: the
+  // list has none): headRows(), rail(), selection().
+  class Source {
+  public:
+    virtual uint32_t rows() = 0;
+    virtual void drawRow(Row& r) = 0;
+    virtual uint16_t accent() = 0;
+    // A top bar (item 0) with actions(-1, ...).
+    virtual bool topBar() { return false; }
+    virtual HeadRows* headRows() { return nullptr; }
+    virtual Rail* rail() { return nullptr; }
+    virtual Selection* selection() { return nullptr; }
     // The buttons of the top bar (row -1) or of row's inline bar: up to 3
     // labels, the first is the primary. Returns how many.
     virtual int actions(int32_t row, const char* labels[3]) {
@@ -240,17 +285,6 @@ public:
     }
     virtual void onInertTap(uint32_t row) { (void)row; }
     virtual void onHold(uint32_t row) { (void)row; }
-    // Sorted by name: the A-Z rail, with each row's letter.
-    virtual bool alphabetical() { return false; }
-    virtual char railKey(uint32_t row) {
-      (void)row;
-      return '#';
-    }
-    virtual bool selecting() { return false; }
-    virtual bool selected(uint32_t row) {
-      (void)row;
-      return false;
-    }
     // Shown in the band when there are no rows.
     virtual const char* emptyText() { return uistr::tr(uistr::S::library_empty_nothing); }
     // The rows aren't here yet (a stats shelf before its visit's ask lands:
@@ -270,16 +304,6 @@ public:
       (void)h;
       return false;
     }
-    // The rail's rows: the first railRows() rows are sorted by name (the
-    // rest, a folder's files after its folders, aren't in the jump grid).
-    virtual uint32_t railRows() { return rows(); }
-    // The sorted name of a rail row (the jump grid's keys).
-    virtual const char* railName(uint32_t row) {
-      (void)row;
-      return "";
-    }
-    // What the jump grid says it jumps in ("Artists").
-    virtual const char* jumpTitle() { return ""; }
     // The row holds what plays now (opened from Now Playing): tinted.
     virtual bool tinted(uint32_t row) {
       (void)row;
@@ -579,12 +603,16 @@ private:
   int pushWidth() const { return railUp_ || railWanted_ ? layoutWidth() : 320; }
   int railX() const { return layoutWidth(); }
   // `it` is the source's top row (topBarIsRow()), not a bar of buttons.
-  bool topRow(const ListLayout::Item& it) const { return it.kind == ListLayout::Kind::TopBar && src_->topBarIsRow(); }
+  bool topRow(const ListLayout::Item& it) const { return it.kind == ListLayout::Kind::TopBar && topBarIsRow(); }
   // `it` is a row the source draws itself at item 0: the lead top row
   // (leadRow()), or the top bar as a row. Pressed whole, no buttons.
   bool sourceRow(const ListLayout::Item& it) const { return it.kind == ListLayout::Kind::TopRow || topRow(it); }
   // No data rows under lead items that are rows: the empty line goes below
   // them (listlayout::emptyLine()).
+  // The source's parts, asked of a source that may have none.
+  bool topBarIsRow() const;
+  bool leadRow() const;
+  char railKey(uint32_t row) const;
   bool emptyUnderLead() const;
   // The band on the glass is the scroll map's as drawn (none owed whole):
   // a piece can go where it shows.

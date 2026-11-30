@@ -140,9 +140,10 @@ void ListView::dropSlots() {
 // ---- attaching, data changes ----
 
 void ListView::setEdge() {
-  // (railRows() asked only of an A-Z source, as before the rule moved.)
-  const bool az = src_ && src_->alphabetical();
-  edge_ = listlayout::edgeOf(layout_.contentPx(), height_, az, az ? src_->railRows() : 0);
+  // (Sorted by name, with rows on its rail: a source with that part.)
+  Rail* const rail = src_ ? src_->rail() : nullptr;
+  const uint32_t railRows = rail ? rail->railRows() : 0;
+  edge_ = listlayout::edgeOf(layout_.contentPx(), height_, railRows > 0, railRows);
 }
 
 void ListView::attach(Source* src, NavModel::PageRef* ref, int32_t defaultOffset) {
@@ -151,7 +152,7 @@ void ListView::attach(Source* src, NavModel::PageRef* ref, int32_t defaultOffset
   listtouch::attached(touch_);
   railKeyShown_ = -1;
   layout_ = ListLayout();
-  layout_.set(src->rows(), src->topBar(), src->leadRow());
+  layout_.set(src->rows(), src->topBar(), leadRow());  // (src_ is `src` by now)
   const int32_t exp = ref ? ref->expanded : -1;
   if (exp >= 0 && static_cast<uint32_t>(exp) < layout_.rows()) layout_.setExpanded(exp, 0, height_);
   setEdge();
@@ -209,9 +210,26 @@ bool ListView::inPlace() const {
   return vs_ && vs_->active() && vs_->map().valid() && drawnOffset_ >= 0 && !force_ && !gfx::dark();
 }
 
+// The source's parts, asked of a source that may have none (Source::
+// headRows(), rail()): no such row, and the rail's '#'.
+bool ListView::topBarIsRow() const {
+  HeadRows* const h = src_->headRows();
+  return h && h->topBarIsRow();
+}
+
+bool ListView::leadRow() const {
+  HeadRows* const h = src_->headRows();
+  return h && h->leadRow();
+}
+
+char ListView::railKey(uint32_t row) const {
+  Rail* const r = src_->rail();
+  return r ? r->railKey(row) : '#';
+}
+
 bool ListView::emptyUnderLead() const {
   return src_ && layout_.rows() == 0 &&
-         listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow()).kind == listlayout::Empty::Line;
+         listlayout::emptyLine(layout_, layout_.topBar() && topBarIsRow()).kind == listlayout::Empty::Line;
 }
 
 bool ListView::pushOnRow(uint32_t row, M5Canvas& c, int sx, int sy, int w, int h, int x, int y) {
@@ -266,7 +284,7 @@ bool ListView::patchRow(uint32_t row, int x, int y, int w, int h, void (*paint)(
 void ListView::reload() {
   if (!src_) return;
   const int32_t exp = layout_.expanded();
-  layout_.set(src_->rows(), src_->topBar(), src_->leadRow());
+  layout_.set(src_->rows(), src_->topBar(), leadRow());
   if (exp >= 0 && layout_.expanded() < 0) touch_.pressedItem = -1;
   setEdge();
   scroll_.setExtent(static_cast<float>(layout_.contentPx()), height_);
@@ -305,7 +323,7 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
   if (!src_) return;
   const ListLayout from = layout_;
   const Edge fromEdge = edge_;
-  layout_.set(src_->rows(), src_->topBar(), src_->leadRow());
+  layout_.set(src_->rows(), src_->topBar(), leadRow());
   // (The offset is the caller's: arrival() counted the bar's item.)
   if (layout_.expanded() != expanded) layout_.setExpanded(expanded, 0, height_);
   setEdge();
@@ -347,7 +365,7 @@ void ListView::recountStaged(int32_t target, int32_t expanded, uint32_t changedR
   const bool covered = layout_.itemCount() == 0 && src_->emptyState(es);
   const bool emptyLine =
       layout_.rows() == 0 &&
-      listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow()).kind != listlayout::Empty::None;
+      listlayout::emptyLine(layout_, layout_.topBar() && topBarIsRow()).kind != listlayout::Empty::None;
   setOwed(liststage::recount(owed(), s, drawnOffset_, height_, covered, emptyLine));
   // The scrollbar or the rail is drawn again once the items are (7.10: "the
   // scrollbar at rest"): still up meanwhile, so the rows keep beside it,
@@ -511,10 +529,13 @@ void ListView::renderItem(M5Canvas& c, uint32_t item) {
         const uint16_t bg = pressed ? col::ROW_SEL : col::BG;
         c.fillSprite(bg);
         Row r{c, 0, 0, layoutWidth(), bg, pressed, false, false, pressed ? touch_.pressedX : -1};
-        if (it.kind == ListLayout::Kind::TopRow) {
-          src_->drawLeadRow(r);
+        HeadRows* const head = src_->headRows();
+        if (!head) {
+          // (No such row without the part: the layout had none.)
+        } else if (it.kind == ListLayout::Kind::TopRow) {
+          head->drawLeadRow(r);
         } else {
-          src_->drawTopRow(r);
+          head->drawTopRow(r);
         }
         c.drawFastHLine(8, kRowH - 1, layoutWidth() - 8, col::ROW_DIV);
         return;
@@ -531,8 +552,9 @@ void ListView::renderItem(M5Canvas& c, uint32_t item) {
       return;
   }
   const auto row = static_cast<uint32_t>(it.row);
-  const bool selecting = src_->selecting();
-  const bool selected = selecting && src_->selected(row);
+  Selection* const selection = src_->selection();
+  const bool selecting = selection && selection->selecting();
+  const bool selected = selecting && selection->selected(row);
   const bool pressed = touch_.pressedItem == static_cast<int32_t>(item);
   const bool expanded = layout_.expanded() == it.row;
   const uint16_t bg = pressed || expanded ? col::ROW_SEL
@@ -745,7 +767,7 @@ void ListView::drawEmpty() {
     drawEmptyState(e, kTop, height_, src_->accent(), touch_.emptyPressed);
     return;
   }
-  const listlayout::EmptyLine line = listlayout::emptyLine(layout_, layout_.topBar() && src_->topBarIsRow());
+  const listlayout::EmptyLine line = listlayout::emptyLine(layout_, layout_.topBar() && topBarIsRow());
   const int top = kTop + static_cast<int>(line.top);  // the strip's
   // (Cut at the band's foot: under two lead items, a shorter band.)
   const int h = std::min(gfx::kStripH, kTop + height_ - top);
@@ -773,7 +795,7 @@ int ListView::drawRailSprite(int32_t off) {
     return -1;
   }
   const int y = 2 + ListLayout::thumbTop(off, maxOff, height_ - 4, kThumbH);
-  const char key[2] = {src_->railKey(listband::railRow(layout_, off)), 0};
+  const char key[2] = {railKey(listband::railRow(layout_, off)), 0};
   s.drawFastVLine(22, 4, height_ - 8, col::DIV);
   const uint16_t thumb = touch_.on == listframes::Touch::Rail ? src_->accent() : col::BTN_HI;
   s.fillRoundRect(11, y, 22, kThumbH, 5, thumb);
@@ -827,7 +849,7 @@ void ListView::scrub(uint32_t ms, int y) {
   // (The letter the thumb shows, drawRailSprite()'s: a lead item or a top
   // bar reads the first row's, so reaching one is no new letter and no
   // tick: listband::railRow().)
-  const int key = src_->railKey(listband::railRow(layout_, o));
+  const int key = railKey(listband::railRow(layout_, o));
   if (listband::letterTicks(railKeyShown_, key)) input_->railTick();  // a tick at each new letter
   railKeyShown_ = key;
 }
@@ -1413,7 +1435,7 @@ struct ListView::TouchHost final : listtouch::Host {
     return v.drawnOffset_ == v.offset() ? v.layout_.itemAt(v.offset() + e.y - kTop) : -1;
   }
   int rowsWidth() override { return v.layoutWidth(); }
-  bool topBarIsRow() override { return v.src_->topBarIsRow(); }
+  bool topBarIsRow() override { return v.topBarIsRow(); }
   int actions(int32_t row) override {
     const char* labels[3] = {"", "", ""};
     return v.src_->actions(row, labels);
@@ -1421,7 +1443,10 @@ struct ListView::TouchHost final : listtouch::Host {
   bool pressable(uint32_t row) override { return v.src_->pressable(row); }
   bool inert(uint32_t row) override { return v.src_->inert(row); }
   bool holds(uint32_t row) override { return v.src_->holds(row); }
-  bool selecting() override { return v.src_->selecting(); }
+  bool selecting() override {
+    Selection* const s = v.src_->selection();
+    return s && s->selecting();
+  }
   bool railTaps() override { return v.railHost_ != nullptr; }
   bool hasSprites() override { return v.slots_ != nullptr; }
   bool rendered(int32_t item) override {
@@ -1455,8 +1480,12 @@ struct ListView::TouchHost final : listtouch::Host {
 
   void emptyAction(int button) override { v.src_->onEmptyAction(button); }
   void railTap() override { v.railHost_->onRailTap(); }
-  void leadRowTap(int x, bool rightEdge) override { v.src_->onLeadRowTap(x, rightEdge); }
-  void topRowTap(int x, bool rightEdge) override { v.src_->onTopRowTap(x, rightEdge); }
+  void leadRowTap(int x, bool rightEdge) override {
+    if (HeadRows* const h = v.src_->headRows()) h->onLeadRowTap(x, rightEdge);
+  }
+  void topRowTap(int x, bool rightEdge) override {
+    if (HeadRows* const h = v.src_->headRows()) h->onTopRowTap(x, rightEdge);
+  }
   void action(int32_t row, int button) override { v.src_->onAction(row, button); }
   void tap(uint32_t row) override { v.src_->onTap(row); }
   bool tapAt(uint32_t row, int x, bool rightEdge) override { return v.src_->onTapAt(row, x, rightEdge) == Tap::Expand; }

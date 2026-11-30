@@ -664,7 +664,7 @@ private:
   bool volumeSheetBt_ = false;      // the volume sheet's output
   // The jump grid: its list, level (1 letters, 2 a letter's two-letter
   // starts) and each cell's first row.
-  ListView::Source* jumpSource_ = nullptr;
+  ListView::Rail* jumpRail_ = nullptr;
   int jumpLevel_ = 1;
   int32_t jumpFirst_[jump::kCells] = {};
   int32_t jumpEnd_[jump::kCells] = {};

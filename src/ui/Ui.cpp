@@ -46,9 +46,13 @@ using uistr::S;
 // listening stats' pages as an object of their own made it 9,584 B (+64:
 // StatsPage is 68 B, the 60 that a page of the Library tab is and 6 of
 // state; LibraryPage went from 836 B to 608, and its header texts are the
-// tab's now, LibraryTexts' 224 B). A byte that isn't accounted for fails
-// here: it goes to the owner with the figure, not into the carve.
-static_assert(sizeof(Ui) == 9584, "ui::Ui is 9,584 B (every byte of it is the owner's call: say what grew)");
+// tab's now, LibraryTexts' 224 B). The list's row source in parts (ListView's
+// HeadRows, Rail and Selection: interfaces of their own, for the lists that
+// have them) made it 9,608 B (+24: a pointer for each part a page has, two
+// in LibraryPage and in StatsPage, one in QueuePage, and 4 B of the Ui's
+// 8-byte alignment). A byte that isn't accounted for fails here: it goes to
+// the owner with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what grew)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -864,7 +868,7 @@ bool Ui::closeModal(bool notify) {
   }
   if (jumpGrid_.up()) {
     jumpGrid_.close();
-    jumpSource_ = nullptr;
+    jumpRail_ = nullptr;
     closed = true;
   }
   if (filters_.up()) {
@@ -1154,16 +1158,17 @@ void Ui::openVolume(int output) {
 // ---- the jump grid (the A-Z rail's tap) ----
 
 namespace {
-const char* railNameOf(void* ctx, uint32_t row) { return static_cast<ListView::Source*>(ctx)->railName(row); }
+const char* railNameOf(void* ctx, uint32_t row) { return static_cast<ListView::Rail*>(ctx)->railName(row); }
 }  // namespace
 
 void Ui::onRailTap() {
   ListView::Source* src = list_.source();
-  if (!src || !page_) return;
+  ListView::Rail* const rail = src ? src->rail() : nullptr;  // (a list with the rail has the part)
+  if (!rail || !page_) return;
   endPageTouch();
   closeModal(true);
-  jumpSource_ = src;
-  jump::letters(src->railRows(), railNameOf, src, jumpFirst_, jumpEnd_);
+  jumpRail_ = rail;
+  jump::letters(rail->railRows(), railNameOf, rail, jumpFirst_, jumpEnd_);
   openJumpLetters();
 }
 
@@ -1178,16 +1183,16 @@ void Ui::openJumpLetters() {
   // The letter the list is at now, outlined.
   int current = -1;
   uint32_t first, last;
-  if (list_.visibleRows(&first, &last) && first < jumpSource_->railRows()) {
-    current = textfold::bucketOf(textfold::railKey(jumpSource_->railName(first)));
+  if (list_.visibleRows(&first, &last) && first < jumpRail_->railRows()) {
+    current = textfold::bucketOf(textfold::railKey(jumpRail_->railName(first)));
   }
-  jumpGrid_.open(jumpSource_->jumpTitle(), labels, enabled, current, accent());
+  jumpGrid_.open(jumpRail_->jumpTitle(), labels, enabled, current, accent());
   applyCover();
-  Serial.printf("[ui] jump grid: %s, %lu rows\n", jumpSource_->jumpTitle(), (unsigned long)jumpSource_->railRows());
+  Serial.printf("[ui] jump grid: %s, %lu rows\n", jumpRail_->jumpTitle(), (unsigned long)jumpRail_->railRows());
 }
 
 void Ui::onJumpCell(int cell) {
-  if (!jumpSource_) return;
+  if (!jumpRail_) return;
   int32_t row = -1;
   if (jumpLevel_ == 1) {
     if (cell < 0 || cell >= jump::kCells || jumpFirst_[cell] < 0) return;
@@ -1198,7 +1203,7 @@ void Ui::onJumpCell(int cell) {
       // A big letter: its two-letter starts ("Ka", "Ke"...), the letter
       // itself first, and a way back to the letters last.
       jump::seconds(static_cast<uint32_t>(jumpFirst_[cell]), static_cast<uint32_t>(jumpEnd_[cell]), railNameOf,
-                    jumpSource_, jumpSecond_);
+                    jumpRail_, jumpSecond_);
       const char letter = cell == 0 ? '#' : static_cast<char>('A' + cell - 1);
       char labels[jump::kGridCells][4] = {};
       bool enabled[jump::kGridCells] = {};
@@ -1213,7 +1218,7 @@ void Ui::onJumpCell(int cell) {
       enabled[JumpGrid::kBack] = true;
       char title[64];
       const char key[2] = {letter, 0};
-      trf(title, sizeof(title), S::jump_second_title, jumpSource_->jumpTitle(), key, rows);
+      trf(title, sizeof(title), S::jump_second_title, jumpRail_->jumpTitle(), key, rows);
       jumpLevel_ = 2;
       jumpGrid_.open(title, labels, enabled, -1, accent());
       return;
@@ -1228,7 +1233,7 @@ void Ui::onJumpCell(int cell) {
   }
   // The row at the top; the grid goes and the list draws there.
   jumpGrid_.close();
-  jumpSource_ = nullptr;
+  jumpRail_ = nullptr;
   applyCover();
   list_.collapse();
   list_.scrollToRow(static_cast<uint32_t>(row));
@@ -3335,9 +3340,9 @@ bool Ui::statsCloseReaders() {
     closed = true;
     p->onSheet(-1);  // (its held row forgotten, as closeModal(true) tells it)
   }
-  if (jumpGrid_.up() && jumpSource_ == p) {
+  if (jumpGrid_.up() && jumpRail_ == p) {
     jumpGrid_.close();
-    jumpSource_ = nullptr;
+    jumpRail_ = nullptr;
     closed = true;
   }
   if (closed) applyCover();

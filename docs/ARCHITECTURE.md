@@ -3950,6 +3950,27 @@ Queue, Dance and Output (with its Pair and About pages).
   state; `LibraryPage` went from 836 B to 608, and its header texts are
   the tab's now, `LibraryTexts`' 224 B); IRAM, `.data` and `.bss` again
   main's, the image 2.3 KB larger.
+  **The list's row source** (`ListView::Source`: what a page hands the
+  list) was 32 hooks, 19 of them answered by one page alone; since
+  2026-11-29 it is a core of 19 that every list has (its rows and their
+  draw, the top bar and a row's bar, a tap, a hold, the empty state and its
+  line, what plays tinted) and three parts that are interfaces of their
+  own, handed out by the source (`nullptr`: none): `HeadRows` (rows of the
+  source's own above its data rows: the top bar as a row, the Albums
+  list's filters and the Artists list's stats row; a lead row, Most
+  played's tray), `Rail` (rows sorted by name: the A-Z rail's rows, a
+  row's letter and name, the jump grid's title; `alphabetical()` is gone,
+  a rail with rows says it) and `Selection` (the Queue's selection mode).
+  The Library tab's pages have the first two, the Queue the third, the
+  Output tab's none. Five hooks one page alone answers are left in the
+  core, each a list's own matter with a default: a tap with its place on
+  the row (the Output card's buttons), and the stats pages' rows that are
+  no control but say why, rows still to come, and a body drawn in the
+  rows' place. Nothing a page does moved: its functions are the same, the
+  list asks them through the part. It made `ui::Ui` **9,608 B** (+24: a
+  pointer for each part a page has, two in `LibraryPage` and in
+  `StatsPage`, one in `QueuePage`, and 4 B of the `Ui`'s 8-byte
+  alignment); `ListView` is 432 B still, IRAM, `.data` and `.bss` main's.
   CHECKED on the owner's Core2 the same day: the code before (with `uiO`
   alone added to it) and after, the same scripted session on each (silent
   test mode; every page opened from the console and moved three rows a
@@ -5218,7 +5239,7 @@ Queue, Dance and Output (with its Pair and About pages).
   (docs/MOOD-FILTERS.md 4.2, 7.2; frames `in-rest`, `inA-*`, `A-*`): on
   the card's library with mood words (`LibraryIndex::hasMoods()`; not
   behind the fence, not `uil<n>`'s), the Albums list's first row is the
-  filters' (`ListView::Source::topBarIsRow()`: an item in the top bar's
+  filters' (`ListView::HeadRows::topBarIsRow()`: an item in the top bar's
   place that scrolls with the list, so the A-Z rows stay sorted). At rest
   a funnel, "Filters" and "1,741 albums"; a tap opens the editor
   (Overlays, above). With a filter on: the funnel in the accent on its
