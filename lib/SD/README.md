@@ -82,7 +82,10 @@ section 7.2.1):
   flash; and from 2026-10-20 to 2026-11-30 two bytes a step from 1 KB
   of tables in RAM, which went for that RAM. The result is the same.
   The driver uses the ROM's routine only once it has given the SD
-  spec's figures, at the start (else `CRC16()` stays), and
+  spec's figures, asked at the card's first block (else `CRC16()`
+  stays). Its pointer to the routine starts on the one that asks, a
+  value the linker writes (`constinit`), so there is a routine to call
+  whatever order the program's static objects are built in.
   test_sd_crc16 compiles `sd_diskio_crc.c` in and holds the wrapping to
   it, the ROM's published loop standing in for the ROM.
 - **The gain:** a block from PSRAM in 53.6 µs for 62.8, and writes and

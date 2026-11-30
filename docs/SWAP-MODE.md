@@ -673,9 +673,12 @@ driver's from 2026-10-20; **since 2026-11-30 it is the ROM's routine**
 
 lib/core `SdCrc16` holds what is ours of it: the wrapping (the ROM's
 routine takes its CRC inverted and gives it back inverted) and the check
-the driver makes of the routine once, before it trusts a card's blocks
-to it: the SD spec's 0x7FA1 for a block of 0xFF and XMODEM's 0x31C3. A
-routine that fails it isn't used, and the driver keeps `CRC16()`.
+the driver makes of the routine at a card's first block, before it
+trusts the blocks to it: the SD spec's 0x7FA1 for a block of 0xFF and
+XMODEM's 0x31C3. A routine that fails it isn't used, and the driver
+keeps `CRC16()`. (The driver's pointer to its routine starts on the one
+that makes the check, a value the linker writes: no order of start-up
+finds it without a routine.)
 test_sd_crc16 holds the wrapping to `CRC16()` itself and to a
 bit-at-a-time reference, the ROM's published loop standing in for the
 ROM, and the check to routines that mustn't pass it.
