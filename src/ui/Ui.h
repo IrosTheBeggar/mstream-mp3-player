@@ -480,6 +480,8 @@ private:
   enum class TouchOn : uint8_t { None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters };
 
   Page* pageFor(uint8_t kind);
+  // A place for push() (its entry: the kind, and the id it shows).
+  static NavModel::PageRef ref(PageKind kind, uint32_t id = NavModel::kNone);
   void showTop();
   void clearContent();
   // The list band's hardware scroll: begun for a page that scrolls, kept

@@ -1139,7 +1139,8 @@ src/                  Core2 firmware
                       CardSpace (the card's free space: FatFs's count, and
                       @count's steps under FatFs's lock)
   ui/                 Ui (the one owner of the display: navigation, tab bar,
-                      overlays, pages), TabBar, ListView (lists on the
+                      overlays, pages; its console commands in UiConsole),
+                      TabBar, ListView (lists on the
                       hardware scroll), Overlays (toast, HUD, sheet, volume
                       sheet, jump grid, dialog, coach cards), FilterSheet
                       (the mood filters' editor), EmptyState,
@@ -1169,7 +1170,9 @@ src/                  Core2 firmware
                       walk, the tag scan, the update step), TagConsole
                       (the other g commands), QueueStore
                       (the queue on the card, its position in NVS), Psram,
-                      SerialConsole, Diagnostics, DanceMode, Screenshot, Haptics,
+                      SerialConsole (the console's keys; main.cpp's commands
+                      and benches in MainConsole, over MainParts), Diagnostics,
+                      DanceMode, Screenshot, Haptics,
                       PowerProbe + PowerLab (power measurement and its knobs),
                       Version (the build's version and ELF hash; the image's
                       app description), BoardGuard (not a Core2: says so
