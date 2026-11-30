@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// The Library's stats half (docs/LISTENING-STATS.md 7.1-7.5, 7.10, 7.11;
-// S3b's C22): the Artists root's entry row, the hub and its empty state,
-// and what a stats page does each pass (its shape, its minute, the stats'
-// news). LibraryPage's shape is in Pages.h. What a page shows and its words
-// are lib/core's (statsview, statstext), host-tested in test_ui_stats; this
-// reads the host through Ui's accessors (the lifetime, the phase, the
-// snapshot) at each draw and act, and keeps nothing of them but the shape
-// it drew and the minute. The shelves (7.6, S10): their rows from the
-// snapshot (ranked tracks, Recently played's headings, Not played yet's
-// albums), Most played's tray, their acts through the queue's id view, and
-// their rows' arrival at the place kept for them. Last 7 days (7.7, S11):
-// its picture through the list's body hook, strip by strip, from the
-// snapshot's week, or the empty state with its reason and Try again.
+// The listening stats' pages (docs/LISTENING-STATS.md 7.1-7.5, 7.10, 7.11;
+// S3b's C22): the hub and its empty state, and what a stats page does each
+// pass (its shape, its minute, the stats' news). StatsPage's shape is in
+// Pages.h; what it shares with the Library's own lists is LibraryTabPage's,
+// and the way in (the Artists root's first row) is ui/LibraryPage.cpp's.
+// What a page shows and its words are lib/core's (statsview, statstext),
+// host-tested in test_ui_stats; this reads the host through Ui's accessors
+// (the lifetime, the phase, the snapshot) at each draw and act, and keeps
+// nothing of them but the shape it drew and the minute. The shelves (7.6,
+// S10): their rows from the snapshot (ranked tracks, Recently played's
+// headings, Not played yet's albums), Most played's tray, their acts
+// through the queue's id view, and their rows' arrival at the place kept
+// for them. Last 7 days (7.7, S11): its picture through the list's body
+// hook, strip by strip, from the snapshot's week, or the empty state with
+// its reason and Try again.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -30,12 +32,19 @@
 #include "ui/Fonts.h"
 #include "ui/Gfx.h"
 #include "ui/Icons.h"
+#include "ui/LibraryParts.h"
 #include "ui/Pages.h"
 #include "ui/Theme.h"
 #include "ui/Ui.h"
 
 namespace ui {
 
+using libraryparts::drawBars;
+using libraryparts::kActions;
+using libraryparts::kIconX;
+using libraryparts::kIconY;
+using libraryparts::kTextX;
+using libraryparts::page;
 using uistr::S;
 namespace sv = statsview;
 namespace st = statstext;
@@ -69,89 +78,206 @@ const char* latchedText(uint8_t held) {
   return top ? " or more as latched" : " as latched";
 }
 
-NavModel::PageRef page(PageKind kind, uint32_t id) {
-  NavModel::PageRef p;
-  p.kind = static_cast<uint8_t>(kind);
-  p.id = id;
-  return p;
-}
-
-// A text's width in Small (statsview's entry line measures by it).
-int smallWidth(const char* text, void*) { return Fonts::instance().width(Font::Small, text); }
-
-// The row recipe (7.4): the icon centred at (26, 21), drawn there directly
-// (not ListView::icon()'s x + 22); the title and line from x 54.
-constexpr int kIconX = 26, kIconY = 21, kTextX = 54;
-
-// The entry row's fixed bars (7.3, call 2: an icon, not the week), also the
-// hub's Last 7 days icon: past DIM, the last violet, standing on y 32.
-void drawBars(M5Canvas& c) {
-  for (int k = 0; k < sv::kEntryBarCount; ++k) {
-    const int h = sv::kEntryBars[k];
-    c.fillRect(sv::kEntryBarX + k * sv::kEntryBarStep, sv::kEntryBarBase - h, sv::kEntryBarW, h,
-               k == sv::kEntryBarCount - 1 ? accent::Library : col::DIM);
-  }
-}
-
 }  // namespace
 
-// ---- the entry row (7.3) ----
+// ---- the page ----
 
-void LibraryPage::latchEntry() {
-  entry_ = EntryRow::None;
-  if (!root() || segment() != LibrarySegment::Artists) return;
-  sv::Lifetime l;
-  ui_.statsLifetime(l);
-  const LibraryIndex* i = index();
-  // Absent with the stats off, the card out, behind the update's fence, on
-  // uil's synthetic library, and with no artists (D18: under a row the
-  // empty state's buttons couldn't be pressed).
-  if (!sv::entryDue(l, i != nullptr, !real(), i ? i->artistCount() : 0)) return;
-  // Its line, RAM, as of now (call 1: the lifetime one in 204 px, else the
-  // time alone; no plays).
-  const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, headerSub_, sizeof(headerSub_));
-  entry_ = k == sv::EntryLine::Counting ? EntryRow::Counting : EntryRow::Shown;
+void StatsPage::enter(NavModel::PageRef& ref) {
+  enterPlace(ref);
+  notePlaying();
+  // (As at any page of the tab: the albums' filter on a card it can't
+  // filter goes, MOOD-FILTERS.md 4.2.)
+  ui_.libraryEntering();
+  // The page's shape and minute as it comes up, and an ask due made (D9).
+  statsEntering();
+  enterList(ref);
 }
 
-void LibraryPage::drawEntryRow(ListView::Row& r) {
-  drawBars(r.c);
-  // (FAINT, at right - 14.) None on "Couldn't read the stats": the row
-  // opens nothing then (onTopRowTap()).
-  if (entry_ != EntryRow::Unread) ListView::chevron(r);
-  Fonts& f = Fonts::instance();
-  f.draw(r.c, Font::Body, tr(S::stats_title), kTextX, 13, sv::kEntryRoom, col::TXT, r.bg);
-  f.draw(r.c, Font::Small, headerSub_, kTextX, 31, sv::kEntryRoom, col::DIM, r.bg);
+void StatsPage::repaintHeader() { ui_.drawHeader(statsHeader()); }
+
+bool StatsPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
+  marksFollow();
+  // The page's shape and minute (RAM, us).
+  statsUpdate();
+  const bool frame = ui_.list().update(nowMs, frameDue, wholeRows);
+  if (frame) statsFrame();
+  return frame;
 }
 
-// The row's tap (after ListView's tick): the hub, when it can be shown now
-// (statsview::hubReachable(), uiSh's rule: 4.4's Off has no hub). A20's
-// "Couldn't read the stats", or a row whose stats went off since its latch,
-// opens nothing: the double buzz, no toast (its line says why). The ask is
-// the held condition's rise (Ui::showTop()), not the tap's.
-void LibraryPage::entryTap() {
-  if (entry_ == EntryRow::None) return;
-  sv::Lifetime l;
-  ui_.statsLifetime(l);
-  const LibraryIndex* i = index();
-  if (entry_ == EntryRow::Unread || !sv::hubReachable(l, i != nullptr, !real())) {
-    ui_.input().missBuzz();
-    Serial.printf("[ui] stats: the listening stats' row opens nothing now (%s)\n",
-                  entry_ == EntryRow::Unread ? "couldn't read the stats: off this session"
-                                             : "the hub isn't reachable: the stats are off");
+// A touch on the header (its ‹, the root crumb two levels down), or the
+// list's.
+void StatsPage::onEvent(const InputEvent& e) {
+  using T = InputEvent::Type;
+  if (e.type == T::Down) {
+    touchInList_ = e.y >= ListView::kTop;
+    if (!touchInList_) {
+      headerPressed_ = statsHeader().hit(e);
+      if (headerPressed_ == 2) repaintHeader();
+    }
+  } else if (e.type == T::DragStart && e.fromStrip) {
+    touchInList_ = true;  // a swipe up from the strip: it scrolls the list
+  }
+  if (touchInList_) {
+    ui_.list().onEvent(e);
     return;
   }
-  ui_.push(page(PageKind::StatsHub, 0));
+  if (e.type == T::Tap) {
+    const int hit = headerPressed_;
+    headerPressed_ = 0;
+    if (hit == 1) {
+      ui_.tick();
+      ui_.back();
+    } else if (hit == 2 && crumb()) {
+      ui_.tick();
+      ui_.toRoot();
+    } else if (hit == 2) {
+      repaintHeader();
+    }
+  } else if (e.type == T::DragStart || e.type == T::Release || e.type == T::Cancel) {
+    const int was = headerPressed_;
+    headerPressed_ = 0;
+    if (was == 2) repaintHeader();
+  }
+}
+
+void StatsPage::describe(char* buf, size_t size) const {
+  const int n = snprintf(buf, size, "Library%s: %s %lu, %lu rows, what plays: track %ld", real() ? "" : " (SYNTHETIC)",
+                         pageKindName(static_cast<uint8_t>(kind_)), static_cast<unsigned long>(id_),
+                         static_cast<unsigned long>(const_cast<StatsPage*>(this)->rows()),
+                         playTrack_ == LibraryIndex::kNone ? -1L : static_cast<long>(playTrack_));
+  if (n < 0 || static_cast<size_t>(n) >= size) return;
+  snprintf(buf + n, size - n, ", the listening stats' page (uiS: its look and lines)");  // (uiS says more)
+}
+
+// ---- what the list asks of its source ----
+
+// A shelf's rows are the visit's snapshot's; the hub's and Week's are no
+// row of the Library's (nothing held, no cover, no mark).
+StatsPage::RowRef StatsPage::rowAt(uint32_t row) const {
+  return kind_ == PageKind::StatsShelf ? statsRowAt(row) : RowRef{};
+}
+
+// A shelf's first ranked row with the track, or its album's on Not played
+// yet (the snapshot's ids, not a walk of rowAt()).
+int32_t StatsPage::playingRow() const {
+  if (playTrack_ == LibraryIndex::kNone) return -1;
+  return statsPlayingRow();
+}
+
+uint32_t StatsPage::rows() { return statsRows(); }  // (from RAM and the snapshot, not the index)
+
+// The hub's rows and a shelf's, each in a frame of its own, side by side
+// under this one (32 B): neither's buffers stack on the other's under the
+// glyph store's draw, the loop task's deepest text path. (A shelf's row
+// that is the Library's own, Not played yet's album, is drawn by
+// drawAlbumRow() once drawShelfRow() has returned.)
+void StatsPage::drawRow(ListView::Row& r) {
+  switch (kind_) {
+    case PageKind::StatsHub: drawStatsRow(r); return;
+    case PageKind::StatsShelf: {
+      // (The row handed back, not `r` kept across the call: this frame
+      // stays 32 B, no spill.)
+      ListView::Row* const own = drawShelfRow(r);
+      if (own) drawAlbumRow(*own);
+      return;
+    }
+    default: return;  // (Week has no rows: its body, drawBody())
+  }
+}
+
+// Not played yet's album (7.6: A-Z, as the Albums root's: its cover, its
+// artist line and year), what plays tinted.
+void StatsPage::drawAlbumRow(ListView::Row& r) {
+  const LibraryIndex* i = index();
+  if (!i) return;
+  const RowRef rr = rowAt(r.row);
+  if (rr.kind != RowKind::Album) return;
+  char sub[160];
+  libraryparts::albumRow(r, *i, rr.id, real() ? &ui_.thumbs() : nullptr, playing(rr), librarytext::AlbumPlace::AZ, sub,
+                         sizeof(sub));
+}
+
+// No container bar on the hub or Last 7 days (7.4, 7.7); a shelf's comes
+// with its rows (7.6: none with none landed, on Try again, nor on Not
+// played yet).
+bool StatsPage::topBar() {
+  if (!index()) return false;
+  return statsTopBar();
+}
+
+int StatsPage::actions(int32_t row, const char* labels[3]) {
+  (void)row;
+  for (int k = 0; k < 3; ++k) labels[k] = tr(kActions[k]);
+  return 3;
+}
+
+ListView::Tap StatsPage::onTap(uint32_t row) { return statsTap(row); }
+
+// The hub's rows by their kind (statsview::controlOf(): none holds, 7.4); a
+// shelf's, shelfControlOf(): its tracks and albums hold (7.6), its headings
+// are no control.
+bool StatsPage::holds(uint32_t row) { return statsControl(row).holds; }
+
+bool StatsPage::pressable(uint32_t row) { return statsControl(row).pressable; }
+
+uint32_t StatsPage::railRows() {
+  if (!index()) return 0;
+  return kind_ == PageKind::StatsShelf ? statsRailRows() : 0;  // (Not played yet's albums, A-Z)
+}
+
+const char* StatsPage::jumpTitle() {
+  return kind_ == PageKind::StatsShelf ? tr(sv::shelfTitle(sv::shelfOf(id_))) : "";  // (Not played yet)
+}
+
+const char* StatsPage::emptyText() { return statsEmptyText(); }
+
+bool StatsPage::emptyState(EmptyState& e) { return statsEmptyState(e); }
+
+// By the page's kind (7.5): the hub with nothing played has one button,
+// Shuffle all (its toast, toast.shuffling, is shuffleAll()'s); Last 7
+// days', Try again (7.7: the visit asked again).
+void StatsPage::onEmptyAction(int i) {
+  (void)i;
+  if (kind_ == PageKind::StatsHub) {
+    // (View 2's empty hub, a made-up view: look only, uiSx<n>.)
+    if (ui_.statsLookOnly(statsview::Act::ShuffleAll, "Shuffle all")) return;
+    ui_.shuffleAll();
+    return;
+  }
+  if (kind_ == PageKind::StatsWeek) weekTryAgain();
+  // (A shelf has none: its line, or its Try again row.)
+}
+
+// A stats page's Play, Play next, + Queue (a ranked row's bar, the top bar,
+// a sheet's choices, Not played yet's album's sheet) under a made-up view:
+// look only (uiSx<n>, as uil<n>'s library), the toast says so.
+void StatsPage::onRowAction(const RowRef& r, int action, bool topBar) {
+  if (ui_.statsLookOnly(statsview::Act::Queue, "Play, Play next or + Queue")) return;
+  LibraryIndex::Span span;
+  const char* name = "";
+  if (container(r, &span, &name)) {
+    act(IdView::of(span.ids, span.count), -1, action, name);  // (Not played yet's album)
+    return;
+  }
+  // A shelf's ranked row, and its top bar (the page's own, `topBar`:
+  // onAction(-1)'s alone): the queue's view over the visit's snapshot. A
+  // row that reads None from a bar (its look moved under it, in the pass
+  // before the restage) is refused there, never taken for the top bar's
+  // whole list (S3b's review, finding 4).
+  if (r.kind == RowKind::Ranked || (r.kind == RowKind::None && kind_ == PageKind::StatsShelf)) {
+    statsAct(r, action, topBar);
+  }
 }
 
 // ---- a stats page's life ----
 
-sv::HubLook LibraryPage::hubNow(const sv::Lifetime& l) const {
+sv::HubLook StatsPage::hubNow(const sv::Lifetime& l) const {
   sv::PhaseInfo p;
   ui_.statsPhase(p);
   return sv::hubLook(l, p, ui_.statsSnapshot());
 }
 
-uint32_t LibraryPage::statsSigNow(const sv::Lifetime& l, sv::PageLook* look) const {
+uint32_t StatsPage::statsSigNow(const sv::Lifetime& l, sv::PageLook* look) const {
   sv::PhaseInfo p;
   ui_.statsPhase(p);
   const statsvisit::Snapshot* snap = ui_.statsSnapshot();
@@ -185,18 +311,18 @@ uint32_t LibraryPage::statsSigNow(const sv::Lifetime& l, sv::PageLook* look) con
   return static_cast<uint32_t>(shape) << 16 | sv::lookText(k, snap);
 }
 
-void LibraryPage::statsLife(sv::Lifetime& l) const {
+void StatsPage::statsLife(sv::Lifetime& l) const {
   ui_.statsLifetime(l);
   sv::holdDays(l, days_);
 }
 
-void LibraryPage::statsLatch(sv::Lifetime& l, bool entering) {
+void StatsPage::statsLatch(sv::Lifetime& l, bool entering) {
   ui_.statsLifetime(l);
   days_ = sv::latchDays(days_, l, entering);
   sv::holdDays(l, days_);
 }
 
-void LibraryPage::statsEntering() {
+void StatsPage::statsEntering() {
   // The counting days as of now, held to the next enter() (7.10's "A new
   // UTC day": the hub's rows 3-5, the tray and the window it shows), before
   // the shape is kept and the list attached (its tray, its rows).
@@ -219,7 +345,7 @@ void LibraryPage::statsEntering() {
   }
 }
 
-void LibraryPage::statsFollow(const sv::Lifetime& l, const char* why, bool wake) {
+void StatsPage::statsFollow(const sv::Lifetime& l, const char* why, bool wake) {
   sv::PageLook look;
   const uint32_t sig = statsSigNow(l, &look);
   // Idle with nothing served and the stats on (D9 as replaced: a Cancelled
@@ -280,7 +406,7 @@ void LibraryPage::statsFollow(const sv::Lifetime& l, const char* why, bool wake)
   }
 }
 
-bool LibraryPage::statsNews(const char* why, bool wake) {
+bool StatsPage::statsNews(const char* why, bool wake) {
   // A page that drew the snapshot's rows (a shelf served: its tracks, its
   // albums) has none now: attached again at 0 rows, by the Ui (what reads
   // the snapshot closed first: its sheet, the jump grid; its enter() takes
@@ -300,20 +426,8 @@ bool LibraryPage::statsNews(const char* why, bool wake) {
   return false;
 }
 
-void LibraryPage::statsUpdate() {
+void StatsPage::statsUpdate() {
   sv::Lifetime l;
-  if (entry_ == EntryRow::Counting) {
-    ui_.statsLifetime(l);
-    // The Artists root's row at the boot fold's end (7.3, 7.10, A20): its
-    // line drawn again in place, once.
-    if (!sv::entryFoldEnded(sv::EntryLine::Counting, l.folding)) return;
-    const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, headerSub_, sizeof(headerSub_));
-    entry_ = k == sv::EntryLine::Unread ? EntryRow::Unread : EntryRow::Shown;  // (Unread: no chevron, opens nothing)
-    ui_.list().refreshTopRow();
-    Serial.printf("[ui] stats: Artists' first row at the boot fold's end: \"%s\"\n", headerSub_);
-    return;
-  }
-  if (!statsShown()) return;
   // What no news brings (the card back, a play counted on the empty hub,
   // the clock set): drawn again in place. (What the news brought under a
   // modal or in the dark was drawn whole as the page came back.) A new UTC
@@ -343,7 +457,7 @@ void LibraryPage::statsUpdate() {
   ui_.list().refreshRow(row);
 }
 
-void LibraryPage::statsFrame() {
+void StatsPage::statsFrame() {
   const ListView::FrameCost& c = ui_.list().lastFrame();
   if (c.kind != ListView::FrameCost::Kind::Stage) return;
   const char* name = pageKindName(static_cast<uint8_t>(kind_));
@@ -401,7 +515,7 @@ void LibraryPage::statsFrame() {
 
 // ---- the list ----
 
-uint32_t LibraryPage::statsRows() {
+uint32_t StatsPage::statsRows() {
   sv::Lifetime l;
   statsLife(l);
   switch (kind_) {
@@ -411,8 +525,8 @@ uint32_t LibraryPage::statsRows() {
   }
 }
 
-size_t LibraryPage::statsTitle(uint16_t id, char* out, size_t size, void* ctx) {
-  const LibraryPage* p = static_cast<const LibraryPage*>(ctx);
+size_t StatsPage::statsTitle(uint16_t id, char* out, size_t size, void* ctx) {
+  const StatsPage* p = static_cast<const StatsPage*>(ctx);
   const LibraryIndex* i = p->index();
   // (D6: an id of the live index only; the snapshot's key matched it.)
   if (!i || id >= i->trackCount()) {
@@ -422,7 +536,7 @@ size_t LibraryPage::statsTitle(uint16_t id, char* out, size_t size, void* ctx) {
   return p->titleOf(id, out, size);
 }
 
-size_t LibraryPage::hubLineOf(const sv::HubItem& it, const sv::Lifetime& l, const statsvisit::Snapshot* snap,
+size_t StatsPage::hubLineOf(const sv::HubItem& it, const sv::Lifetime& l, const statsvisit::Snapshot* snap,
                               char* out, size_t size) {
   return st::hubLine(it, l, snap, Fonts::instance().fit(Font::Small), statsTitle, this, out, size);
 }
@@ -430,7 +544,7 @@ size_t LibraryPage::hubLineOf(const sv::HubItem& it, const sv::Lifetime& l, cons
 // The hub's rows (7.4): the row recipe, a disabled row (icon FAINT, title
 // and reason DIM, no chevron), the status row (the clock AMBER, its two
 // Small lines), Try again (no icon, no chevron: it opens no page).
-void LibraryPage::drawStatsRow(ListView::Row& r) {
+void StatsPage::drawStatsRow(ListView::Row& r) {
   if (kind_ != PageKind::StatsHub) return;  // (a shelf's rows: drawShelfRow())
   sv::Lifetime l;
   statsLife(l);
@@ -490,12 +604,12 @@ void LibraryPage::drawStatsRow(ListView::Row& r) {
   ListView::lines(r, kTextX, right, title, strlen(title), line, strlen(line), titleInk);
 }
 
-Header LibraryPage::statsHeader() const {
+Header StatsPage::statsHeader() const {
   Header h;
   h.back = true;
   h.subBelow = true;  // (beside the title when it fits whole there, else under it: 7.4's 155 px in 139)
-  headerSub_[0] = 0;
-  h.sub = headerSub_;
+  texts_.sub[0] = 0;
+  h.sub = texts_.sub;
   switch (kind_) {
     case PageKind::StatsHub: {
       h.title = tr(S::stats_title);
@@ -503,7 +617,7 @@ Header LibraryPage::statsHeader() const {
       // with nothing played (7.5: the title alone).
       sv::Lifetime l;
       statsLife(l);
-      if (sv::hubSubDue(l)) st::hubSub(l.listenedMs, l.sinceDay, headerSub_, sizeof(headerSub_));
+      if (sv::hubSubDue(l)) st::hubSub(l.listenedMs, l.sinceDay, texts_.sub, sizeof(texts_.sub));
       break;
     }
     case PageKind::StatsShelf: {
@@ -515,8 +629,8 @@ Header LibraryPage::statsHeader() const {
       h.title = tr(sv::shelfTitle(s));
       sv::Lifetime l;
       statsLife(l);
-      st::shelfSub(s, shelfNow(l).window, sv::trayOf(l, ui_.statsSnapshot()).days30, l.sinceDay, headerSub_,
-                   sizeof(headerSub_));
+      st::shelfSub(s, shelfNow(l).window, sv::trayOf(l, ui_.statsSnapshot()).days30, l.sinceDay, texts_.sub,
+                   sizeof(texts_.sub));
       break;
     }
     default: {
@@ -528,7 +642,7 @@ Header LibraryPage::statsHeader() const {
       sv::Lifetime l;
       statsLife(l);
       const uint16_t first = sv::weekHeaderDay(weekNow(l).page.look, ui_.statsSnapshot());
-      if (first != statsfold::kUnsetDay) st::weekSub(first, headerSub_, sizeof(headerSub_));
+      if (first != statsfold::kUnsetDay) st::weekSub(first, texts_.sub, sizeof(texts_.sub));
       break;
     }
   }
@@ -541,7 +655,7 @@ Header LibraryPage::statsHeader() const {
   return h;
 }
 
-ListView::Tap LibraryPage::statsTap(uint32_t row) {
+ListView::Tap StatsPage::statsTap(uint32_t row) {
   if (kind_ == PageKind::StatsShelf) {
     // A shelf's row (7.6): a track's bar (Play plays the shelf from it), an
     // album (it asks nothing), Try again's ask (Not played yet's: its lean
@@ -598,7 +712,7 @@ ListView::Tap LibraryPage::statsTap(uint32_t row) {
   return ListView::Tap::Handled;
 }
 
-sv::Control LibraryPage::statsControl(uint32_t row) {
+sv::Control StatsPage::statsControl(uint32_t row) {
   // A shelf's rows by their kind (statsview::shelfControlOf(): its tracks
   // and albums hold, its headings are no control).
   if (kind_ == PageKind::StatsShelf) return sv::shelfControlOf(shelfItemAt(row).kind);
@@ -609,10 +723,10 @@ sv::Control LibraryPage::statsControl(uint32_t row) {
   return row < h.rows ? sv::controlOf(h.item[row].kind) : sv::Control{};
 }
 
-bool LibraryPage::inert(uint32_t row) { return statsShown() && statsControl(row).inert; }
+bool StatsPage::inert(uint32_t row) { return statsControl(row).inert; }
 
 // A disabled hub row (4.5): the double buzz and its toast in amber.
-void LibraryPage::onInertTap(uint32_t row) {
+void StatsPage::onInertTap(uint32_t row) {
   if (kind_ != PageKind::StatsHub) return;
   sv::Lifetime l;
   statsLife(l);
@@ -628,9 +742,9 @@ void LibraryPage::onInertTap(uint32_t row) {
 // The line under no rows: the hub's No card line (the card out: no Try
 // again, no ask); a shelf's look's line (the phase's, its reason; a closed
 // shelf's "Opens 6 Dec" from statstext::warmingLine() in Body 300, into
-// headerPath_, which no stats page's header uses); Week's empty state's
+// texts_.path, which no stats page's header uses); Week's empty state's
 // (uiS's: the list draws Week's body or its empty state, never this line).
-const char* LibraryPage::statsEmptyText() {
+const char* StatsPage::statsEmptyText() {
   sv::Lifetime l;
   statsLife(l);
   sv::PhaseInfo p;
@@ -645,9 +759,9 @@ const char* LibraryPage::statsEmptyText() {
       const sv::ShelfLook k = sv::shelfLook(id_, l, p, snap);
       if (!k.drawLine) return "";
       if (k.page.look == sv::Look::Closed && k.page.line == S::stats_warming) {
-        st::warmingLine(Fonts::instance().fit(Font::Body), uitext::kListLineW, sv::opensDay(l), headerPath_,
-                        sizeof(headerPath_));
-        return headerPath_;
+        st::warmingLine(Fonts::instance().fit(Font::Body), uitext::kListLineW, sv::opensDay(l), texts_.path,
+                        sizeof(texts_.path));
+        return texts_.path;
       }
       return tr(k.page.line);
     }
@@ -665,7 +779,7 @@ const char* LibraryPage::statsEmptyText() {
 // reason as its line (Small, 304 px), and Try again (Bold, 168 px) with
 // Retry (the card back among it: the owner's call 3), none with no clock.
 // (The card out is its body's lone No card line: weekBody().)
-bool LibraryPage::statsEmptyState(EmptyState& e) {
+bool StatsPage::statsEmptyState(EmptyState& e) {
   if (kind_ == PageKind::StatsShelf) return false;  // (its line, or its Try again row)
   sv::Lifetime l;
   statsLife(l);
@@ -684,10 +798,10 @@ bool LibraryPage::statsEmptyState(EmptyState& e) {
   e.iconColour = col::SOFT;
   e.title = tr(S::stats_empty_title);
   // Its two lines (the rule's short form where the long one is wider than
-  // the line's room), into headerPath_: the hub's header has no path.
-  snprintf(headerPath_, sizeof(headerPath_), "%s\n%s",
+  // the line's room), into texts_.path: the hub's header has no path.
+  snprintf(texts_.path, sizeof(texts_.path), "%s\n%s",
            tr(st::emptyRule(Fonts::instance().fit(Font::Small), uitext::kEmptyLineW)), tr(S::stats_empty_card));
-  e.lines = headerPath_;
+  e.lines = texts_.path;
   e.buttons[0] = tr(S::empty_shuffle_all);
   e.buttonIcons[0] = &icons::kShuffle;
   return true;
@@ -695,23 +809,8 @@ bool LibraryPage::statsEmptyState(EmptyState& e) {
 
 // ---- uiS ----
 
-void LibraryPage::printStats() {
+void StatsPage::printStats() {
   ListView& list = ui_.list();
-  if (!statsShown()) {
-    if (root() && segment() == LibrarySegment::Artists) {
-      Serial.printf("[ui] stats: Artists' first row: %s%s%s\n",
-                    entry_ == EntryRow::None ? "none (at its enter(): the stats off, the card out, behind the "
-                                               "fence, uil's library, or no artists)"
-                    : entry_ == EntryRow::Counting ? "the listening stats' row, folding: \""
-                    : entry_ == EntryRow::Unread   ? "the listening stats' row, opening nothing (the fold ended with "
-                                                     "the stats off): \""
-                                                   : "the listening stats' row: \"",
-                    entry_ == EntryRow::None ? "" : headerSub_, entry_ == EntryRow::None ? "" : "\"");
-    } else {
-      Serial.printf("[ui] stats: not a stats page (%s)\n", pageKindName(static_cast<uint8_t>(kind_)));
-    }
-    return;
-  }
   sv::Lifetime l;
   statsLife(l);
   sv::PageLook look;
@@ -740,7 +839,7 @@ void LibraryPage::printStats() {
   }
 }
 
-__attribute__((noinline)) void LibraryPage::printHub(const sv::Lifetime& l) {
+__attribute__((noinline)) void StatsPage::printHub(const sv::Lifetime& l) {
   const statsvisit::Snapshot* snap = ui_.statsSnapshot();
   const sv::HubLook h = hubNow(l);
   if (h.rows == 0) {
@@ -770,13 +869,13 @@ const char* windowName(uint8_t w) { return w <= statsvisit::kAllTime ? kWindowNa
 
 }  // namespace
 
-sv::ShelfLook LibraryPage::shelfNow(const sv::Lifetime& l) const {
+sv::ShelfLook StatsPage::shelfNow(const sv::Lifetime& l) const {
   sv::PhaseInfo p;
   ui_.statsPhase(p);
   return sv::shelfLook(id_, l, p, ui_.statsSnapshot());
 }
 
-sv::ShelfItem LibraryPage::shelfItemAt(uint32_t row, uint32_t* nowMin) const {
+sv::ShelfItem StatsPage::shelfItemAt(uint32_t row, uint32_t* nowMin) const {
   sv::Lifetime l;
   statsLife(l);
   if (nowMin) *nowMin = l.nowMin;
@@ -786,7 +885,7 @@ sv::ShelfItem LibraryPage::shelfItemAt(uint32_t row, uint32_t* nowMin) const {
   return sv::shelfItem(sv::shelfLook(id_, l, p, snap), snap, row);
 }
 
-LibraryPage::RowRef LibraryPage::statsRowAt(uint32_t row) const {
+StatsPage::RowRef StatsPage::statsRowAt(uint32_t row) const {
   RowRef r;
   const sv::ShelfItem it = shelfItemAt(row);
   switch (it.kind) {
@@ -821,12 +920,12 @@ LibraryPage::RowRef LibraryPage::statsRowAt(uint32_t row) const {
 // violet; its line "artist cut, count kept" in what the edge leaves, 264 px
 // beside the scrollbar), Recently played's heading as a "Disc 2" divider,
 // Try again as the hub's. Not played yet's album is the Library's own row:
-// `r` handed back for drawLibraryRow() (else nullptr).
-ListView::Row* LibraryPage::drawShelfRow(ListView::Row& r) {
+// `r` handed back for drawAlbumRow() (else nullptr).
+ListView::Row* StatsPage::drawShelfRow(ListView::Row& r) {
   uint32_t nowMin = 0;
   const sv::ShelfItem it = shelfItemAt(r.row, &nowMin);
   switch (it.kind) {
-    case sv::ShelfRow::Album: return &r;  // (drawLibraryRow(): its cover, its artist line and year)
+    case sv::ShelfRow::Album: return &r;  // (drawAlbumRow(): its cover, its artist line and year)
     case sv::ShelfRow::Section: {
       // "Today", "Sun 8 Nov", "This session": Bold violet at x 12, y 25,
       // its line under it (a divider, not a control).
@@ -867,7 +966,7 @@ ListView::Row* LibraryPage::drawShelfRow(ListView::Row& r) {
 
 // The container's bar (7.6): with rows landed, but on Not played yet (its
 // rows are albums) and over Try again.
-bool LibraryPage::statsTopBar() {
+bool StatsPage::statsTopBar() {
   if (kind_ != PageKind::StatsShelf) return false;  // (the hub, Week: none)
   sv::Lifetime l;
   statsLife(l);
@@ -877,7 +976,7 @@ bool LibraryPage::statsTopBar() {
 // Not played yet's albums are A-Z (the bits' order, albumsAZ()'s): the rail
 // over 30 of them, and the jump grid (its letters from railName(): the
 // albums' sort names, as the Albums root's).
-uint32_t LibraryPage::statsRailRows() {
+uint32_t StatsPage::statsRailRows() {
   if (sv::shelfOf(id_) != sv::Shelf::NotPlayed) return 0;
   sv::Lifetime l;
   statsLife(l);
@@ -885,7 +984,7 @@ uint32_t LibraryPage::statsRailRows() {
   return k.page.look == sv::Look::Served && !k.tryAgain ? k.rows : 0;
 }
 
-int32_t LibraryPage::statsPlayingRow() const {
+int32_t StatsPage::statsPlayingRow() const {
   if (kind_ != PageKind::StatsShelf || playTrack_ == LibraryIndex::kNone) return -1;
   sv::Lifetime l;
   statsLife(l);
@@ -906,11 +1005,11 @@ int32_t LibraryPage::statsPlayingRow() const {
   return sv::shelfRowOf(k, ui_.statsSnapshot(), playTrack_, place);
 }
 
-bool LibraryPage::pending() {
+bool StatsPage::pending() {
   return kind_ == PageKind::StatsShelf && sv::shelfPending(sv::shelfOf(id_), ui_.statsSnapshot());
 }
 
-__attribute__((noinline)) bool LibraryPage::statsActIds(const RowRef& r, bool topBar, IdView* ids,
+__attribute__((noinline)) bool StatsPage::statsActIds(const RowRef& r, bool topBar, IdView* ids,
                                                          const char** name) {
   sv::Lifetime l;
   statsLife(l);
@@ -945,10 +1044,10 @@ __attribute__((noinline)) bool LibraryPage::statsActIds(const RowRef& r, bool to
   return true;
 }
 
-void LibraryPage::statsAct(const RowRef& r, int action, bool topBar) {
+void StatsPage::statsAct(const RowRef& r, int action, bool topBar) {
   // The view and the shelf's name only, in this frame across act() and
   // playNow()'s start: what was read to make them (the lifetime, the look)
-  // is in statsActIds()'s, gone by then (main's album Play is onRowAction
+  // is in statsActIds()'s, gone by then (an album's Play is onRowAction()
   // then act(); a shelf's adds this frame alone).
   IdView ids;
   const char* name = "";
@@ -965,7 +1064,7 @@ void LibraryPage::statsAct(const RowRef& r, int action, bool topBar) {
 
 // ---- Most played's tray (7.6, 7.9) ----
 
-bool LibraryPage::leadRow() {
+bool StatsPage::leadRow() {
   if (kind_ != PageKind::StatsShelf) return false;
   sv::Lifetime l;
   statsLife(l);
@@ -976,7 +1075,7 @@ bool LibraryPage::leadRow() {
 // doesn't fit) centred on y 21, the picked one on a BTN_HI plate in TXT, the
 // others DIM. A finger on a cell lights that cell alone (ROW_SEL), the
 // tray's ground refilled, as the Filters row lights its cross.
-void LibraryPage::drawLeadRow(ListView::Row& r) {
+void StatsPage::drawLeadRow(ListView::Row& r) {
   if (kind_ != PageKind::StatsShelf) return;
   sv::Lifetime l;
   statsLife(l);
@@ -1013,7 +1112,7 @@ void LibraryPage::drawLeadRow(ListView::Row& r) {
 // for a tray tap); then the tray and the header drawn again in its pass.
 // No ask. The lift pushed nothing (ListView's Tap on a lead row: this push
 // is the tray's one, 7.10), so the [ui] line's ms is the pass's pushes.
-void LibraryPage::onLeadRowTap(int x, bool rightEdge) {
+void StatsPage::onLeadRowTap(int x, bool rightEdge) {
   if (kind_ != PageKind::StatsShelf) return;
   const uint32_t t0 = micros();
   sv::Lifetime l;
@@ -1046,7 +1145,7 @@ void LibraryPage::onLeadRowTap(int x, bool rightEdge) {
 
 // ---- a shelf following what it reads ----
 
-void LibraryPage::shelfFollow(uint32_t drawn, uint32_t sig, const sv::Lifetime& l, const char* why,
+void StatsPage::shelfFollow(uint32_t drawn, uint32_t sig, const sv::Lifetime& l, const char* why,
                               bool headerHere) {
   ListView& list = ui_.list();
   if (list.source() != this) return;  // (not attached: drawn whole at its next enter())
@@ -1108,7 +1207,7 @@ void LibraryPage::shelfFollow(uint32_t drawn, uint32_t sig, const sv::Lifetime& 
   }
 }
 
-void LibraryPage::recentMinute(const sv::Lifetime& l, uint32_t was) {
+void StatsPage::recentMinute(const sv::Lifetime& l, uint32_t was) {
   if (sv::shelfOf(id_) != sv::Shelf::Recent) return;
   const statsvisit::Snapshot* snap = ui_.statsSnapshot();
   ListView& list = ui_.list();
@@ -1126,7 +1225,7 @@ void LibraryPage::recentMinute(const sv::Lifetime& l, uint32_t was) {
 // uiS on a shelf: its look, the tray, the header's line, its rows (a
 // checksum of every one's id and figures, so two uiS can be compared: run
 // 3b-6), and the rows on screen as drawn.
-__attribute__((noinline)) void LibraryPage::printShelf(const sv::Lifetime& l) {
+__attribute__((noinline)) void StatsPage::printShelf(const sv::Lifetime& l) {
   const sv::ShelfLook k = shelfNow(l);
   const statsvisit::Snapshot* snap = ui_.statsSnapshot();
   const sv::Tray t = sv::trayOf(l, snap);
@@ -1212,13 +1311,13 @@ constexpr int kWeekDays = static_cast<int>(statsrank::kWeekDays);
 
 }  // namespace
 
-sv::WeekLook LibraryPage::weekNow(const sv::Lifetime& l) const {
+sv::WeekLook StatsPage::weekNow(const sv::Lifetime& l) const {
   sv::PhaseInfo p;
   ui_.statsPhase(p);
   return sv::weekLook(l, p, ui_.statsSnapshot());
 }
 
-bool LibraryPage::drawBody(M5Canvas& c, int y0, int h) { return kind_ == PageKind::StatsWeek && weekBody(c, y0, h); }
+bool StatsPage::drawBody(M5Canvas& c, int y0, int h) { return kind_ == PageKind::StatsWeek && weekBody(c, y0, h); }
 
 // The page's picture (frame Week; 7.7 as decided), its figures the
 // snapshot's week as of the ask (no fold moves it): Served, A, B and C;
@@ -1231,7 +1330,7 @@ bool LibraryPage::drawBody(M5Canvas& c, int y0, int h) { return kind_ == PageKin
 // as drawEmptyState() does, and is pushed: every line of the band, so the
 // list fills none under it (about 36 ms with the header, 7.10). The
 // snapshot read now (D6), each draw.
-bool LibraryPage::weekBody(M5Canvas& c, int y0, int h) {
+bool StatsPage::weekBody(M5Canvas& c, int y0, int h) {
   sv::Lifetime l;
   statsLife(l);
   const sv::WeekLook w = weekNow(l);
@@ -1261,7 +1360,7 @@ bool LibraryPage::weekBody(M5Canvas& c, int y0, int h) {
 // right at x 304), standing on one baseline; the bars on their DIV baseline
 // (past days DIM, today violet; none before the first day counted, nor for
 // a day with nothing) and each day's name under its bar (today's TXT).
-void LibraryPage::weekStrip(M5Canvas& c, int top, int h, const sv::WeekFigures& w) {
+void StatsPage::weekStrip(M5Canvas& c, int top, int h, const sv::WeekFigures& w) {
   Fonts& f = Fonts::instance();
   if (lineIn(Font::Small, st::kWeekLabelY, top, h)) {
     f.draw(c, Font::Small, tr(S::stats_listened), st::kWeekValueX, st::kWeekLabelY - top, st::kListenedW, col::DIM,
@@ -1308,7 +1407,7 @@ void LibraryPage::weekStrip(M5Canvas& c, int top, int h, const sv::WeekFigures& 
 // week; cut with "…" where a language's line is wider than 288 px, which
 // none of the ten is since S13's translations) and Auto DJ's rate (Small
 // DIM, only when it started 5 tracks in the week: D11).
-void LibraryPage::weekLines(M5Canvas& c, int top, int h, const statsvisit::Snapshot& s,
+void StatsPage::weekLines(M5Canvas& c, int top, int h, const statsvisit::Snapshot& s,
                             const sv::WeekFigures& w) {
   if (st::kWeekRuleY >= top && st::kWeekRuleY < top + h) {
     c.fillRect(st::kWeekValueX, st::kWeekRuleY - top, st::kWeekLineW, 1, col::DIV);
@@ -1331,7 +1430,7 @@ void LibraryPage::weekLines(M5Canvas& c, int top, int h, const statsvisit::Snaps
 // alone: about 31 ms, three strips). Under a modal or in the dark, drawn
 // whole when the page shows again (the wake's redrawAll(): `headerHere`
 // false).
-void LibraryPage::weekFollow(sv::Look now, const char* why, bool header, bool headerHere) {
+void StatsPage::weekFollow(sv::Look now, const char* why, bool header, bool headerHere) {
   ListView& list = ui_.list();
   if (list.source() != this) return;  // (not attached: drawn whole at its next enter())
   if (header && headerHere) repaintHeader();
@@ -1344,7 +1443,7 @@ void LibraryPage::weekFollow(sv::Look now, const char* why, bool header, bool he
 // back): the visit asked again, its phase on the page from the next pass
 // (the news). A look that moved under the finger (no button now) asks
 // nothing.
-void LibraryPage::weekTryAgain() {
+void StatsPage::weekTryAgain() {
   sv::Lifetime l;
   statsLife(l);
   const sv::WeekLook w = weekNow(l);
@@ -1356,7 +1455,7 @@ void LibraryPage::weekTryAgain() {
 // uiS on Week: what it draws (the empty state and its button; Pending's
 // line; nothing), or its header's line, A's figures, B's bars and C's
 // lines as drawn.
-__attribute__((noinline)) void LibraryPage::printWeek(const sv::Lifetime& l) {
+__attribute__((noinline)) void StatsPage::printWeek(const sv::Lifetime& l) {
   const sv::WeekLook w = weekNow(l);
   const statsvisit::Snapshot* snap = ui_.statsSnapshot();
   if (!sv::weekBody(w.page.look)) {

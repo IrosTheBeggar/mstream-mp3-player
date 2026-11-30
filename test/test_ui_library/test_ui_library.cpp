@@ -200,7 +200,7 @@ struct Vlw {
 void test_jump_letters_match_the_index_buckets() {
   // The synthetic library at 10,000 tracks: 600 artists, their accents,
   // digits and "The " included. The rows' rail names are their sort names
-  // (LibraryPage::railName(): "The X" under X), as the index sorts them.
+  // (LibraryTabPage::railName(): "The X" under X), as the index sorts them.
   LibraryIndex idx;
   const synth::Spec spec = synth::specFor(10000);
   TEST_ASSERT_TRUE(idx.begin(spec.root));
@@ -5100,7 +5100,7 @@ void toastFits(const Vlw& body, const Vlw& small, const char* text) {
 // which always fits); the time alone too with no first day. The fallback is
 // taken exactly where the long form is wider than 204 px, at every time to
 // 99,999 h 59 min and every month's widest day; the line is in the page's
-// 64-byte buffer (LibraryPage's headerSub_) whole. The row's other lines and
+// 64-byte buffer (ui's LibraryTexts::sub) whole. The row's other lines and
 // its title in theirs.
 void test_stats_entry_line_fits() {
   const Vlw body(kVlwSans16), small(kVlwSans13);
@@ -5227,7 +5227,7 @@ void test_stats_phase_lines_fit() {
     fits(small, tr(statstext::emptyRule(f, kEmptyLineW)), kEmptyLineW);
     fits(small, tr(S::stats_empty_card), kEmptyLineW);
     // The empty state's two lines joined ("rule\ncard": EmptyState::lines)
-    // whole in the page's 160-byte buffer (S9: LibraryPage's headerPath_,
+    // whole in the page's 160-byte buffer (S9: ui's LibraryTexts::path,
     // which the hub's header doesn't use).
     char joined[160];
     const int n = snprintf(joined, sizeof(joined), "%s\n%s", tr(statstext::emptyRule(f, kEmptyLineW)),

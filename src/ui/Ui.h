@@ -339,6 +339,10 @@ public:
   // goes, its Undo with it (its title row is under the toast's rows); a
   // touch that starts within Sheet::kSettleMs goes nowhere, as a sheet's.
   void openFilters(FilterOwner* owner);
+  // A stats page comes up (StatsPage::enter()): what every page of the Library
+  // tab does on its way in, the albums' filter on a card it can't filter
+  // goes (docs/MOOD-FILTERS.md 4.2).
+  void libraryEntering() { libraryPage_.dropUnfilterable(); }
   // `danger`: the primary button is red (Clear queue).
   void openDialog(OverlayOwner* owner, const char* title, const char* body, const char* const* buttons, int n,
                   bool danger = false);
@@ -535,7 +539,7 @@ private:
   // never shortened by one and given back by another (no flash on a push
   // or a Back between Week and the hub).
   bool statusLineFor(const Page* p) const {
-    return p == &libraryPage_ && !browse_ && statsview::statusLineOn(nav_.top().kind);
+    return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind);
   }
   // The line itself, `text` in it (empty: the line's background alone).
   void drawStatusLine(const char* text);
@@ -703,7 +707,11 @@ private:
   uint32_t cardHoldsSeen_ = 0;
 
   NowPlayingPage nowPlaying_;
+  // The Library tab's two pages (its own lists; the listening stats'), and
+  // the header texts they share.
+  LibraryTexts libraryTexts_;
   LibraryPage libraryPage_;
+  StatsPage statsPage_;
   QueuePage queuePage_;
   DancePage dancePage_;
   // The Output tab's six pages: its root, and what its rows open.
