@@ -8,12 +8,13 @@
 // and carries out what they ask through a Host; a host test drives them with
 // a list of its own.
 //
-// A Down on the A-Z rail scrubs (a tap there opens the jump grid); one that
-// stops a moving list takes hold of it and is on nothing; one on a list
-// standing still presses what is under it (a row whole, a bar's button, the
-// source's own row), unless that is a divider or an inert row. A drag lifts
-// the press and moves the list. A tap acts on what was pressed; a hold on a
-// row that has one. A list with nothing in it has its empty state's buttons.
+// A Down that stops a moving list takes hold of it and is on nothing; one on
+// a list standing still presses what is under it (a row whole, a bar's
+// button, the source's own row, a button of the A-Z rail), unless that is a
+// divider or an inert row. A drag lifts the press and moves the list. A tap
+// acts on what was pressed; a hold on a row that has one, and on an arrow of
+// the rail, which pages on while it is held. A list with nothing in it has
+// its empty state's buttons.
 #pragma once
 #include <cstdint>
 
@@ -21,6 +22,7 @@
 #include "KineticScroll.h"
 #include "ListFrames.h"
 #include "ListLayout.h"
+#include "ListRail.h"
 
 namespace listtouch {
 
@@ -31,13 +33,17 @@ using Kind = ListLayout::Kind;
 // pinned: 24 bytes, where its fields took as many.)
 struct State {
   int32_t pressedItem = -1;  // the item drawn pressed (-1: none)
-  int pressedButton = -1;    // ... its button under the finger, a bar's (-1: the item whole)
+  // ... its button under the finger, a bar's (-1: the item whole). With the
+  // finger on the A-Z rail (`on`), and no item pressed: the rail's button
+  // drawn pressed (listrail::kUp, kLetters, kDown; -1: none).
+  int pressedButton = -1;
   int pressedX = -1;         // the finger on the pressed row
   int emptyPressed = -1;     // the empty state's button under a finger
   int32_t downItem = -1;     // the item under a Down on a still list (-1: none): an inert row's tap
   Touch on = Touch::None;    // where the finger is
   bool dragged = false;      // this touch moved the list, or took hold of it while it moved
   bool grabbed = false;      // ... caught it moving, and hasn't moved it yet
+  bool paging = false;       // an arrow of the rail is held: its pages repeat (repeat())
 };
 static_assert(sizeof(State) == 24, "ui/ListView's size is pinned: a touch's state is 24 B");
 
@@ -63,6 +69,10 @@ public:
   virtual bool emptyButton(const InputEvent& e, int& button) = 0;
   // The list's edge is the A-Z rail, and `e` is in its zone.
   virtual bool onRail(const InputEvent& e) = 0;
+  // The rail's button under `e` (listrail::buttonAt()) if it does something
+  // with the list where it stands (listrail::acts()); -1: it does nothing
+  // now (an arrow at the list's end, the letters with no grid to open).
+  virtual int railButton(const InputEvent& e) = 0;
   // The item under `e`, the band drawn where the scroll is (-1: none there,
   // or the frame is behind the scroll).
   virtual int32_t itemUnder(const InputEvent& e) = 0;
@@ -76,7 +86,7 @@ public:
   virtual bool inert(uint32_t row) = 0;      // no press, no tick; its tap says why
   virtual bool holds(uint32_t row) = 0;      // a long press acts on it
   virtual bool selecting() = 0;              // taps tick rows off
-  // A tap on the rail has somewhere to go (the jump grid's host).
+  // The rail's letters have somewhere to go (the jump grid's host).
   virtual bool railTaps() = 0;
   // The list has its sprites (a tap's action may have taken it off its page).
   virtual bool hasSprites() = 0;
@@ -90,12 +100,12 @@ public:
   // The touch has nothing to tap or hold under it: a drag past a smear, no
   // long press (TouchRecognizer::grab()).
   virtual void grab() = 0;
-  // A finger on the rail: the rail comes up at once, its thumb in the accent;
-  // no hold for it, a scrub's pace begun.
-  virtual void railDown(uint32_t ms) = 0;
-  // ... and off it: the rail is drawn again in its resting colours.
-  virtual void railLifted() = 0;
-  virtual void scrub(uint32_t ms, int y) = 0;
+  // The rail's `button` changed its look, pressed or let go (the touch's
+  // pressedButton says which): drawn again where it shows.
+  virtual void railLook(int button) = 0;
+  // An arrow's page: the list a page up (-1) or down (1), if it has one that
+  // way. True: and more of it that way after.
+  virtual bool railPage(int dir) = 0;
   // `item`'s sprite no longer shows it as it is.
   virtual void forgetItem(int32_t item) = 0;
   // `item` rendered (if it must be) and pushed where it shows.
@@ -190,6 +200,34 @@ inline void tapItem(int32_t item, const InputEvent& e, const ListLayout& layout,
   }
 }
 
+// A button of the rail left pressed by a touch that never ended lets go
+// (the next touch's first event, as it lifts an item's press).
+inline void railLetGo(State& s, Host& h) {
+  if (s.on != Touch::Rail) return;
+  const int was = s.pressedButton;
+  s.pressedButton = -1;
+  s.paging = false;
+  if (was >= 0) h.railLook(was);
+}
+
+// The arrow held takes the list a page on. At the list's end it has nothing
+// more to do: it lets go, and the pages stop.
+inline void pageOn(State& s, Host& h) {
+  const int button = s.pressedButton;
+  s.paging = h.railPage(listrail::dirOf(button));
+  if (s.paging) return;
+  s.pressedButton = -1;
+  h.railLook(button);
+}
+
+// An arrow of the rail is held and its next page is due (the list asks each
+// pass: listrail::repeatDue()): a tick and the page.
+inline void repeat(State& s, Host& h) {
+  if (s.on != Touch::Rail || !s.paging || listrail::dirOf(s.pressedButton) == 0) return;
+  h.tapTick();
+  pageOn(s, h);
+}
+
 // An event of the glass for the list.
 inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, KineticScroll& scroll, Host& h) {
   using T = InputEvent::Type;
@@ -221,6 +259,7 @@ inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, Kin
     // here, as if it had landed at this point, so the list moves with the
     // finger from now on (no jump). Nothing pressed, not even at the rail;
     // it stops a moving list like a finger landing.
+    railLetGo(s, h);
     s.on = Touch::List;
     s.dragged = true;
     s.grabbed = false;  // (it moves it already)
@@ -230,17 +269,22 @@ inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, Kin
     return;
   }
   if (e.type == T::Down) {
-    if (h.onRail(e)) {
-      // The rail comes up at once, the thumb in the accent. A drag scrubs; a
-      // tap opens the jump grid (the list doesn't move under it). A finger
-      // resting on it to read the letter is no hold: it still scrubs when
-      // it slides.
+    railLetGo(s, h);
+    if (h.onRail(e) && !scroll.moving()) {
+      // The A-Z rail's buttons, beside a list standing still: the one under
+      // the finger is drawn pressed, if it does something now. (Beside a
+      // list that moves the rail is off the glass: a Down in its column
+      // catches the list, as one anywhere on it does, below.) The touch is
+      // the scroll's too: a drag from here moves the list.
       s.on = Touch::Rail;
-      h.railDown(e.ms);
-      if (scroll.moving()) {  // it stops the list, on a row
-        scroll.press(e.ms, e.y);
-        scroll.release(e.ms, 0.0f);
-      }
+      s.dragged = false;
+      s.grabbed = false;
+      s.paging = false;
+      s.downItem = -1;
+      if (s.pressedItem >= 0) press(s, -1, -1, h);  // (a press left standing by a touch that never ended)
+      s.pressedButton = h.railButton(e);
+      if (s.pressedButton >= 0) h.railLook(s.pressedButton);
+      scroll.press(e.ms, e.y);
       return;
     }
     // A press that stops a moving list is not a tap on a row. (The offset
@@ -284,17 +328,44 @@ inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, Kin
   }
   const bool ends = e.type == T::Tap || e.type == T::Release || e.type == T::DragEnd || e.type == T::Cancel;
   if (s.on == Touch::Rail) {
-    if (e.type == T::DragStart || e.type == T::DragMove) h.scrub(e.ms, e.y);
-    if (e.type == T::Tap && h.railTaps()) {
-      h.tapTick();
-      s.on = Touch::None;
-      h.railLifted();
-      h.railTap();  // the jump grid, over the band
+    const int button = s.pressedButton;
+    const int dir = listrail::dirOf(button);
+    if (e.type == T::LongPress) {
+      // An arrow held pages on: the double tick, a page now, and one every
+      // listrail::kRepeatMs while the finger stays (repeat(), the list's
+      // pass). At the list's end the arrow lets go. The letters' button has
+      // no hold: its lift is a tap (the Ui's slow tap).
+      if (dir != 0) {
+        h.holdTick();
+        pageOn(s, h);
+      }
       return;
     }
-    if (ends) {
-      s.on = Touch::None;
-      h.railLifted();
+    if (e.type != T::DragStart && e.type != T::DragMove && !ends) return;
+    // The finger moved off, or lifted: the button lets go.
+    const bool paged = s.paging;
+    s.pressedButton = -1;
+    s.paging = false;
+    if (button >= 0) h.railLook(button);
+    if ((e.type == T::DragStart || e.type == T::DragMove) && !paged) {
+      // A drag from the rail moves the list, as one from a row does (the
+      // rail goes off the glass with its first move).
+      s.on = Touch::List;
+      s.dragged = true;
+      scroll.drag(e.ms, e.y);
+      return;
+    }
+    // (After a hold's pages the list stays where they took it: the rest of
+    // the touch is nothing's.)
+    s.on = Touch::None;
+    scroll.release(e.ms, 0.0f);
+    if (e.type != T::Tap) return;
+    if (dir != 0) {
+      h.tapTick();
+      h.railPage(dir);
+    } else if (button == listrail::kLetters && h.railTaps()) {
+      h.tapTick();
+      h.railTap();  // the jump grid, over the band
     }
     return;
   }
@@ -371,6 +442,7 @@ inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, Kin
 inline void attached(State& s) {
   s.on = Touch::None;
   s.grabbed = false;
+  s.paging = false;
   s.pressedItem = s.downItem = -1;
   s.pressedButton = -1;
   s.pressedX = -1;
@@ -396,6 +468,9 @@ inline bool pressKept(const ListLayout& from, const ListLayout& to, int32_t at, 
 // what changed.)
 inline void recounted(State& s, const ListLayout& from, const ListLayout& to, uint32_t changedRow, bool keepPresses) {
   s.emptyPressed = -1;
+  // (A finger on the rail: its button lets go too, below, and its pages
+  // stop; the touch stays the rail's to its lift, which does nothing.)
+  s.paging = false;
   if (!pressKept(from, to, s.pressedItem, changedRow, keepPresses)) {
     s.pressedItem = -1;
     s.pressedButton = -1;

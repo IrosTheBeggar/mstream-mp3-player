@@ -47,7 +47,8 @@ public:
   void release(uint32_t ms, float pxPerS);
   // Starts a fling at `pxPerS` (positive: the offset grows, the list moves up).
   void fling(uint32_t ms, float pxPerS);
-  // Jumps (A-Z rail, jump grid), no animation; stops any motion.
+  // Jumps (the jump grid, a page of the A-Z rail's arrows), no animation;
+  // stops any motion.
   void jumpTo(float px);
 
   // Advances the fling or the snap to `ms`. True if the offset changed. A

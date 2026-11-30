@@ -4398,7 +4398,7 @@ back-to-back steps would halve the loop's share for minutes. So:
 **Before each step, in order:**
 
 1. A cover job is waiting: do it first.
-2. A list is moving (or a finger is on its A-Z rail): start nothing.
+2. A list is moving: start nothing.
 3. The PCM ring is below 50%: wait.
 4. An underrun since the last step: back off 30 s.
 5. The track-change window, from the decoder's end of file on track N

@@ -84,15 +84,6 @@ bool ThumbCache::failed(uint32_t id) const {
   return false;
 }
 
-bool ThumbCache::asked(uint32_t id) const {
-  if (id == kNone) return false;
-  if (id == making_) return true;
-  for (uint32_t i = 0; i < wantedN_; ++i) {
-    if (wanted_[i].id == id) return true;
-  }
-  return false;
-}
-
 void ThumbCache::want(uint32_t id, Size s) {
   if (id == kNone || pool(s).n == 0 || has(id, s) || failed(id) || id == making_) return;
   uint8_t sizes = sizeBit(s);

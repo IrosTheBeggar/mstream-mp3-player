@@ -24,9 +24,10 @@
 //   1. The update step's build, at priority 1 (the loop's): the listener
 //      waits for it behind the "Updating library" fence. Nothing here holds
 //      it: LibraryUpdate's safe point decides when it is asked (N12).
-//   2. A list is moving (on a lit screen: listHolds()), or a finger is on
-//      its A-Z rail (a scrub, or resting on it before one): nothing else
-//      starts, covers and waveforms included (Thumbs' rule).
+//   2. A list is moving (on a lit screen: listHolds()), a finger down on
+//      it or a page of its A-Z rail's arrows on its way to the glass
+//      included: nothing else starts, covers and waveforms included
+//      (Thumbs' rule).
 //   3. A waveform's read, then the listening stats' track read, then a
 //      cover, one lane: at priority 1, dropped to 0 while a list moves under
 //      it (Thumbs' rule): rows on screen come first (3.3.3, 0). The audio's
@@ -296,8 +297,8 @@ public:
     bool shownPending = false;      // one in the album or folder the Library tab shows
     bool restPending = false;       // D's to-do has one (canonical order)
     // ---- the UI ----
-    bool listMoving = false;  // a list scrolls, flings or follows a finger (Page::animating()), or a finger is on
-                              // its A-Z rail (Ui::listMoving()); none while `dark`
+    bool listMoving = false;  // a list scrolls, flings or follows a finger, or turns a page of its A-Z rail's
+                              // arrows (Page::animating(), Ui::listMoving()); none while `dark`
     bool input = false;       // any input this pass (a touch, a button, PWR, a headphone key, the console; a
                               // list moving counts, so the quiet window follows a fling's end)
     bool dark = false;        // the screen is dark: nothing to draw (a scan's slice, a compaction, the save at 1)

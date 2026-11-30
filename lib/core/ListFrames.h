@@ -80,26 +80,21 @@ struct Pass {
   bool dragged = false;  // this touch moved the list, or took hold of it while it moved
   // What is owed whole.
   bool force = false;       // the band is owed whole (a reload, an overlay gone)
-  bool jumped = false;      // the scroll jumped (a scroll to a row, a scrub): no step towards it
+  bool jumped = false;      // the scroll jumped (a scroll to a row, a page of the rail's): no step towards it
   bool bandActive = false;  // a band is being drawn a row a pass
   bool staged = false;      // a recount's stale items are owed
   bool stageBand = false;   // ... and its jump is drawn as a band
+  // The jump owed is a page of the A-Z rail's arrows (lib/core ListRail):
+  // its rows rendered first, then the band drawn in place from them
+  // (Frame::Page).
+  bool page = false;
   // The clock.
   bool frameDue = false;   // a frame may be drawn (the frame clock)
   bool wholeRows = false;  // the governor: move in whole rows
-  // The edge (the A-Z rail, or the scroll bar).
+  // The edge (the A-Z rail's buttons, or the scroll bar).
   bool edge = false;        // the list has one
   Touch touch = Touch::None;
-  bool pacing = false;      // a rail scrub is paced (ScrubPacer)
-  bool pacerOwed = false;   // ... a position is owed
-  bool pacerDue = false;    // ... and its band is due
-  bool railSprite = false;  // the rail's sprite exists
   bool railUp = false;      // it is on the glass
-  // A scrub's letter has the band (lib/core ScrubLetter): the rows aren't
-  // on the glass, and none is drawn until the list gives the band back
-  // after the finger's lift.
-  bool letter = false;
-  int32_t railOffset = -1;  // ... drawn for this offset (-1: owed again)
   // The panel.
   bool scan = false;      // the panel's scan can be followed (the rail aside)
   bool hwScroll = false;  // the hardware scroll is on and its map holds
@@ -112,9 +107,9 @@ struct Pass {
 enum class Frame : uint8_t {
   None,     // nothing
   BandRow,  // a band under way: its next row, whatever the frame clock says
-  Rail,     // the rail alone follows the finger (a paced scrub's position waits)
   OnScan,   // a move, timed to the panel's scan
   Band,     // a jump drawn a row a pass: its band begins (should it have none to draw, a Whole)
+  Page,     // a page of the rail's arrows: a row of it rendered, or all of them there, the band in place
   Whole,    // a frame drawn now: a move off the scan, a jump, a redraw in place
   Stage,    // a recount's next stale item, at a still pass
 };
@@ -128,14 +123,27 @@ struct Choice {
   bool owed = false;        // a frame is owed (due or not)
 };
 
-// A jump to `off` is drawn a row a pass: under a finger on the rail (paced),
-// or a recount's whose rows landed more than a move away. A jump the hardware
-// scroll takes as a move is one hold already.
+// A jump to `off` is drawn a row a pass: a recount's, whose rows landed more
+// than a move away. A jump the hardware scroll takes as a move is one hold
+// already.
 constexpr bool bandInRows(const Pass& p, int32_t off) {
-  if (!(p.touch == Touch::Rail && p.pacing) && !p.stageBand) return false;
+  if (!p.stageBand) return false;
   if (p.force || p.drawn < 0 || p.dark || !p.hwScroll) return false;
   const int32_t d = off - p.mapOffset;
   return d > p.maxStep || -d > p.maxStep;
+}
+
+// A jump to `off` is a page of the A-Z rail's arrows, drawn as one: its rows
+// are rendered first, one a pass, with the glass as it was (the finger is
+// read between two: a second tap, a hold's lift), and then the band is drawn
+// in place from them in one go: the push alone, 23 ms for its four rows on
+// the Core2, where a band drawn a row a pass changes the glass for 50-100.
+// In place however near the page goes (the list's last page is a row or two
+// away): a move would take the rail's column with the rows, and put it back
+// a moment later. Where the band is owed whole anyway, or nothing is on the
+// glass to keep: a frame drawn now, as any jump.
+constexpr bool pageInPlace(const Pass& p, int32_t off) {
+  return p.page && !p.force && p.drawn >= 0 && !p.dark && p.hwScroll && off != p.mapOffset;
 }
 
 // The pass's choice. In its order:
@@ -143,10 +151,9 @@ constexpr bool bandInRows(const Pass& p, int32_t off) {
 //     list moves (still catching up with the finger, a step a frame, is
 //     moving too) and back once it rests, or at once under a finger on it;
 //   - a band under way goes on, a row a pass;
-//   - a frame owed and due: under a paced scrub the rail alone until the
-//     band is due; a step of a list that moves on the panel's scan when it
-//     can be followed; a jump under the rail (or a recount's) as a band;
-//     else drawn now;
+//   - a frame owed and due: a step of a list that moves on the panel's scan
+//     when it can be followed; a page of the rail's arrows as one (its rows
+//     first); a recount's jump as a band; else drawn now;
 //   - nothing owed: a recount's stale item, one a frame, at a still pass
 //     (no finger, the scroll at rest).
 inline Choice choose(const Pass& p) {
@@ -158,27 +165,16 @@ inline Choice choose(const Pass& p) {
   const bool catchingUp = stepped && c.off != p.at;
   c.railWanted = p.edge && (p.touch == Touch::Rail || (!mov && !catchingUp));
   c.hideRail = !c.railWanted && p.railUp;
-  if (p.letter) {
-    // The letter's: under the finger the thumb alone follows it, at the
-    // frame clock's word (a frame a refresh at the most; fewer or none as
-    // the scroll governor says, for the audio's sake); after the lift
-    // nothing, the band owed whole.
-    c.off = p.at;
-    c.owed = true;
-    c.frame = p.frameDue && p.touch == Touch::Rail && p.railSprite && p.railOffset != p.at ? Frame::Rail : Frame::None;
-    return c;
-  }
   if (p.bandActive) {
     c.frame = Frame::BandRow;
     return c;
   }
   c.owed = c.off != p.drawn || p.force;
   if (c.owed && p.frameDue) {
-    if (p.pacing && p.touch == Touch::Rail && !p.force && p.drawn >= 0 && p.pacerOwed && !p.pacerDue) {
-      // (The rail there already, or none to draw: nothing.)
-      c.frame = p.railOffset == c.off || !p.railSprite ? Frame::None : Frame::Rail;
-    } else if (stepped && p.scan && !c.railWanted) {
+    if (stepped && p.scan && !c.railWanted) {
       c.frame = Frame::OnScan;
+    } else if (pageInPlace(p, c.off)) {
+      c.frame = Frame::Page;
     } else {
       c.frame = bandInRows(p, c.off) ? Frame::Band : Frame::Whole;
     }
@@ -352,12 +348,13 @@ constexpr bool keepAllowed(bool governorNormal, bool audioFlows, uint32_t ringMs
 
 // A pass with a finger on the list's rows keeps the loop above the decoder,
 // a frame in it or none (`scan`: the list's moves follow the panel's scan,
-// Pass::scan; `allowed`: PanelScan::keeps()). Not a finger on the rail: its
-// frames are bands.
+// Pass::scan; `allowed`: PanelScan::keeps()). Not a finger on the rail's
+// buttons: nothing moves under it, and its pages are drawn below the
+// decoder.
 constexpr bool fingerHolds(bool scan, Touch touch, bool allowed) { return scan && allowed && touch == Touch::List; }
 
 // What a pass draws that is not for the boost, whoever holds it: a band or
-// one of its rows, a frame drawn whole, the rail, a recount's item (tens of
+// one of its rows, a page, a frame drawn whole, a recount's item (tens of
 // milliseconds some of them: the decoder's turn comes first there, as it
 // did). A move on the scan, and a pass that draws nothing, are.
 constexpr bool longDraw(Frame f) { return f != Frame::OnScan && f != Frame::None; }

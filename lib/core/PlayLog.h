@@ -662,9 +662,9 @@ public:
     bool seeking = false;         // a start not taken up yet (a seek's, a skip's)
     bool decoderAtEnd = false;    // the decoder past the heard track's end (the next read ahead)
     uint32_t trackLeftMs = 0;     // what is left of the heard track (0: not known)
-    // A list scrolls, flings or follows a finger, or a finger is on its A-Z
-    // rail (ui::Ui::listMoving(): none while its page draws no frame; the
-    // card worker waits for it too).
+    // A list scrolls, flings or follows a finger, or turns a page of its A-Z
+    // rail's arrows (ui::Ui::listMoving(): none while its page draws no
+    // frame; the card worker waits for it too).
     bool listMoving = false;
     // A finger is on the glass and acts (ui::Input::touching(): landed or
     // moved in the last 15 s, a real one not swallowed as a wake, or the

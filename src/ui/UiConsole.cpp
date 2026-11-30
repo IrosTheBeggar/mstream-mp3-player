@@ -355,28 +355,6 @@ void Ui::command(const char* a) {
   if (dark_) host_.wakeScreen("console ui");  // drawn again on the wake
   if (a[0] >= '0' && a[0] <= '4' && !a[1]) {
     tapTab(static_cast<NavModel::Tab>(a[0] - '0'));  // as a tap on that tab (again: to its root)
-  } else if (a[0] == 'r') {
-    // uir0 / uir1: the rail scrub as before 0.12.0 (every position a band
-    // draw at once, the card worker not held) / paced; uir: which.
-    // uirl0 / uirl1: a scrub's letter over the band off (the rows drawn
-    // under the finger, a band at a time, as before it: to compare by hand)
-    // / on, as at every start (RAM only); uirl: which.
-    if (a[1] == 'l') {
-      if (a[2] == '0' || a[2] == '1') list_.setScrubLetter(a[2] == '1');
-      Serial.printf("[ui] rail scrub, the letter over the band: %s\n",
-                    list_.scrubLetter() ? "on (the rows after the lift, together; uirl0: the rows under the finger)"
-                                        : "off (the rows a band at a time under the finger, as before it; uirl1: the letter)");
-      return;
-    }
-    if (a[1] == '0' || a[1] == '1') {
-      railHold_ = a[1] == '1';
-      list_.setScrubPacing(railHold_);
-    }
-    Serial.printf("[ui] rail scrub: %s\n",
-                  railHold_ ? "paced (the rail follows the finger on every frame, the band at ScrubPacer's cadence; "
-                              "the card worker is held while a finger is on the rail)"
-                            : "every position a band draw at once, the card worker not held (as before 0.12.0)");
-    return;
   } else if (a[0] == 'B') {
     // uiB: the list's bench (what a frame is made of); uiBv[step]: the
     // sprites' fast text against M5GFX's, pixel for pixel; uiBf0 / uiBf1:

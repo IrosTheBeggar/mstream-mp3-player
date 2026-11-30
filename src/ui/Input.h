@@ -42,8 +42,10 @@
 // gets a short double buzz instead ("inert", spec §4 and §7). The glass's is played by
 // whatever acts on the touch (tapTick(), holdTick()), so a tap on nothing,
 // or a long press on a control that has no hold, doesn't confirm anything.
-// Nothing on scroll frames; the A-Z rail asks for a tick per new letter
-// (railTick()). Both can be turned off (saved).
+// Nothing on scroll frames; the scroll lab's A-Z rail (console w: the
+// spike's own, a thumb to scrub) asks for a tick per new letter
+// (railTick()). Both can be turned off (saved). (The lists' rail is three
+// buttons: its taps and its held arrow's pages tick as any tap.)
 //
 // The screen's wake (docs/ENERGY.md item 2): a finger that lands while a
 // touch doesn't act (setLit(false): dim, off, or lit by an event nobody
@@ -97,17 +99,13 @@ public:
   // A screen changed under the finger: the touch ends with a Cancel event,
   // and nothing more comes of it until it lifts.
   void cancelTouch(uint32_t nowMs);
-  // The touch in progress has nothing to hold (the A-Z rail): no LongPress
-  // for it (TouchRecognizer::noHold()).
+  // The touch in progress has nothing to hold (a slider): no LongPress for
+  // it (TouchRecognizer::noHold()).
   void noHold() { glass_.noHold(); }
   // The touch in progress took hold of a moving list (ListView, at the Down
   // that stopped it): a drag as soon as it moves past a smear, never a long
   // press (TouchRecognizer::grab()).
   void grab() { glass_.grab(); }
-  // The touch in progress is on a slider whose letter follows the finger
-  // (the A-Z rail's, ListView): a drag after a moment's small move, or by
-  // resting (TouchRecognizer::slide()).
-  void slide() { glass_.slide(); }
   // What the last update() read of the panel: a finger on it (its first
   // touch point, or the scripted finger), where (corrected, as the
   // events'), and whether it is the scripted one. For what has to see the
@@ -120,7 +118,7 @@ public:
   void setHapticsOn(bool on);
   bool railTicksOn() const { return railTicks_; }
   void setRailTicksOn(bool on);
-  // The A-Z rail reached a new letter: a tap tick if both are on.
+  // The scroll lab's rail reached a new letter: a tap tick if both are on.
   void railTick();
   // A glass tap did something: the tap tick.
   void tapTick();

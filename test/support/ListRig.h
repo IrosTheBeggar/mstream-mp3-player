@@ -98,7 +98,7 @@ struct List {
     lastFrameItem = n ? lastItem : -1;
     return n;
   }
-  // A jump (the A-Z rail, a scroll to a row, a page's first frame): drawn at
+  // A jump (the jump grid, a scroll to a row, a page's first frame): drawn at
   // once where it goes (drawFrame()), nothing rendered ahead of the plan.
   int jump(int32_t off) { return frame(off, false); }
   bool renderAhead() {

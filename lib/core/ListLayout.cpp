@@ -98,19 +98,6 @@ int ListLayout::thumbTop(int32_t offset, int32_t maxOffset, int trackPx, int thu
   return static_cast<int>((static_cast<int64_t>(o) * travel + maxOffset / 2) / maxOffset);
 }
 
-int32_t ListLayout::scrubOffset(int y, int32_t maxOffset, int trackPx, int thumbPx) {
-  const int travel = trackPx - thumbPx;
-  if (maxOffset <= 0 || travel <= 0) return 0;
-  int t = y - thumbPx / 2;
-  if (t < 0) t = 0;
-  if (t > travel) t = travel;
-  const int64_t raw = static_cast<int64_t>(t) * maxOffset / travel;
-  // Whole rows, rounded to the nearest; the end stays reachable.
-  int32_t o = static_cast<int32_t>((raw + kPitch / 2) / kPitch * kPitch);
-  if (t == travel) o = maxOffset;
-  return clamp(o, maxOffset);
-}
-
 namespace listlayout {
 
 Place arrival(int32_t refScroll, int32_t refExpanded, uint32_t rows, uint32_t leads, bool sameVisit,
