@@ -180,6 +180,27 @@ void test_frame_clock_restarts_after_a_stall() {
   TEST_ASSERT_EQUAL_UINT32(0, none.msUntilDue(5));
 }
 
+// A frame drawn before its deadline (one the clock didn't ask for) doesn't
+// move the deadline: a hundred of them, 7 ms apart, and the next frame is
+// still due where it was.
+void test_frame_clock_isnt_pushed_by_early_frames() {
+  FrameClock c(66);
+  c.drawn(1000);  // the next: 1066
+  for (uint32_t now = 1007; now < 1066; now += 7) {
+    TEST_ASSERT_FALSE(c.due(now));
+    c.drawn(now);
+  }
+  TEST_ASSERT_FALSE(c.due(1065));
+  TEST_ASSERT_TRUE(c.due(1066));
+  c.drawn(1066);
+  TEST_ASSERT_EQUAL_UINT32(66, c.msUntilDue(1066));
+  // (With no cap every frame is due: nothing to keep.)
+  FrameClock none(0);
+  none.drawn(5);
+  none.drawn(6);
+  TEST_ASSERT_TRUE(none.due(6));
+}
+
 // ---- ListLayout ----
 
 void test_list_items_with_top_bar_and_inline_bar() {
@@ -1499,6 +1520,7 @@ int main(int, char**) {
   RUN_TEST(test_nav_replace_above_root);
   RUN_TEST(test_frame_clock_keeps_deadlines);
   RUN_TEST(test_frame_clock_restarts_after_a_stall);
+  RUN_TEST(test_frame_clock_isnt_pushed_by_early_frames);
   RUN_TEST(test_list_items_with_top_bar_and_inline_bar);
   RUN_TEST(test_list_expand_keeps_the_row_and_shows_its_bar);
   RUN_TEST(test_list_expand_at_the_end_stays_in_the_list);
