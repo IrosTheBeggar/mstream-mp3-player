@@ -52,6 +52,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
   src/        |  audio/  Core2AudioBackend (decode task), RingOutput,         |  Arduino-ESP32 3.x
   (Core2)     |          BtSink (ESP32-A2DP source), SpeakerSink (M5.Speaker) |  (pioarduino),
               |  storage/LocalStorage   app/SerialConsole   app/Library        |  M5Unified/M5GFX,
+              |  app/MainConsole + ui/UiConsole (the console's commands)      |
               |  storage/CardFat (FatFs), storage/SectorDisk (sector cache)   |
               |  app/CardWorker + app/CardTasks (covers, walk, scan, update)  |
               |  app/QueueStore   ui/Input   ui/CalibrationScreen             |
@@ -3971,6 +3972,76 @@ Queue, Dance and Output (with its Pair and About pages).
   pointer for each part a page has, two in `LibraryPage` and in
   `StatsPage`, one in `QueuePage`, and 4 B of the `Ui`'s 8-byte
   alignment); `ListView` is 432 B still, IRAM, `.data` and `.bss` main's.
+  **The console's commands have files of their own** (2026-11-29, the
+  round's housekeeping; they are in every build still, the release's
+  checks drive the device through them). The UI's (`ui...`:
+  `Ui::printState()`, `command()` and what it hands on, the languages,
+  the mood filters, the text path's check, the Output tab's pages, the
+  listening stats' `uiS` and its made-up views) are `src/ui/UiConsole.cpp`,
+  members of `ui::Ui` as before: `Ui.cpp` went from 3,644 lines to 2,926.
+  main.cpp's commands and benches (`s`, `l`, `q...`, `a...`, the spike's
+  screens and `uil`, the scripted finger, `R...`, `G...`, `O...`, `B...`)
+  are `src/app/MainConsole.cpp`: `main.cpp` went from 4,458 lines to
+  3,767. They drive the player's own objects, which stay defined in
+  `main.cpp`, in the order they are built in; fifteen of them and nine of
+  its helpers are no longer file-local but `mainparts::`
+  (`src/app/MainParts.h`: a namespace, so `queue`, `input` or `screen`
+  can meet no library's global). The functions moved whole (a script:
+  each line once; the only edits are `static` dropped and one call
+  through a named helper); the console's table of keys stays in
+  `main.cpp`, as do the sleep timer's and the idle power-off's commands,
+  which sit with their logic. IRAM, `.data` and `.bss` are main's; the
+  image is 0.7 KB larger (calls across two files that were inlined in
+  one). For the same reason the loop task's stack under a few commands
+  moved by a frame (read from the objects' frames: `l` and `G...` about
+  32 B deeper, the scripted finger and `qa` 16 B deeper, `Bs` 32 B
+  deeper, `ui...` about 64 B shallower; the others the same), so the
+  figures in "The loop task's stack" for `l` and `ui` are off by that
+  much until the console's own lines are read again (`l`, `G`, `qa` and
+  `Bs` were not run in the session below).
+  **All three checked on the Core2** (2026-11-29; one scripted session of
+  screens and one of motions each on main f02d7e2 and on this tree,
+  silent test mode, the screen kept awake, no row tapped or held: the
+  taps were the root's segments, a header's back arrow and the A-Z rail,
+  whose grid the console's back closed; the stats' pages also under the
+  made-up views 1, 2, 3 and 6, look only, since this card's shelves are
+  mostly closed in its first month). **31 screens of 31 are the same
+  pixel for pixel**: the root's three segments at their top and three
+  rows down (the entry row, the filters row, covers), the jump grid, the
+  hub, each shelf (the tray and the top bar, ranked rows, headings, Not
+  played yet's 587 albums with their covers, a closed shelf's line),
+  Last 7 days, the empty hub, the hub with no clock and with no card,
+  the Queue and the Output root. The session's notes are the same line
+  for line (156; each page's `ui` line, `uiS`'s lines with the rows' ids
+  and figures, `uiL`, `uiM`, `uir`, `R`) but one: the build on the device
+  also carried a console switch for a trial of the A-Z scrubber (`uirt`,
+  left off, and drawing nothing differently while off; it is not in this
+  tree), and that line names it. The motions, one run a build:
+
+  | | main | this tree |
+  |---|---|---|
+  | Four flings (Artists) | 68.1 fps | 68.9 fps |
+  | The A-Z rail down Albums in 3 s | 47 bands, 53.1 ms a band, the thumb 122 times | 48, 52.7 ms, 120 times |
+  | Four flings caught and pulled back | 52.8 fps | 52.6 fps |
+  | Four flings, an MP3 decoding | 65.4 fps, ring never under 1,364 ms | 65.3 fps, 1,311 ms |
+  | Pulled back, an MP3 decoding | 48.8 fps | 47.5 fps |
+  | The Queue's fling | 67.4 fps | 69.8 fps |
+  | The bench: a row; the band in place | 3,568 us; 38.3 ms | 3,578 us; 38.0 ms |
+
+  No underrun in either; the pictures put in place the same where no
+  cover arrives (8, 7, 24, 8 and 4), and the stats' staging lines the
+  same in the same order. The heap at the boot is the same to the byte
+  (PSRAM's lowest free over `setup()` 730,992 B, the hold's top block at
+  the same address), and at the sessions' ends `ram=73K min=61K
+  psram=541K pmin=66K` in both. The loop task's stack, the least left
+  under a console command of the screens session, is a little more than
+  before: `uiS<n>` 4,008 B for 4,168, `uiSh` 4,056 for 4,184, `ui<n>`
+  4,136 for 4,296, `uiSw` 4,216 for 4,264, `uiS` 4,744 for 4,808, none
+  near the 1,536 B mark. The queue and the resume point were as found
+  after every session and no one pressed the device. NOT CHECKED: a tap
+  or a hold on a row and the Queue's selection mode (they act: the
+  reviews' reading of the code, and a hand), Bluetooth, and the console's
+  commands that were not run.
   CHECKED on the owner's Core2 the same day: the code before (with `uiO`
   alone added to it) and after, the same scripted session on each (silent
   test mode; every page opened from the console and moved three rows a
