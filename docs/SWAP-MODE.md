@@ -31,7 +31,9 @@ at hand) and what swap mode costs the battery.
 **Status (2026-10-20):** research, a spike and a card bench. Nothing of
 swap mode is built, and the spike's code is not in the tree (section
 5.1). The card's write bench is (`gx`, `gxs`, `gxc`: section 7.2), and
-so is the driver's faster CRC16 (7.2.1).
+so is the driver's faster CRC16 (7.2.1: the chip's ROM routine since
+2026-11-30, when this work was brought up to date with main; the two
+bytes a step it had until then went for their 1 KB of internal RAM).
 
 The other documents:
 
@@ -99,9 +101,11 @@ project's owner, who decides.
 - **Speed:**
   - MEASURED: the radio sent 22.6 Mbit/s at 54 Mbps. The card takes
     1.53 MB/s in 32 KB pieces (1.02 in today's 4 KB pieces) and gives
-    1.36-1.39 MB/s back, with the driver's CRC16 two bytes a step since
-    2026-10-20 (1.47 and 1.31-1.34 before). 20 MHz is its clock's
-    ceiling.
+    1.36-1.39 MB/s back, with the driver's CRC16 two bytes a step, as
+    it was when measured (1.47 and 1.31-1.34 with the stock one before;
+    the ROM's routine, the driver's since 2026-11-30, is 2 µs a block
+    behind the two bytes: under 1 % less, ESTIMATED). 20 MHz is its
+    clock's ceiling.
   - ESTIMATED: the sender's card reads set the pace, at about 1.35 MB/s
     end to end, so a 5 MB MP3 takes about 4 s.
 - **Open:**
@@ -652,16 +656,29 @@ What it says:
    and writes stayed at 20 MHz. The two refused writes were the file's,
    and the file was deleted.
 7. **The CRC16 was 19 % of a 32 KB write**, about 60 µs a block. Since
-   2026-10-20 the driver works it out two bytes a step (lib/core
-   `SdCrc16`, below), and writes went from 1.48 to 1.53 MB/s.
+   2026-10-20 the driver works it out faster (below): two bytes a step
+   then, and writes went from 1.48 to 1.53 MB/s; the chip's ROM routine
+   since 2026-11-30.
 
 #### 7.2.1 The CRC16 (MEASURED, 2026-10-20: `gxc`, then `gx` with each)
 
 The CRC over each data block is CRC-16/XMODEM. The driver used the
 framework's `CRC16()`, a byte a step through a 256-entry table in flash.
-lib/core `SdCrc16` does two bytes a step through two 256-entry tables
-(slicing by 2), with the same result. test_sd_crc16 checks it against
-`CRC16()` itself, a bit-at-a-time reference and the SD spec's 0x7FA1.
+Two faster ones were measured: the chip's ROM routine
+(`esp_rom_crc16_be`, a byte a step through a table in the ROM) and two
+bytes a step through two 256-entry tables (slicing by 2). All give the
+same result. The two bytes a step, their tables in RAM, were the
+driver's from 2026-10-20; **since 2026-11-30 it is the ROM's routine**
+(point 3 below says why).
+
+lib/core `SdCrc16` holds what is ours of it: the wrapping (the ROM's
+routine takes its CRC inverted and gives it back inverted) and the check
+the driver makes of the routine once, before it trusts a card's blocks
+to it: the SD spec's 0x7FA1 for a block of 0xFF and XMODEM's 0x31C3. A
+routine that fails it isn't used, and the driver keeps `CRC16()`.
+test_sd_crc16 holds the wrapping to `CRC16()` itself and to a
+bit-at-a-time reference, the ROM's published loop standing in for the
+ROM, and the check to routines that mustn't pass it.
 
 `gxc` timed each variant on the Core2 at 240 MHz: a 512 B block from
 internal RAM, and 512 B blocks streamed from 64 KB of PSRAM, as the
@@ -670,8 +687,8 @@ bench writes them. All gave the same CRCs.
 | Variant | From RAM (µs a block, cycles a byte) | From PSRAM (µs a block) |
 |---|---|---|
 | The stock table, a byte a step (`CRC16()`, the driver's before) | 43.8 (20.5) | 62.8 |
-| The ROM's, a byte a step (`esp_rom_crc16_be`) | 35.1 (16.5) | 53.6 |
-| Two bytes a step, tables in RAM (`SdCrc16`, the driver's now) | 32.9 (15.4) | 51.4 |
+| The ROM's, a byte a step (`esp_rom_crc16_be`, the driver's since 2026-11-30) | 35.1 (16.5) | 53.6 |
+| Two bytes a step, tables in RAM (the driver's from 2026-10-20 until then) | 32.9 (15.4) | 51.4 |
 | Two bytes a step, tables in flash | 36.1 (16.9) | 54.6 |
 
 `gx` with the driver on each (`gxc0`, then `gxc1`, in the same boot):
@@ -685,7 +702,11 @@ bench writes them. All gave the same CRCs.
 | Read back (32 KB, `f_expand`; raw) | 1.32; 1.35 | 1.36; 1.39 |
 
 Writes and reads both gain about 3 %, and the CRC16's share of a 32 KB
-write fell from 19 % to 16 %. Why not more:
+write fell from 19 % to 16 %. (So with the two bytes a step. The sweep
+hasn't been run again with the ROM's routine: it is 2.2 µs a block
+behind them, of the 335 µs a block takes at 1.53 MB/s, so about
+1.52 MB/s, ESTIMATED. `gxc1` now puts the driver on the ROM's routine
+and `gxc0` on the stock one, so the same A/B measures it.) Why not more:
 
 1. **About 18 µs of each block's CRC time is PSRAM**, the same for every
    variant: the block's 16 cache lines coming in. Whatever reads the
@@ -698,7 +719,16 @@ write fell from 19 % to 16 %. Why not more:
 3. **The tables' place matters little.** RAM against flash is 3 µs a
    block, about 1 % of a write, for 1 KB of static RAM in every boot.
    The ROM's routine costs no RAM and no flash, and is 2 µs a block
-   behind the RAM tables. The user kept the tables in RAM (2026-10-20).
+   behind the RAM tables. The user kept the tables in RAM (2026-10-20),
+   **and took the ROM's routine on 2026-11-30**, when this work was
+   brought up to date: internal RAM's floors had been measured since
+   (OPUS.md's G5; about 6 KB to spare on 2026-11-17), nothing in the
+   firmware writes in 32 KB pieces yet, and the ROM's routine keeps four
+   fifths of the gain (9.2 of the 11.4 µs a block) for none of the RAM.
+   With it this work costs 96 B of static internal RAM, not 1,128.
+   `gxc` still times the two bytes a step, their tables in 1 KB of
+   internal RAM taken for the run and in flash, so the comparison can
+   be made again.
 
 **What would gain more: overlapping the CRC with the wire.** The driver
 sends a block 64 bytes at a time through the SPI FIFO and waits about
@@ -712,7 +742,7 @@ made.
 ### 7.3 End to end (ESTIMATED)
 
 - The sender reads its file from its own card: 1.36-1.39 MB/s MEASURED
-  (the bench's read-backs, the fast CRC16), 1.2-1.7 MB/s in
+  (the bench's read-backs, the two bytes a step), 1.2-1.7 MB/s in
   METADATA.md.
 - The radio carries about 2.2 MB/s, and the receiver writes 1.53 MB/s.
 - With a ring on each side, so that reading, sending and writing
@@ -780,7 +810,8 @@ made.
    (section 8, item 1).
 3. **The CRC16 inside the wire's time** (section 7.2.1): the driver's
    own FIFO loop, working out each 64 bytes' CRC while they go out,
-   measured with `gx`. A faster CRC alone is done: about 3 %.
+   measured with `gx`. A faster CRC alone is done: about 3 % with the
+   two bytes a step, a little less with the ROM's routine the driver has.
 4. **The build, in order:**
    1. the swap boot: in, out, the flag, no Bluetooth, ESP-NOW up;
    2. the protocol in `lib/core`, host-tested with two players on a

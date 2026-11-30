@@ -761,7 +761,7 @@ void cardLines(uint8_t pdrv, const FATFS* fs) {
   Serial.printf("[xbench] the clock: the driver asks %d Hz, the bus runs %lu Hz; gxs's faster step %lu Hz; the data "
                 "blocks' CRC16 %s\n",
                 hz, (unsigned long)busHz(hz), (unsigned long)busHz(kFastHz),
-                sdcard_crc16_fast() ? "two bytes a step (gxc1)" : "the stock one, a byte a step (gxc0)");
+                sdcard_crc16_rom() ? "the ROM's routine (gxc1)" : "the stock one (gxc0)");
 }
 
 // The runs' common parts, in PSRAM: the Work and each piece's time.
@@ -893,8 +893,11 @@ extern "C" unsigned short CRC16(const char* data, int length);  // lib/SD's sd_d
 namespace {
 namespace crcbench {
 
-// The driver's two-byte step (lib/core SdCrc16) again, its tables in flash
-// (const): what keeping them in RAM is worth.
+// Two bytes a step from two 256-entry tables (slicing by 2), which was the
+// driver's from 2026-10-20 to 2026-11-30 with its tables in RAM: here for
+// the comparison alone, its tables in flash (const), and in 1 KB of
+// internal RAM taken for the run and given back (what keeping them there
+// was worth; the driver's own is the ROM's routine, which needs none).
 struct Tables {
   uint16_t t0[256];
   uint16_t t1[256];
@@ -912,11 +915,22 @@ constexpr Tables makeTables() {
 const Tables kFlashTables = makeTables();
 
 uint16_t stock(const uint8_t* p, size_t n) { return CRC16(reinterpret_cast<const char*>(p), static_cast<int>(n)); }
-// CRC-16/XMODEM through the ROM: one '~' before and after (esp_rom_crc.h).
-uint16_t rom(const uint8_t* p, size_t n) {
-  return static_cast<uint16_t>(~esp_rom_crc16_be(static_cast<uint16_t>(~0u), p, static_cast<uint32_t>(n)));
+// CRC-16/XMODEM through the ROM, as the driver has it (lib/core SdCrc16:
+// one '~' before and after, esp_rom_crc.h).
+uint16_t rom(const uint8_t* p, size_t n) { return sdcrc::crc16(esp_rom_crc16_be, p, n); }
+// (The run's own copy of the tables, in internal RAM: crcBench() has it.)
+const Tables* s_ramTables = nullptr;
+uint16_t twoBytesRam(const uint8_t* p, size_t n) {
+  const uint16_t* t0 = s_ramTables->t0;
+  const uint16_t* t1 = s_ramTables->t1;
+  uint16_t crc = 0;
+  for (; n >= 2; p += 2, n -= 2) {
+    const uint16_t x = static_cast<uint16_t>(crc ^ ((p[0] << 8) | p[1]));
+    crc = static_cast<uint16_t>(t1[x >> 8] ^ t0[x & 0xFF]);
+  }
+  if (n) crc = static_cast<uint16_t>((crc << 8) ^ t0[(crc >> 8) ^ p[0]]);
+  return crc;
 }
-uint16_t fast(const uint8_t* p, size_t n) { return sdcrc::crc16(p, n); }
 uint16_t fastFlash(const uint8_t* p, size_t n) {
   uint16_t crc = 0;
   for (; n >= 2; p += 2, n -= 2) {
@@ -932,9 +946,9 @@ struct Variant {
   uint16_t (*fn)(const uint8_t*, size_t);
 };
 constexpr Variant kVariants[] = {
-    {"the stock table, a byte a step (lib/SD's CRC16(): the driver's before)", stock},
-    {"the ROM's, a byte a step (esp_rom_crc16_be)", rom},
-    {"two bytes a step, tables in RAM (lib/core SdCrc16: the driver's now)", fast},
+    {"the stock table, a byte a step (lib/SD's CRC16(): the driver's at first)", stock},
+    {"the ROM's, a byte a step (esp_rom_crc16_be: the driver's now)", rom},
+    {"two bytes a step, tables in RAM (1 KB of it, for this run)", twoBytesRam},
     {"two bytes a step, tables in flash", fastFlash},
 };
 
@@ -950,18 +964,26 @@ void TagConsole::crcBench(uint32_t n) {
   using namespace crcbench;
   if (n <= 1) {
     sdcard_set_crc16(n == 1);
+    // (A ROM that didn't give the SD spec's figures at the start is never
+    // the driver's, whatever is asked: lib/SD's sd_bench.h.)
     Serial.printf("[xbench] gxc%lu: the data blocks' CRC16 is now %s, until a restart\n", (unsigned long)n,
-                  n ? "two bytes a step (the default)" : "the stock one, a byte a step (the driver's before)");
+                  sdcard_crc16_rom() ? "the ROM's routine (the default)"
+                  : n                ? "the stock one still: the ROM's routine failed its check at the start"
+                                     : "the stock one (the driver's at first)");
     return;
   }
   uint8_t* hot = static_cast<uint8_t*>(heap_caps_malloc(kBlock, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   uint8_t* stream = static_cast<uint8_t*>(psramAlloc(kStream));
-  if (!hot || !stream) {
-    Serial.println("[xbench] gxc: no memory for its buffers (512 B internal, 64 KB PSRAM)");
+  Tables* ram = static_cast<Tables*>(heap_caps_malloc(sizeof(Tables), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!hot || !stream || !ram) {
+    Serial.println("[xbench] gxc: no memory for its buffers (1.5 KB internal, 64 KB PSRAM)");
     heap_caps_free(hot);
+    heap_caps_free(ram);
     psramFree(stream);
     return;
   }
+  memcpy(ram, &kFlashTables, sizeof(Tables));
+  s_ramTables = ram;
   uint32_t x = 0x1F2E3D4Cu;  // xorshift32
   for (uint32_t i = 0; i < kStream; ++i) {
     x ^= x << 13;
@@ -976,15 +998,15 @@ void TagConsole::crcBench(uint32_t n) {
   Serial.printf("[xbench] gxc: a 512 B block from internal RAM %lu times, and 512 B blocks streamed from %lu KB of "
                 "PSRAM %lu times over; the CPU at %lu MHz; the driver's now: %s\n",
                 (unsigned long)kHotRounds, (unsigned long)(kStream / 1024), (unsigned long)kStreamPasses,
-                (unsigned long)mhz, sdcard_crc16_fast() ? "two bytes a step" : "the stock one");
-  const uint16_t want = fast(hot, kBlock);
+                (unsigned long)mhz, sdcard_crc16_rom() ? "the ROM's routine" : "the stock one");
+  const uint16_t want = stock(hot, kBlock);
   bool agree = true;
   volatile uint16_t sink = 0;
   for (const Variant& v : kVariants) {
     // Each one's answers first: a block of 0xFF (the SD spec's 0x7FA1), the
-    // hot block, and every streamed block against the two-byte one's.
+    // hot block, and every streamed block against the stock one's.
     bool ok = v.fn(ones, kBlock) == 0x7FA1 && v.fn(hot, kBlock) == want;
-    for (uint32_t off = 0; off < kStream && ok; off += kBlock) ok = v.fn(stream + off, kBlock) == fast(stream + off, kBlock);
+    for (uint32_t off = 0; off < kStream && ok; off += kBlock) ok = v.fn(stream + off, kBlock) == stock(stream + off, kBlock);
     agree = agree && ok;
     int64_t t0 = esp_timer_get_time();
     for (uint32_t k = 0; k < kHotRounds; ++k) sink = static_cast<uint16_t>(sink ^ v.fn(hot, kBlock));
@@ -1001,6 +1023,8 @@ void TagConsole::crcBench(uint32_t n) {
   (void)sink;
   Serial.printf("[xbench] gxc: %s\n", agree ? "every variant gave the same CRCs (and 0x7FA1 for 512 B of 0xFF)"
                                               : "the variants DISAGREE: see the lines above");
+  s_ramTables = nullptr;
+  heap_caps_free(ram);
   heap_caps_free(hot);
   psramFree(stream);
 }

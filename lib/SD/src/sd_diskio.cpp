@@ -26,10 +26,11 @@
 // - The console's write bench (gx, gxs): its timers and counts, ACMD23's
 //   switch, the clock's uncapped setting, the CID and CSD read (declared
 //   in sd_bench.h, the project's own file).
-// - The data blocks' CRC16 two bytes a step (lib/core SdCrc16.h, the same
-//   result), not CRC16()'s byte a step: 19 % of a 32 KB write before
-//   (docs/SWAP-MODE.md section 7.2). CRC16() stays for the bench's A/B
-//   (gxc0), and CRC7() for the commands.
+// - The data blocks' CRC16 by the chip's ROM routine (esp_rom_crc16_be(),
+//   through lib/core SdCrc16.h: the same result), not CRC16(): 19 % of a
+//   32 KB write before (docs/SWAP-MODE.md section 7.2). The ROM's is used
+//   once it has given the SD spec's figures; CRC16() stays for a ROM that
+//   doesn't and for the bench's A/B (gxc0), and CRC7() for the commands.
 
 // Disable the automatic pin remapping of the API calls in this file
 #define ARDUINO_CORE_BUILD
@@ -38,10 +39,11 @@
 #include "sd_diskio.h"
 #include "esp_system.h"
 #include "esp_timer.h"  // mstream-mp3-player: the write bench's timers
+#include "esp_rom_crc.h"  // mstream-mp3-player: the ROM's CRC16 for the data blocks
 #include "esp32-hal-periman.h"
 #include "SdBusy.h"  // mstream-mp3-player: the busy's rules (lib/core)
 #include "sd_bench.h"  // mstream-mp3-player: the write bench's interface
-#include "SdCrc16.h"   // mstream-mp3-player: the data blocks' CRC16 (lib/core)
+#include "SdCrc16.h"   // mstream-mp3-player: the data blocks' CRC16 by the ROM's routine (lib/core)
 
 extern "C" {
 #include "ff.h"
@@ -107,12 +109,15 @@ static inline uint64_t benchNow() {
 // CMD10: SPI mode's SEND_CID (the enum's SEND_CID is SD mode's CMD2).
 static constexpr char kSendCidSpi = 10;
 
-// mstream-mp3-player: the data blocks' CRC16 (SdCrc16.h), or the stock
-// CRC16() for the bench's A/B (sdcard_set_crc16()): the same result.
-static unsigned short crcFast(const char *data, int length) {
-  return sdcrc::crc16((const uint8_t *)data, (size_t)length);
+// mstream-mp3-player: the data blocks' CRC16 by the ROM's routine
+// (SdCrc16.h: no table of ours, in RAM or in flash), once it has given the
+// SD spec's figures here; else, and for the bench's A/B
+// (sdcard_set_crc16()), the stock CRC16(): the same result.
+static unsigned short crcRom(const char *data, int length) {
+  return sdcrc::crc16(esp_rom_crc16_be, (const uint8_t *)data, (size_t)length);
 }
-static unsigned short (*s_crc16)(const char *, int) = crcFast;
+static const bool s_romAgrees = sdcrc::agrees(esp_rom_crc16_be);
+static unsigned short (*s_crc16)(const char *, int) = s_romAgrees ? crcRom : CRC16;
 
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_ERROR
 const char *fferr2str[] = {
@@ -272,7 +277,7 @@ bool sdReadBytes(uint8_t pdrv, char *buffer, int length) {
   card->spi->transferBytes(NULL, (uint8_t *)buffer, length);
   crc = card->spi->transfer16(0xFFFF);
   // mstream-mp3-player: a failed CRC counted for the write bench; the
-  // CRC16 two bytes a step (s_crc16).
+  // CRC16 by the ROM's routine (s_crc16).
   const bool ok = !card->supports_crc || crc == s_crc16(buffer, length);
   if (!ok) {
     s_bench.crcErrors++;
@@ -1011,12 +1016,12 @@ void sdcard_set_pre_erase(bool on) {
   s_preErase = on;
 }
 
-void sdcard_set_crc16(bool fast) {
-  s_crc16 = fast ? crcFast : CRC16;
+void sdcard_set_crc16(bool rom) {
+  s_crc16 = rom && s_romAgrees ? crcRom : CRC16;
 }
 
-bool sdcard_crc16_fast(void) {
-  return s_crc16 == crcFast;
+bool sdcard_crc16_rom(void) {
+  return s_crc16 == crcRom;
 }
 
 int sdcard_frequency(uint8_t pdrv) {

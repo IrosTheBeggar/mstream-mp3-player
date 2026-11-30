@@ -296,7 +296,7 @@ It contains:
   Espressif Systems (Shanghai) PTE LTD"; sd_diskio_crc.c "Copyright (c)
   2014 Neil Thiessen"); two files are modified: `sd_diskio.cpp` (it says
   so at its top, and each change is marked: the card's busy waited out
-  after a write, the data blocks' CRC16 from the project's lib/core, and
+  after a write, the data blocks' CRC16 by the chip's ROM routine, and
   the console's write bench) and `library.properties`
   (its `version`, 3.3.12+mstream.1, and its `paragraph`); `sd_bench.h` is
   the project's own file, added (GPL-3.0-or-later); the other files are

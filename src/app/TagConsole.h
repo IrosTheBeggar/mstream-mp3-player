@@ -70,11 +70,12 @@
 //        faster clock: FatFs's reads and writes stay at the mount's
 //   gxc  the data blocks' CRC16s timed, a 512 B block from internal RAM
 //        and 512 B blocks streamed from 64 KB of PSRAM: the stock
-//        byte-at-a-time table (the driver's before, gxc0), the ROM's, the
-//        driver's two bytes a step (lib/core SdCrc16, gxc1, the default)
-//        with its tables in RAM and, for the comparison, in flash; each
-//        checked against the others. gxc0 and gxc1 switch the driver's
-//        until a restart (gx's A/B)
+//        byte-at-a-time table (the driver's at first, gxc0), the ROM's
+//        (the driver's now, through lib/core SdCrc16: gxc1, the default)
+//        and, for the comparison, two bytes a step with its tables in
+//        internal RAM (1 KB taken for the run) and in flash; each checked
+//        against the stock one's. gxc0 and gxc1 switch the driver's until
+//        a restart (gx's A/B)
 //
 // About 35 KB of PSRAM while a command runs (gs: until its last line; the
 // readers, the check's Walker, the records found, their buffers), none

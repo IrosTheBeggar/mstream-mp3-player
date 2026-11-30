@@ -72,14 +72,23 @@ src/app/TagConsole.cpp, docs/SWAP-MODE.md section 7):
 - **The CID** (CMD10; the enum's `SEND_CID` is SD mode's CMD2) **and the
   CSD** (CMD9), read for the bench's report.
 
-The data blocks' CRC16 (2026-10-20; docs/SWAP-MODE.md section 7.2.1):
+The data blocks' CRC16 (2026-10-20 and 2026-11-30; docs/SWAP-MODE.md
+section 7.2.1):
 
-- **Two bytes a step.** Each data block's CRC16, written or read, is now
-  lib/core `SdCrc16`'s, two bytes a step from two tables in RAM (1 KB).
-  It was `CRC16()`'s from `sd_diskio_crc.c`, a byte a step from one in
-  flash. The result is the same: test_sd_crc16 compiles
-  `sd_diskio_crc.c` in and compares the two.
-- **The gain:** writes and reads 3 % faster in 32 KB pieces, MEASURED.
+- **The chip's ROM routine.** Each data block's CRC16, written or read,
+  is `esp_rom_crc16_be()`'s, through lib/core `SdCrc16` (the ROM's
+  routine takes its CRC inverted and gives it back inverted). It was
+  `CRC16()`'s from `sd_diskio_crc.c`, a byte a step from a table in
+  flash; and from 2026-10-20 to 2026-11-30 two bytes a step from 1 KB
+  of tables in RAM, which went for that RAM. The result is the same.
+  The driver uses the ROM's routine only once it has given the SD
+  spec's figures, at the start (else `CRC16()` stays), and
+  test_sd_crc16 compiles `sd_diskio_crc.c` in and holds the wrapping to
+  it, the ROM's published loop standing in for the ROM.
+- **The gain:** a block from PSRAM in 53.6 µs for 62.8, MEASURED. With
+  the two bytes a step (51.4 µs) writes and reads were 3 % faster in
+  32 KB pieces, MEASURED; with the ROM's routine a little less,
+  ESTIMATED.
 - **What is unchanged:** `CRC16()` stays for the bench's A/B (`gxc0`
   puts the driver back on it until a restart), and `CRC7()` for the
   commands; `sd_diskio_crc.c` itself is untouched.

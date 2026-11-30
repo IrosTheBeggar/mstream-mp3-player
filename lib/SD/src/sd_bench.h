@@ -31,11 +31,12 @@ sd_bench_stats_t sdcard_bench_stats(void);
 // ACMD23 (SET_WR_BLK_ERASE_COUNT) before every CMD25: on unless the bench
 // turns it off.
 void sdcard_set_pre_erase(bool on);
-// The data blocks' CRC16: two bytes a step (lib/core SdCrc16.h, the default),
-// or the stock CRC16() a byte a step (gxc0, for the bench's A/B). The same
-// result either way.
-void sdcard_set_crc16(bool fast);
-bool sdcard_crc16_fast(void);
+// The data blocks' CRC16: the chip's ROM routine (lib/core SdCrc16.h, the
+// default once it has given the SD spec's figures), or the stock CRC16()
+// (gxc0, for the bench's A/B; and the driver's own choice with a ROM that
+// failed that check, whatever is asked here). The same result either way.
+void sdcard_set_crc16(bool rom);
+bool sdcard_crc16_rom(void);
 // The clock the driver asks the bus for (the HAL makes 80 MHz / n of it,
 // rounded down), and the bench's setting of it, uncapped (the mount caps it
 // at 25 MHz).
