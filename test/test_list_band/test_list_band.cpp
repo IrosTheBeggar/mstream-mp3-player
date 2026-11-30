@@ -144,17 +144,31 @@ void test_a_band_across_the_wrap() {
   TEST_ASSERT_TRUE(splitRow);  //  ... and a row cut by the wrap)
 }
 
-// The thumb before a band's row: a frame due, the finger on the rail, the
-// rail wanted and with a sprite, and not drawn for where the finger is.
+// The thumb before a band's row: the finger on the rail, the rail wanted
+// and with a sprite, and not drawn for where the finger is. In every pass,
+// whatever the frame clock says (the rule takes no frame's word since
+// 2026-11-29: a thumb the finger left waits for no clock).
 void test_the_thumb_before_a_row() {
-  TEST_ASSERT_TRUE(listband::thumbFirst(true, Touch::Rail, true, true, 420, 840));
-  TEST_ASSERT_FALSE(listband::thumbFirst(false, Touch::Rail, true, true, 420, 840));  // no frame due
-  TEST_ASSERT_FALSE(listband::thumbFirst(true, Touch::List, true, true, 420, 840));   // a recount's band
-  TEST_ASSERT_FALSE(listband::thumbFirst(true, Touch::None, true, true, 420, 840));
-  TEST_ASSERT_FALSE(listband::thumbFirst(true, Touch::Rail, false, true, 420, 840));  // no rail's sprite
-  TEST_ASSERT_FALSE(listband::thumbFirst(true, Touch::Rail, true, false, 420, 840));  // the rail not wanted
-  TEST_ASSERT_FALSE(listband::thumbFirst(true, Touch::Rail, true, true, 840, 840));   // drawn where the finger is
-  TEST_ASSERT_TRUE(listband::thumbFirst(true, Touch::Rail, true, true, -1, 0));       // (not up yet)
+  TEST_ASSERT_TRUE(listband::thumbFirst(Touch::Rail, true, true, 420, 840));
+  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::List, true, true, 420, 840));   // a recount's band
+  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::None, true, true, 420, 840));
+  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, false, true, 420, 840));  // no rail's sprite
+  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, true, false, 420, 840));  // the rail not wanted
+  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, true, true, 840, 840));   // drawn where the finger is
+  TEST_ASSERT_TRUE(listband::thumbFirst(Touch::Rail, true, true, -1, 0));       // (not up yet)
+  // A band of a scrub: every pass in which the finger has moved on draws the
+  // thumb (about a fifth of them went without it while it waited for the
+  // frame clock: measured on the device).
+  int thumbs = 0;
+  int32_t rail = 0;
+  for (int pass = 0; pass < 40; ++pass) {
+    const int32_t finger = 1000 + pass * 126;  // (three rows of an album list a pass)
+    if (listband::thumbFirst(Touch::Rail, true, true, rail, finger)) {
+      rail = finger;
+      ++thumbs;
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(40, thumbs);
 }
 
 // The rail's letter is the row's at the band's top; a lead item or a top

@@ -895,15 +895,16 @@ void ListView::startBand(int32_t off) {
   if (!railUp_ && railWanted_) showRail(off);
 }
 
-// The band's next row (and first the thumb, if the finger moved on and a
-// frame is due). True: something was drawn (lastFrame() says what).
-bool ListView::bandStep(bool frameDue) {
+// The band's next row (and first the thumb, if the finger moved on:
+// listband::thumbFirst()). True: something was drawn (lastFrame() says
+// what).
+bool ListView::bandStep() {
   cost_ = FrameCost{};
   cost_.kind = FrameCost::Kind::Piece;
   cost_.from = band_.from;
   cost_.to = band_.off;
   const int32_t finger = offset();
-  if (listband::thumbFirst(frameDue, touch(), rail_ != nullptr, railWanted_, railOffset_, finger)) {
+  if (listband::thumbFirst(touch(), rail_ != nullptr, railWanted_, railOffset_, finger)) {
     pushRail(finger);
     cost_.rail = true;
   }
@@ -1204,7 +1205,7 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   railWanted_ = c.railWanted;
   if (c.hideRail) hideRail();
   switch (c.frame) {
-    case listframes::Frame::BandRow: return bandStep(frameDue);
+    case listframes::Frame::BandRow: return bandStep();
     case listframes::Frame::Rail:
       // A scrub's position waits for the pacer's cadence, or the finger to
       // rest: until then the rail alone follows the finger (ScrubPacer).
@@ -1219,7 +1220,7 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
       // A scrub's jump (or a recount's): the band a row a pass, the thumb
       // between them.
       startBand(c.off);
-      if (band_.active) return bandStep(false);
+      if (band_.active) return bandStep();
       drawFrame(c.off);
       return true;
     case listframes::Frame::Whole:

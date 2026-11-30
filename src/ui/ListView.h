@@ -74,7 +74,8 @@ class PanelScan;
 //     a pixel of finger). Under the finger it is drawn a row a loop pass
 //     (bandStep(): 8-15 ms a row), and between two rows the loop reads the
 //     finger and draws the thumb and its letter where it is now (the rows
-//     of the rail the thumb left and takes: under a millisecond); the next
+//     of the rail the thumb left and takes: under a millisecond), in every
+//     pass where the finger moved on (listband::thumbFirst()); the next
 //     band starts when this one is done. (Until 0.14.0 a band was one
 //     47-100 ms stand of the loop and the next waited 60 ms: 5-7 bands and
 //     10-19 thumbs a second.) While a finger is on the rail (railTouch())
@@ -666,7 +667,7 @@ private:
   listframes::Pass pass(uint32_t nowMs, bool frameDue, bool wholeRows) const;
   listframes::Touch touch() const { return touch_.on; }
   void startBand(int32_t off);
-  bool bandStep(bool frameDue);
+  bool bandStep();
   void hideRail();
   void showRail(int32_t off);
   // The rail alone, for `off` (a scrub's frame between band draws).
