@@ -288,8 +288,6 @@ const char* LibraryTabPage::railName(uint32_t row) {
   return rowName(row);
 }
 
-char LibraryTabPage::railKey(uint32_t row) { return textfold::railKey(railName(row)); }
-
 bool LibraryTabPage::tinted(uint32_t row) { return playing(rowAt(row)); }
 
 // ---- what a row does ----

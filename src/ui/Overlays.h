@@ -63,7 +63,7 @@
 //           changes on touch-down (a quick second tap on the control that
 //           opened it lands on the slider), and a touch that starts in its
 //           first 300 ms is ignored.
-//   JumpGrid  the A-Z rail's tap (spec §6.3, mockup 08): the content area
+//   JumpGrid  the A-Z rail's letters (spec §6.3, mockup 08): the content area
 //           as a 7 x 4 grid of '#', A-Z (letters with no rows faint and
 //           inert), and for a letter with many rows a second level of its
 //           two-letter starts ("Ka", "Ke"...).

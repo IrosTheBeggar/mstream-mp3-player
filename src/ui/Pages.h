@@ -446,7 +446,6 @@ public:
   ListView::Rail* rail() override { return this; }
   void onAction(int32_t row, int action) override;
   void onHold(uint32_t row) override;
-  char railKey(uint32_t row) override;
   const char* railName(uint32_t row) override;
   bool tinted(uint32_t row) override;
 

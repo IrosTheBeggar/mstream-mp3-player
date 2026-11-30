@@ -1247,7 +1247,6 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
       // animating() true with them.
       if (stageStep()) return true;
       break;
-    case listframes::Frame::Rail:  // (a paced scrub's, the thumb alone: the list asks for none)
     case listframes::Frame::None: break;
   }
   // The edge at rest, or drawn again for a recount once its items are

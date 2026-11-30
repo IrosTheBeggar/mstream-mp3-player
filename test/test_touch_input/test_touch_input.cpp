@@ -1030,10 +1030,11 @@ void test_touch_tap_and_long_press() {
   TEST_ASSERT_EQUAL_INT(50, h.events[1].x);
 }
 
-// The A-Z rail (ListView calls noHold() on the Down there): a finger that
-// rests on it past the hold time, then slides, still drags (it scrubs), and
-// no LongPress means no hold tick. Only that touch: the next one holds.
-void test_touch_no_hold_for_the_rail() {
+// A slider (the volume sheet's, Now Playing's seek bar: noHold() on the Down
+// there): a finger that rests on it past the hold time, then slides, still
+// drags, and no LongPress means no hold tick. Only that touch: the next one
+// holds.
+void test_touch_no_hold_for_a_slider() {
   Rec r;
   r.at(0, true, 300, 100);
   r.r.noHold();
@@ -1056,83 +1057,6 @@ void test_touch_no_hold_for_the_rail() {
   t.at(1000, true, 100, 100);
   t.at(1600, true, 100, 100);
   TEST_ASSERT_EQUAL_STRING("down;tap;down;long press;", t.types().c_str());
-}
-
-// The A-Z rail with its letter (ListView calls slide() on the Down there): the
-// touch is a drag without 12 px of travel. A tap stays a tap, smear and all;
-// a finger that sets off slowly drags from its sixth px once it has been down
-// 60 ms; one that rests is a drag where it is at 120 ms (the letter under
-// it), and never a long press. Only that touch.
-void test_touch_slide_for_the_rail() {
-  const uint32_t after = TouchRecognizer::kSlideAfterMs, hold = TouchRecognizer::kSlideHoldMs;
-  TEST_ASSERT_EQUAL_UINT32(60, after);
-  TEST_ASSERT_EQUAL_UINT32(120, hold);
-  TEST_ASSERT_EQUAL_INT(5, TouchRecognizer::kSlideSlopPx);
-  // A quick tap that smears 10 px: a tap.
-  Rec t;
-  t.at(0, true, 300, 100);
-  t.r.slide();
-  t.at(20, true, 300, 106);
-  t.at(50, true, 300, 110);
-  t.at(55, false);
-  TEST_ASSERT_EQUAL_STRING("down;tap;", t.types().c_str());
-  // A fast finger: past 12 px at once, as any drag.
-  Rec f;
-  f.at(0, true, 300, 100);
-  f.r.slide();
-  f.at(20, true, 300, 113);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;", f.types().c_str());
-  TEST_ASSERT_EQUAL_INT(13, f.events[1].dy);
-  // A slow one: 6 px are no drag before 60 ms, and one from then on.
-  Rec s;
-  s.at(0, true, 300, 100);
-  s.r.slide();
-  s.at(40, true, 300, 106);
-  s.at(after - 1, true, 300, 106);
-  TEST_ASSERT_EQUAL_STRING("down;", s.types().c_str());
-  s.at(after, true, 300, 106);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;", s.types().c_str());
-  TEST_ASSERT_EQUAL_INT(106, s.events[1].y);
-  s.at(after + 30, true, 300, 107);  // (then by the px, as every drag)
-  TEST_ASSERT_EQUAL_STRING("down;drag start;drag;", s.types().c_str());
-  // Five px aren't enough then either: the panel's own jitter.
-  Rec j;
-  j.at(0, true, 300, 100);
-  j.r.slide();
-  j.at(after + 20, true, 300, 105);
-  j.at(hold - 1, true, 300, 105);
-  TEST_ASSERT_EQUAL_STRING("down;", j.types().c_str());
-  // ... but resting does it: at 120 ms a drag where it is.
-  j.at(hold, true, 300, 105);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;", j.types().c_str());
-  TEST_ASSERT_EQUAL_INT(105, j.events[1].y);
-  TEST_ASSERT_EQUAL_INT(5, j.events[1].dy);
-  // A finger that doesn't move at all, held a second: a drag at 120 ms, no
-  // long press, and its lift a drag's end (no fling: it stood still).
-  Rec h;
-  h.at(0, true, 300, 100);
-  h.r.slide();
-  h.at(hold - 1, true, 300, 100);
-  TEST_ASSERT_EQUAL_STRING("down;", h.types().c_str());
-  h.at(hold + 10, true, 300, 100);
-  h.at(600, true, 300, 100);
-  h.at(1000, true, 300, 100);
-  h.at(1010, false);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;drag end;", h.types().c_str());
-  // The next touch has its slop and its hold again.
-  h.at(1100, true, 100, 100);
-  h.at(1250, true, 100, 108);  // (8 px after 150 ms: no drag)
-  h.at(1400, true, 100, 108);
-  h.at(1600, true, 100, 108);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;drag end;down;long press;", h.types().c_str());
-  // Without slide(): the same slow finger waits for its 13th px.
-  Rec n;
-  n.at(0, true, 300, 100);
-  n.at(100, true, 300, 106);
-  n.at(300, true, 300, 112);
-  TEST_ASSERT_EQUAL_STRING("down;", n.types().c_str());
-  n.at(320, true, 300, 113);
-  TEST_ASSERT_EQUAL_STRING("down;drag start;", n.types().c_str());
 }
 
 // A finger that lands on a moving list (ListView calls grab() on the Down that
@@ -2128,8 +2052,7 @@ int main(int, char**) {
   RUN_TEST(test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing);
   RUN_TEST(test_policy_clicks_with_nothing_to_play_are_inert);
   RUN_TEST(test_touch_tap_and_long_press);
-  RUN_TEST(test_touch_no_hold_for_the_rail);
-  RUN_TEST(test_touch_slide_for_the_rail);
+  RUN_TEST(test_touch_no_hold_for_a_slider);
   RUN_TEST(test_touch_grab_of_a_moving_list);
   RUN_TEST(test_a_finger_turns_a_flinging_list);
   RUN_TEST(test_touch_drag_and_capped_fling);

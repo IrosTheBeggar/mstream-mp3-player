@@ -192,8 +192,6 @@ public:
     // rest, a folder's files after its folders, aren't in the jump grid).
     // 0: no rail now.
     virtual uint32_t railRows() = 0;
-    // A rail row's letter.
-    virtual char railKey(uint32_t row) = 0;
     // The sorted name of a rail row (the jump grid's keys).
     virtual const char* railName(uint32_t row) = 0;
     // What the jump grid says it jumps in ("Artists").

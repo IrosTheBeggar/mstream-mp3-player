@@ -684,25 +684,22 @@ void test_list_empty_line_under_the_lead_items() {
   }
 }
 
-void test_list_rail_geometry() {
+void test_list_scrollbar_geometry() {
   // Track 160 px, thumb 30: 130 px of travel over the whole list.
   TEST_ASSERT_EQUAL_INT(0, ListLayout::thumbTop(0, 4200, 160, 30));
   TEST_ASSERT_EQUAL_INT(130, ListLayout::thumbTop(4200, 4200, 160, 30));
   TEST_ASSERT_EQUAL_INT(65, ListLayout::thumbTop(2100, 4200, 160, 30));
   TEST_ASSERT_EQUAL_INT(0, ListLayout::thumbTop(100, 0, 160, 30));
-  // A scrub: the thumb's centre follows the finger, whole rows, both ends reachable.
-  TEST_ASSERT_EQUAL_INT32(0, ListLayout::scrubOffset(0, 4200, 160, 30));
-  TEST_ASSERT_EQUAL_INT32(4200, ListLayout::scrubOffset(159, 4200, 160, 30));
-  const int32_t mid = ListLayout::scrubOffset(80, 4200, 160, 30);
-  TEST_ASSERT_EQUAL_INT32(0, mid % 42);
-  TEST_ASSERT_INT32_WITHIN(42, 2100, mid);
-  // Monotonic along the track.
-  int32_t last = -1;
-  for (int y = 0; y < 160; ++y) {
-    const int32_t o = ListLayout::scrubOffset(y, 4200, 160, 30);
-    TEST_ASSERT_TRUE(o >= last);
-    last = o;
+  // Down the list the thumb never goes back up, and it stays on its track.
+  int last = -1;
+  for (int32_t off = 0; off <= 4200; off += 42) {
+    const int y = ListLayout::thumbTop(off, 4200, 160, 30);
+    TEST_ASSERT_TRUE(y >= last && y >= 0 && y <= 130);
+    last = y;
   }
+  // (A list pulled past its ends reads as at them.)
+  TEST_ASSERT_EQUAL_INT(0, ListLayout::thumbTop(-50, 4200, 160, 30));
+  TEST_ASSERT_EQUAL_INT(130, ListLayout::thumbTop(4300, 4200, 160, 30));
 }
 
 // ---- BitSet ----
@@ -1531,7 +1528,7 @@ int main(int, char**) {
   RUN_TEST(test_list_staging_order);
   RUN_TEST(test_list_recount_way);
   RUN_TEST(test_list_empty_line_under_the_lead_items);
-  RUN_TEST(test_list_rail_geometry);
+  RUN_TEST(test_list_scrollbar_geometry);
   RUN_TEST(test_bitset_select_count_list);
   RUN_TEST(test_bitset_without_memory);
   RUN_TEST(test_textfit_keeps_what_fits);

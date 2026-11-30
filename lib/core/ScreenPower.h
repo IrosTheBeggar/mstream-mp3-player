@@ -328,7 +328,7 @@ private:
 // pocket's pressure or a thigh resting on the glass would otherwise keep
 // the screen lit for hours: now it dims and goes off under it (and the
 // wake latch takes that finger, without a wake). A finger that acts, a
-// drag, a hold on the A-Z rail all move or end well within the cap.
+// drag, an arrow of the A-Z rail held all move or end well within the cap.
 //
 // Portable: one update per loop pass; wraparound-safe.
 class FingerActivity {
