@@ -298,6 +298,62 @@ void test_a_band_goes_on_a_row_a_pass() {
   TEST_ASSERT_TRUE(c.railWanted);
 }
 
+// A scrub's letter over the band (ui/ListView's trial): no row is drawn
+// while it stands there. Under the finger the thumb alone follows it, a
+// frame due or not; after the lift nothing, the band owed whole to the pass
+// in which the list takes the letter off.
+void test_a_letter_over_the_band() {
+  Pass p = listAt(4200, 21000);
+  p.edge = true;
+  p.railSprite = true;
+  p.railUp = true;
+  p.railOffset = 4200;
+  p.touch = Touch::Rail;
+  p.jumped = true;
+  p.force = true;  // (the band is owed whole from the letter's first frame)
+  p.pacing = true;
+  p.pacerOwed = true;
+  p.pacerDue = true;
+  p.letter = true;
+  Choice c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::Rail);  // (where it would have been a band)
+  TEST_ASSERT_EQUAL_INT32(21000, c.off);
+  TEST_ASSERT_TRUE(c.owed);
+  TEST_ASSERT_TRUE(c.railWanted);
+  // No frame due (the clock's, or the governor's for the audio): nothing.
+  p.frameDue = false;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
+  TEST_ASSERT_TRUE(choose(p).owed);
+  // The thumb where the finger is: nothing.
+  p.railOffset = 21000;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
+  p.frameDue = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
+  // No rail's sprite: nothing either. And a band left under way doesn't go on.
+  p.railOffset = 4200;
+  p.railSprite = false;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
+  p.railSprite = true;
+  p.bandActive = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Rail);
+  p.bandActive = false;
+  // The finger gone, the letter still there (the rows loading): nothing is
+  // drawn, the band stays owed, and the rail stays wanted.
+  p.touch = Touch::None;
+  c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::None);
+  TEST_ASSERT_TRUE(c.owed);
+  TEST_ASSERT_TRUE(c.railWanted);
+  TEST_ASSERT_FALSE(c.hideRail);
+  // The letter off (the list draws the band itself as it gives it back; a
+  // letter taken off by a redraw leaves it to the next frame): the band
+  // whole, where the finger left the rail.
+  p.letter = false;
+  c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::Whole);
+  TEST_ASSERT_EQUAL_INT32(21000, c.off);
+}
+
 // A recount's stale items: one a frame at a still pass, nothing else owed.
 void test_a_recounts_items_at_a_still_pass() {
   Pass p = listAt(4200, 4200);
@@ -1593,6 +1649,7 @@ int main(int, char**) {
   RUN_TEST(test_the_rail_leaves_while_the_list_moves);
   RUN_TEST(test_a_finger_on_the_rail);
   RUN_TEST(test_a_band_goes_on_a_row_a_pass);
+  RUN_TEST(test_a_letter_over_the_band);
   RUN_TEST(test_a_recounts_items_at_a_still_pass);
   RUN_TEST(test_one_frame_a_refresh);
   RUN_TEST(test_a_list_behind_isnt_kept_waiting);

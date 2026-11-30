@@ -190,6 +190,13 @@ public:
     return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp() && page_ &&
            ((page_->animating() && !list_.stagingOnly()) || (railHold_ && list_.attached() && list_.railTouch()));
   }
+  // The card worker's word of it (lib/core ScanScheduler, through
+  // app/CardTasks): the same, but for a list whose scrub's letter waits for
+  // its rows' covers, after the lift or under a finger that rests on the
+  // rail (ListView::letterWaits()): the worker is what loads them. (The
+  // loop's own card writes and the rest go by listMoving(): they wait the
+  // letter out.)
+  bool listHoldsCard() const { return listMoving() && !list_.letterWaits(); }
   // A cover may be made now: the UI is up and lit, the whole UI or the
   // glance (which shows the cover and the waveform: app/CardTasks gates
   // both lanes on this, and its scan takes its lit slices for the glance's

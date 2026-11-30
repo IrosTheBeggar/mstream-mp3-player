@@ -76,6 +76,10 @@ public:
   // `album`'s thumbnail at `s` (big-endian RGB565, px x px), or nullptr:
   // the placeholder for now (it has been asked for).
   const uint16_t* get(uint32_t album, Size s);
+  // `album`'s cover at `s` is on its way: asked for (get() missed it) or
+  // being made, and not here yet. Not one that failed or that nobody asked
+  // for: nothing comes of waiting for those. Counts no hit or miss.
+  bool coming(uint32_t album, Size s) const;
   // Every loop pass: takes in what the worker made. Returns the album whose
   // thumbnail just arrived, or kNone.
   uint32_t loop(uint32_t nowMs);

@@ -290,6 +290,21 @@ const char* LibraryTabPage::railName(uint32_t row) {
 
 char LibraryTabPage::railKey(uint32_t row) { return textfold::railKey(railName(row)); }
 
+// An album on screen has a cover on its way (asked for by its row's
+// render, not made yet): a scrub's letter waits a little for it. (One that
+// failed, or that nobody asked for, isn't waited for: it never comes.)
+bool LibraryTabPage::rowsLoading() {
+  if (!real()) return false;
+  uint32_t first = 0, last = 0;
+  if (!ui_.list().visibleRows(&first, &last)) return false;
+  const Thumbs& thumbs = ui_.thumbs();
+  for (uint32_t r = first; r <= last; ++r) {
+    const RowRef rr = rowAt(r);
+    if (rr.kind == RowKind::Album && thumbs.coming(rr.id, ThumbCache::Size::Small)) return true;
+  }
+  return false;
+}
+
 bool LibraryTabPage::tinted(uint32_t row) { return playing(rowAt(row)); }
 
 // ---- what a row does ----

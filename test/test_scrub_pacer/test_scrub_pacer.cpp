@@ -102,6 +102,74 @@ void test_the_times_wrap_safely() {
   TEST_ASSERT_TRUE(p.bandDue(t0 + 25 + kSettle));
 }
 
+// How long the finger has asked for nothing else: from its landing, then
+// from each move; a band drawn meanwhile changes nothing of it.
+void test_a_finger_rests_since_its_last_move() {
+  ScrubPacer p = pacer(1000);
+  TEST_ASSERT_FALSE(p.rested(1000 + 59, 60));
+  TEST_ASSERT_TRUE(p.rested(1000 + 60, 60));  // (still where it landed)
+  p.targetChanged(1100);
+  TEST_ASSERT_FALSE(p.rested(1100, 60));
+  p.bandDrawn(1120);
+  TEST_ASSERT_FALSE(p.rested(1159, 60));
+  TEST_ASSERT_TRUE(p.rested(1160, 60));
+  TEST_ASSERT_TRUE(p.rested(1100, 0));
+  p.targetChanged(1170);  // it moves on
+  TEST_ASSERT_FALSE(p.rested(1200, 60));
+  // (Across the clock's wrap.)
+  const uint32_t t0 = 0xFFFFFFF0u;
+  ScrubPacer q = pacer(t0);
+  q.targetChanged(t0 + 5);
+  TEST_ASSERT_FALSE(q.rested(t0 + 30, 60));
+  TEST_ASSERT_TRUE(q.rested(t0 + 65, 60));
+}
+
+// A lift on the heels of a move or two that followed a rest whose place was
+// noted: the finger's smear as it leaves, not a place it asked for.
+void test_a_lift_s_smear() {
+  ScrubPacer p = pacer(1000);
+  // Nothing settled on: no smear, whatever moved.
+  TEST_ASSERT_EQUAL_UINT8(ScrubPacer::kUnsettled, p.sinceSettled());
+  p.targetChanged(1100);
+  TEST_ASSERT_FALSE(p.smeared(1105, 2, 30));
+  TEST_ASSERT_EQUAL_UINT8(ScrubPacer::kUnsettled, p.sinceSettled());
+  // It rests, its place is noted; lifted from there with no move: none.
+  p.settled();
+  TEST_ASSERT_EQUAL_UINT8(0, p.sinceSettled());
+  TEST_ASSERT_FALSE(p.smeared(1400, 2, 30));
+  // One move, the lift 12 ms after it: its smear. 30 ms after it still; 31 not.
+  p.targetChanged(1500);
+  TEST_ASSERT_TRUE(p.smeared(1512, 2, 30));
+  TEST_ASSERT_TRUE(p.smeared(1530, 2, 30));
+  TEST_ASSERT_FALSE(p.smeared(1531, 2, 30));
+  // A second move 10 ms on: still; a third: the finger is going somewhere.
+  p.targetChanged(1510);
+  TEST_ASSERT_TRUE(p.smeared(1520, 2, 30));
+  TEST_ASSERT_FALSE(p.smeared(1520, 1, 30));
+  p.targetChanged(1520);
+  TEST_ASSERT_FALSE(p.smeared(1525, 2, 30));
+  // Settled again where it rests next; a new finger forgets it.
+  p.settled();
+  p.targetChanged(1700);
+  TEST_ASSERT_TRUE(p.smeared(1709, 2, 30));
+  p.begin(1800);
+  TEST_ASSERT_FALSE(p.smeared(1805, 2, 30));
+  p.targetChanged(1810);
+  TEST_ASSERT_FALSE(p.smeared(1815, 2, 30));
+  // A long scrub's count stops short of "nothing settled".
+  p.settled();
+  for (uint32_t i = 0; i < 400; ++i) p.targetChanged(2000 + i);
+  TEST_ASSERT_EQUAL_UINT8(254, p.sinceSettled());  // (never round to none, nor to "just settled")
+  TEST_ASSERT_FALSE(p.smeared(2400, 2, 30));
+  // (Across the clock's wrap.)
+  const uint32_t t0 = 0xFFFFFFF0u;
+  ScrubPacer q = pacer(t0);
+  q.settled();
+  q.targetChanged(t0 + 10);
+  TEST_ASSERT_TRUE(q.smeared(t0 + 30, 2, 30));
+  TEST_ASSERT_FALSE(q.smeared(t0 + 50, 2, 30));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_nothing_is_due_until_a_position_is_asked_for);
@@ -111,5 +179,7 @@ int main() {
   RUN_TEST(test_a_draw_clears_what_was_owed);
   RUN_TEST(test_begin_forgets_the_last_scrub);
   RUN_TEST(test_the_times_wrap_safely);
+  RUN_TEST(test_a_finger_rests_since_its_last_move);
+  RUN_TEST(test_a_lift_s_smear);
   return UNITY_END();
 }

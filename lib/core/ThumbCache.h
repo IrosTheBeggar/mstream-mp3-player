@@ -57,6 +57,10 @@ public:
   const uint16_t* get(uint32_t id, Size s);
   bool has(uint32_t id, Size s) const;
   bool failed(uint32_t id) const;
+  // `id` is on its way: asked for and not made yet, or being made. (Not one
+  // that is here, that failed, or whose request went: nothing comes of
+  // waiting for those.) No hit or miss is counted.
+  bool asked(uint32_t id) const;
 
   // Asks for `id` at `s` (nothing if it's here, failed, or being made).
   void want(uint32_t id, Size s);

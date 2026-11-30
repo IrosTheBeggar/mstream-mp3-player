@@ -13,11 +13,14 @@
 
 #include <esp_timer.h>
 
+#include "PixelZoom.h"
+#include "ScrubLetter.h"
 #include "UiText.h"
 #include "app/Psram.h"
 #include "ui/Gfx.h"
 #include "ui/HotMem.h"
 #include "ui/Icons.h"
+#include "ui/Overlays.h"
 #include "ui/PanelScan.h"
 #include "ui/Theme.h"
 
@@ -39,6 +42,82 @@ constexpr size_t line32(size_t n) { return (n + 31) & ~static_cast<size_t>(31); 
 constexpr int32_t kSpinUs = 250;
 // (The hold's priority and sleepUntil() are ui/PanelScan's: a picture put
 // in place goes by them too.)
+
+// ---- a scrub's letter over the list (lib/core ScrubLetter has its rules) ----
+namespace sl = scrubletter;
+// Where the overlays' panel holds its pictures: the card at the top left,
+// the glyph's line beside it, the spinner under that.
+constexpr int kLineX = sl::kCardPx + 8;
+constexpr int kSpinY = sl::kGlyphLine + 8;
+// The panel holds the letter's picture: its owner's tag (ui/Overlays).
+constexpr char kLetterOwner = 0;
+// ... and, in five of its own pixels under the spinner's box, what the card
+// shows: the letter and its ink's box on the card. Read back at the next
+// letter, so that only what the two inked is drawn and pushed (the list has
+// no byte to keep them in: ListView's size is pinned).
+constexpr int kStashX = kLineX;
+constexpr int kStashY = kSpinY + sl::kSpinBox + 4;
+
+// A colour as the sprites hold it (the bytes swapped).
+constexpr uint16_t storedOf(uint16_t rgb565) { return static_cast<uint16_t>((rgb565 >> 8) | (rgb565 << 8)); }
+
+// The card with `key` on it, at the panel's top left. The fonts' largest is
+// the 22 px Title: its glyph is drawn at that size beside the card, white
+// on black (its coverage), and laid in three times as large in the card's
+// two colours, each pixel mixed from the four it lies between
+// (pixelzoom::tinted(): a smooth edge, where a zoom that repeats pixels
+// steps by three). Its ink's box alone (scrubletter::zoom()): the letter
+// that was there is filled over first, the panel knows its box. `card`:
+// the card too (else it is there, with another letter).
+// Returns the part of the card that changed (card coordinates; x1 and y1
+// one past): the whole card, or what the letter before and this one inked
+// between them (a third of the card on the bus, for most pairs of letters).
+pixelzoom::Box drawLetter(M5Canvas& p, char key, uint16_t accent, bool card) {
+  auto* px = static_cast<uint16_t*>(p.getBuffer());
+  if (!px) return sl::kCard;
+  const int stride = p.width();
+  uint16_t* const stash = px + static_cast<int32_t>(kStashY) * stride + kStashX;
+  pixelzoom::Box changed = sl::kCard;
+  if (card) {
+    p.fillRect(0, 0, sl::kCardPx, sl::kCardPx, col::BG);
+    p.fillRoundRect(0, 0, sl::kCardPx, sl::kCardPx, sl::kCardR, accent);
+  } else {
+    // (Nothing known of the letter there: its whole box.)
+    changed = pixelzoom::Box{stash[1], stash[2], stash[3], stash[4]};
+    if (!sl::onCard(changed)) changed = sl::kGlyphBox;
+    p.fillRect(changed.x0, changed.y0, changed.x1 - changed.x0, changed.y1 - changed.y0, accent);
+  }
+  p.fillRect(kLineX, 0, sl::kGlyphLine, sl::kGlyphLine, TFT_BLACK);
+  const char text[2] = {key, 0};
+  Fonts::instance().draw(p, Font::Title, text, kLineX + sl::kGlyphLine / 2, sl::kGlyphLine / 2, sl::kGlyphLine,
+                         TFT_WHITE, TFT_BLACK, Fonts::Align::Centre);
+  const uint16_t* line = px + kLineX;
+  stash[0] = static_cast<uint16_t>(key);
+  stash[1] = stash[2] = stash[3] = stash[4] = 0;
+  pixelzoom::Box ink;
+  if (!pixelzoom::inked(line, sl::kGlyphLine, sl::kGlyphLine, stride, storedOf(TFT_BLACK), &ink)) return changed;
+  const sl::Zoom z = sl::zoom(ink);
+  if (z.sw <= 0 || z.sh <= 0) return changed;
+  pixelzoom::tinted(line + static_cast<int32_t>(z.sy) * stride + z.sx, z.sw, z.sh, stride,
+                    px + static_cast<int32_t>(z.on.y0) * stride + z.on.x0, z.on.x1 - z.on.x0, z.on.y1 - z.on.y0, stride,
+                    storedOf(accent), storedOf(col::DARK));
+  stash[1] = static_cast<uint16_t>(z.on.x0);
+  stash[2] = static_cast<uint16_t>(z.on.y0);
+  stash[3] = static_cast<uint16_t>(z.on.x1);
+  stash[4] = static_cast<uint16_t>(z.on.y1);
+  return card ? sl::kCard : sl::joined(changed, z.on);
+}
+
+// The spinner at its place in the panel: eight dots on a ring, the one at
+// `step` lit.
+void drawSpinner(M5Canvas& p, uint8_t step, uint16_t accent) {
+  static const int8_t kDot[8][2] = {{0, -9}, {6, -6}, {9, 0}, {6, 6}, {0, 9}, {-6, 6}, {-9, 0}, {-6, -6}};
+  p.fillRect(kLineX, kSpinY, sl::kSpinBox, sl::kSpinBox, col::BG);
+  for (int k = 0; k < 8; ++k) {
+    p.fillCircle(kLineX + sl::kSpinBox / 2 + kDot[k][0], kSpinY + sl::kSpinBox / 2 + kDot[k][1], 2,
+                 k == (step & 7) ? accent : col::DIV);
+  }
+}
 }  // namespace
 
 // ui::Ui holds one (Ui.h): S3b's staging state sits in its padding, so the
@@ -178,6 +257,7 @@ void ListView::detach() {
   src_ = nullptr;
   ref_ = nullptr;
   touch_.on = listframes::Touch::None;
+  letter_ &= sl::kOn;
 }
 
 void ListView::invalidate() {
@@ -189,6 +269,7 @@ void ListView::invalidate() {
   railUp_ = false;  // the frame redraws the band; the rail with it if it's wanted
   railOffset_ = -1;
   dropStaging();  // (and a recount's stale items with it)
+  letter_ &= sl::kOn;  // (a scrub's letter: the frame draws the rows over it)
 }
 
 void ListView::redraw() {
@@ -197,6 +278,7 @@ void ListView::redraw() {
   railUp_ = false;
   railOffset_ = -1;
   dropStaging();  // (a stale item's slot was dropped at the recount: rendered again)
+  letter_ &= sl::kOn;  // (a scrub's letter: the frame draws the rows over it)
 }
 
 void ListView::dropStaging() {
@@ -852,6 +934,176 @@ void ListView::scrub(uint32_t ms, int y) {
   const int key = railKey(listband::railRow(layout_, o));
   if (listband::letterTicks(railKeyShown_, key)) input_->railTick();  // a tick at each new letter
   railKeyShown_ = key;
+  letterTake();  // (the letter takes the band, where it shows)
+}
+
+// ---- a scrub's letter over the band ----
+//
+// From the finger's first move on the rail the rows are off the glass: the
+// letter the finger is at stands in the middle of the band, on a card, and
+// the rows around it are filled (a piece a pass: letterClear()); the letter
+// is drawn again at each new one (what the two inked, no more). The band is
+// owed whole from then on (force_), so nothing is pushed in place under
+// the letter (a cover that arrives is painted into its row's sprite and
+// waits there), and no row is drawn while the finger is on the rail: the
+// thumb alone follows it (listframes::choose(), Pass::letter). The rows of
+// where the finger leaves the rail come back together at its lift
+// (letterLoad()). The rules are lib/core ScrubLetter's.
+//
+// The scrub's event only takes the band (letterTake()). Everything the
+// letter puts on the glass is a pass's, when a frame may be drawn
+// (update()'s frameDue: the frame clock's word, and the scroll governor's
+// for the audio's sake: fewer frames, or none, when the decoder's buffer
+// runs low), as every frame of the list's.
+
+// The letter can take this list's band: it is on (uirl0: off), and there is
+// a panel to draw it in and room for it over the rows.
+bool ListView::letterFits() const {
+  return (letter_ & sl::kOn) && overlayPanel() && src_ && slots_ && !gfx::dark() && vs_->active() &&
+         vs_->map().valid() && sl::fits(height_);
+}
+
+void ListView::letterTake() {
+  if (!letterFits() || railKeyShown_ <= 0) return;  // (no panel, or no room for it: the scrub by its rows)
+  const sl::Take t = sl::take(letter_);
+  if (t.took) {
+    band_.active = false;
+    dropStaging();
+    force_ = true;
+  }
+  if (t.spinnerGoes) {
+    // (On the rail again before the rows were shown: a box of 26 px.)
+    const sl::Rect r = sl::spinner(railX(), height_);
+    gfx::fill(r.x, kTop + r.y, r.w, r.h, col::BG);
+  }
+  letter_ = t.bits;
+}
+
+// The card on the glass with the letter the finger is at: put there (the
+// first time: the whole card), or its letter changed. True: something was
+// pushed. (A pass's frame may be drawn: the caller's word.)
+bool ListView::letterDraw() {
+  M5Canvas* const panel = overlayPanel();
+  if (!panel || gfx::dark() || railKeyShown_ <= 0) return false;
+  const auto* px = static_cast<const uint16_t*>(panel->getBuffer());
+  const bool card = !sl::carded(letter_) || panelOwner() != &kLetterOwner || !px;
+  const char key = static_cast<char>(railKeyShown_);
+  // (The card that is up shows this letter: the panel says which.)
+  if (!card && px[static_cast<int32_t>(kStashY) * panel->width() + kStashX] == static_cast<uint16_t>(key)) return false;
+  const pixelzoom::Box changed = drawLetter(*panel, key, src_->accent(), card);
+  setPanelOwner(&kLetterOwner);  // (a sheet's or the grid's picture is gone: it renders its own again)
+  // (One picture to the eye: begun where the panel's scan won't show it half
+  // written, as every picture that changes in place.)
+  gfx::pushRectWhole(*panel, changed.x0, changed.y0, changed.x1 - changed.x0, changed.y1 - changed.y0,
+                     sl::cardLeft(railX()) + changed.x0, kTop + sl::cardTop(height_) + changed.y0);
+  letter_ = sl::cardDrawn(letter_);
+  return true;
+}
+
+// The rows around the card, filled a piece a pass once the card is up: the
+// thumb and the next letter go between two pieces. True: a piece was
+// filled.
+bool ListView::letterClear() {
+  const int n = sl::nextPiece(letter_);
+  if (n < 0) return false;
+  const sl::Rect r = sl::piece(n, railX(), height_);
+  gfx::fill(r.x, kTop + r.y, r.w, r.h, col::BG);
+  letter_ = sl::pieceFilled(letter_);
+  return true;
+}
+
+// The finger rests on the rail under the letter (it has asked for no other
+// place for scrubletter::kRestMs): the rows of that place are rendered into
+// their sprites, one a pass, not pushed. A finger that lifts from its rest
+// finds them there (and their covers, which the card worker may load a
+// little into the rest: letterWaits()); one that moves on left a few ms of
+// work.
+void ListView::letterPrepare(uint32_t nowMs) {
+  if (!pacer_.rested(nowMs, sl::kRestMs)) return;
+  const uint32_t n = layout_.itemCount();
+  const rowslots::Keep k = rowslots::shown(offset(), height_, n);
+  setKeep(k);
+  pacer_.settled();  // (the rows kept are this rest's: a lift's smear goes back to them, letterLoad())
+  cost_ = FrameCost{};
+  for (uint32_t item = k.first; item <= k.last && item < n; ++item) {
+    renderedSlot(item);
+    if (cost_.renders) return;  // (one a pass: the finger is read between two)
+  }
+}
+
+// The rows under a letter may be loaded now (their covers: the card worker
+// is not held, Ui::listHoldsCard()): the finger has lifted and the letter
+// waits for them, or it rests on the rail.
+bool ListView::letterWaits() const {
+  return src_ && sl::waits(letter_, scroll_.moving(), touch_.on == listframes::Touch::Rail,
+                           pacer_.rested(millis(), sl::kCoverRestMs));
+}
+
+// A pass after the lift, the letter still over the band (scrubletter::
+// lift() says what it does). First the place: a lift that follows a rest
+// by a move or two was the fingertip rolling as it left (a lift's smear),
+// and the list goes back to where it rested. The rows of that place that
+// aren't in their sprites yet are rendered, not pushed (their covers are
+// asked for by their render, and painted into the sprites as they come).
+// Rows that wait for nothing are shown at once: the letter gives the band
+// back and it is drawn whole in that pass, its rows together from their
+// sprites (a finger that rested before its lift has them a frame's push
+// after it). Else the letter waits for their load a little
+// (Rail::rowsLoading()), a spinner under the card after a moment, and then
+// gives the band back. `frameDue`: a frame may be drawn in this pass.
+// True: something was drawn.
+bool ListView::letterLoad(uint32_t nowMs, bool frameDue) {
+  if (!(letter_ & sl::kLoading) && sl::carded(letter_)) {
+    if (pacer_.smeared(nowMs, sl::kSmearMoves, sl::kSmearMs)) {
+      const int32_t maxOff = layout_.maxOffset(height_);
+      const int32_t rested = sl::restedOffset(keepFirst_, maxOff, kPitch);
+      if (sl::smearBack(offset(), rested, sl::smearReach(maxOff, height_ - kThumbH, kPitch))) {
+        scroll_.jumpTo(static_cast<float>(rested));
+        railKeyShown_ = railKey(listband::railRow(layout_, rested));
+      }
+    }
+    const uint32_t n = layout_.itemCount();
+    const rowslots::Keep k = rowslots::shown(offset(), height_, n);
+    setKeep(k);
+    cost_ = FrameCost{};
+    for (uint32_t item = k.first; item <= k.last && item < n; ++item) renderedSlot(item);
+  }
+  Rail* const rail = src_->rail();
+  sl::LiftIn in;
+  in.bits = letter_;
+  in.loading = rail && rail->rowsLoading();
+  in.frameDue = frameDue;
+  in.phase = (millis() / sl::kSpinMs) & 1;
+  const sl::LiftOut out = sl::lift(in);
+  switch (out.act) {
+    case sl::Lift::Hold: return false;
+    case sl::Lift::Drop:
+    case sl::Lift::Step:
+      letter_ = out.bits;
+      return false;
+    case sl::Lift::Reveal:
+      letter_ = out.bits;
+      drawFrame(offset());  // (the band is owed whole since the letter took it)
+      return true;
+    case sl::Lift::Begin:
+      while (letterClear()) {
+      }
+      letter_ = out.bits;
+      return false;
+    case sl::Lift::Spin: {
+      letter_ = out.bits;
+      M5Canvas* const panel = overlayPanel();
+      if (!panel || gfx::dark()) return false;
+      cost_ = FrameCost{};
+      cost_.kind = FrameCost::Kind::Piece;  // (no frame of the list's: the motion's report counts none)
+      drawSpinner(*panel, out.spin, src_->accent());
+      setPanelOwner(&kLetterOwner);
+      const sl::Rect r = sl::spinner(railX(), height_);
+      gfx::pushRect(*panel, kLineX, kSpinY, r.w, r.h, r.x, kTop + r.y);
+      return true;
+    }
+  }
+  return false;
 }
 
 // ---- frames ----
@@ -1169,6 +1421,7 @@ listframes::Pass ListView::pass(uint32_t nowMs, bool frameDue, bool wholeRows) c
   p.railSprite = rail_ != nullptr;
   p.railUp = railUp_;
   p.railOffset = railOffset_;
+  p.letter = letter_ & sl::kUp;
   p.dark = gfx::dark();
   p.hwScroll = vs_->active() && vs_->map().valid();
   p.scan = scan_ && scanOn_ && scan_->ready() && p.hwScroll && !p.dark;
@@ -1213,6 +1466,10 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
       cost_.kind = FrameCost::Kind::Rail;
       cost_.from = cost_.to = c.off;
       pushRail(c.off);
+      if (letter_ & sl::kUp) {
+        letterDraw();   // (the letter with the thumb, if it is another now)
+        letterClear();  // (the rows around the card: a piece after them)
+      }
       ++frames_;
       return true;
     case listframes::Frame::OnScan: return scanFrame(c.rows);
@@ -1238,6 +1495,27 @@ bool ListView::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
       if (stageStep()) return true;
       break;
     case listframes::Frame::None: break;
+  }
+  // A scrub's letter over the band.
+  if (letter_ & sl::kUp) {
+    // The finger gone: the rows' render, their load, the spinner, the band
+    // (letterLoad()).
+    if (touch_.on != listframes::Touch::Rail) return letterLoad(nowMs, frameDue);
+    // The finger on the rail, the thumb where it is. When a frame may be
+    // drawn: the card, or its letter if it is another now, and of the rows
+    // around the card a piece a pass. Then, where the finger rests, its
+    // rows are made ready.
+    if (frameDue) {
+      const bool letter = letterDraw();
+      const bool piece = letterClear();
+      if (letter || piece) {
+        cost_ = FrameCost{};
+        cost_.kind = FrameCost::Kind::Piece;  // (no frame of the clock's: the next pass may draw the next)
+        return true;
+      }
+    }
+    letterPrepare(nowMs);
+    return false;
   }
   // The edge at rest, or drawn again for a recount once its items are
   // (railOffset_ -1 with it up: 7.10, "the scrollbar at rest"). Under a
@@ -1333,7 +1611,9 @@ bool ListView::renderNeighbours() {
 
 void ListView::forgetHidden() {
   if (!src_ || !slots_ || drawnOffset_ < 0) return;
-  const rowslots::Items band = rowslots::inBand(drawnOffset_, height_);
+  // (Under a scrub's letter no row is on the glass, and drawnOffset_ is of
+  // before the scrub: every sprite goes, and is rendered again.)
+  const rowslots::Items band = (letter_ & sl::kUp) ? rowslots::Items{} : rowslots::inBand(drawnOffset_, height_);
   for (int i = 0; i < kSlots; ++i) {
     if (slots_[i].item < band.first || slots_[i].item > band.last) slots_[i].item = -1;
   }
@@ -1466,7 +1746,15 @@ struct ListView::TouchHost final : listtouch::Host {
     v.railKeyShown_ = -1;
     v.railUp_ = false;
     v.pacer_.begin(ms);
-    v.input_->noHold();
+    // Where the scrub's letter shows, the touch is a slider's:
+    // a drag after a moment's small move, or by resting, with no 12 px to
+    // cross first (the letter follows the finger and nothing moves until
+    // the lift). Else as it was: a drag past the slop, never a long press.
+    if (v.letterFits()) {
+      v.input_->slide();
+    } else {
+      v.input_->noHold();
+    }
   }
   void railLifted() override { v.railUp_ = false; }  // redrawn in the resting colours
   void scrub(uint32_t ms, int y) override { v.scrub(ms, y); }
@@ -1500,6 +1788,20 @@ struct ListView::TouchHost final : listtouch::Host {
 void ListView::onEvent(const InputEvent& e) {
   if (!src_) return;
   TouchHost host(*this);
+  // A scrub's letter has the band: the rows under it aren't on the
+  // glass, so a finger that lands on them presses nothing, its whole touch
+  // long. (On the rail: the scrub is on again.)
+  using T = InputEvent::Type;
+  // (A touch's first event: its Down, or the DragStart of a swipe up from
+  // the button strip, which has none and is never the rail's.)
+  const bool strip = e.type == T::DragStart && e.fromStrip;
+  if (e.type == T::Down || strip) letter_ = sl::touchBegins(letter_, host.onRail(e), strip);
+  if (letter_ & sl::kSwallow) {
+    if (e.type == T::Tap || e.type == T::Release || e.type == T::DragEnd || e.type == T::Cancel) {
+      letter_ = sl::touchEnds(letter_);
+    }
+    return;
+  }
   listtouch::onEvent(touch_, e, layout_, scroll_, host);
 }
 
