@@ -2075,7 +2075,9 @@ uint32_t Ui::idleMs(uint32_t nowMs) const {
   // Nothing to draw (or the glance's seconds): touches read every 20 ms.
   if (dark_ && started_ && !suspended_) return 20;
   if (!started_ || suspended_ || !page_ || !page_->animating()) return 5;
-  if (list_.bandUnderWay() && !modalUp()) return 1;  // a scrub's band: its next row at once
+  // A scrub's band: its next row at once. A scrub's letter: the thumb as
+  // the finger moves, the rows as soon as they may come.
+  if ((list_.bandUnderWay() || list_.letterUp()) && !modalUp()) return 1;
   return std::max<uint32_t>(1, std::min<uint32_t>(5, clock_.msUntilDue(nowMs)));
 }
 

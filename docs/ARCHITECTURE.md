@@ -419,7 +419,7 @@ The rules that keep it deadlock- and glitch-free:
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
 | speaker pump | 1 | 3 | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
 | M5.Speaker | 1 | 2 | mixes to 44.1 kHz mono (its input is always 44.1 kHz now); runs only while the amp is on |
-| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves or a finger is on its A-Z rail), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
+| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves or a finger is on its A-Z rail; but a scrub's letter whose finger rests, or has lifted, has its rows' covers loaded: `Ui::listHoldsCard()`), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
 | Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
 
 ### The loop's pass
@@ -3561,8 +3561,15 @@ layer is suspended).
   frame of the hardware scroll moves more than its 84-line step and becomes
   a full redraw. A touch that lands on the button strip (raw y >= 240) is
   the buttons' and makes no glass events, unless it is a swipe up from the
-  strip (below). **A finger that lands on a moving list takes hold of it**
-  (2026-11-27, `TouchRecognizer::grab()`, which `ListView` asks for at the
+  strip (below). **A finger on the A-Z rail is on a slider** (2026-11-29,
+  `TouchRecognizer::slide()`, which `ListView` asks for at the rail's Down
+  where a scrub's letter shows, below; test_touch_input): a drag once it
+  has been down 60 ms and moved more than 5 px, or at 120 ms wherever it
+  is, never a long press; sooner the 12 px hold, so a quick tap is a tap
+  with its smear. The owner's hand had waited 0.5 to 1.7 s there for the
+  rail's first response. **A finger that lands on a moving list takes hold
+  of it** (2026-11-27, `TouchRecognizer::grab()`, which `ListView` asks for
+  at the
   Down that stops a fling or a snap; test_touch_input): the owner saw a lag
   between a quick scroll up and a quick scroll down. That press can't be a
   tap on a row, yet it had to cross the tap's 12 px before it was a drag,
@@ -3838,7 +3845,10 @@ Queue, Dance and Output (with its Pair and About pages).
   panel that doesn't answer
   (`[ui] panel scan: not readable ...`) leaves the list on the clock, at 60
   frames a second (30 until 0.14.0); so do a scrub's frames and full
-  redraws, always. Another page's animation (Now Playing while a finger
+  redraws, always. (A frame drawn before the clock's deadline, a scrub's
+  thumb with a row of its band, leaves the cadence where it is:
+  `FrameClock::drawn()`; counted, each put the next deadline a period
+  further off.) Another page's animation (Now Playing while a finger
   scrubs its seek bar) stays at 30 a second on the clock. Everything is drawn into a PSRAM sprite and pushed in
   pieces of at most 40 lines, each under its own `LcdLock` (`ui/Gfx`).
   **A picture put in place goes whole** (`ui/PanelScan`'s `Whole`,
@@ -4249,11 +4259,74 @@ Queue, Dance and Output (with its Pair and About pages).
   bar jitter), so they are **hidden while the list moves** (their column
   cleared once, the rows pushed full width over it) and drawn again when it
   settles, or at once when a finger lands on the rail (x 280 to the edge).
-  A drag on it scrubs (a haptic tick per new letter); the touch has no hold
-  (`TouchRecognizer::noHold()`), so resting on it to read the letter and
-  then sliding still scrubs. **A scrub's every position is a jump** (the
-  band drawn whole: 35-50 ms, 80-100 with an MP3 playing), so under a
-  finger on the rail **the band is drawn a row a loop pass** (0.14.0,
+  A drag on it scrubs (a haptic tick per new letter). **A scrub's every
+  position is a jump** (the band drawn whole: 35-50 ms, 80-100 with an MP3
+  playing), so rows drawn under the finger trail it: the owner's first UI
+  issue of 2026-11-27 ("janky", worst on Albums and Artists of a large
+  library). **A scrub's letter takes the band instead** (2026-11-29; the
+  owner's idea: "make the letter take over the UI and once the user has
+  removed their finger, we show a spinner until the results are loaded").
+  Its rules are `lib/core/ScrubLetter` (host-tested: test_scrub_letter),
+  which `ListView::letterTake()` .. `letterLoad()` carry out:
+  - **From the finger's first move the rows are off the glass.** A card of
+    88 px in the list's accent comes up in the band's middle with the
+    letter the finger is at, and the rows around it are filled in four
+    pieces, one a pass (the band in one fill was 20 ms with no thumb and no
+    letter in it). The band is owed whole from then on, so nothing is
+    pushed in place under the letter (a cover that lands is painted into
+    its row's sprite and waits), and no row is drawn while the finger is on
+    the rail: the thumb alone follows it. The letter is the 22 px Title
+    glyph, drawn white on black on a line of the overlays' panel (its
+    coverage) and laid in at three times its size in the card's two
+    colours (`pixelzoom::tinted()`: one value a pixel through a table of 64
+    colours; a font of that size would be 40 KB of flash). A new letter
+    draws and pushes what it and the one before it inked, a third of the
+    card for most pairs; the panel keeps the last letter and its box in
+    five of its own pixels, the list having no byte for them.
+  - **Everything the letter puts on the glass is a pass's, when a frame
+    may be drawn** (`update()`'s `frameDue`: the frame clock's word and
+    the scroll governor's): the scrub's event only takes the band. So the
+    thumb follows the finger at a frame a refresh at the most, and the
+    governor's "fewer frames" or "none" when the decoder's buffer runs low
+    holds for the letter as for every frame of the list's.
+  - **Under a finger that rests, its rows are made ready.** Still for 40
+    ms (`ScrubPacer::rested()`), the rows of that place are rendered into
+    their sprites, one a pass, not pushed; still for 100 ms, the card
+    worker may load their covers (`ListView::letterWaits()`,
+    `Ui::listHoldsCard()`: the one case where a finger on the rail doesn't
+    hold it; the loop's own card writes go by `Ui::listMoving()` and wait
+    the letter out).
+  - **At the lift the rows come back together.** Rows that wait for
+    nothing are shown in that pass: the band whole, from their sprites,
+    24 ms after the lift of a finger that had paused. Else the letter
+    stays over them for their covers, 6 steps of 125 ms at the most, a
+    spinner under the card from the second step (a load of a step or less
+    shows none). A cover that failed or that nobody asked for isn't waited
+    for (`ThumbCache::asked()`, `Thumbs::coming()`). A touch that lands on
+    the rows meanwhile is nobody's, a swipe up from the button strip
+    included; one back on the rail scrubs on.
+  - **The touch is a slider's** (`TouchRecognizer::slide()`, asked for at
+    the rail's Down where the letter fits): a drag once it has been down 60
+    ms and moved more than 5 px, or at 120 ms wherever it is, the finger
+    then shown the letter under it; sooner the 12 px slop holds, so a
+    quick tap smears and still opens the jump grid. (12 px are two of the
+    rail's 27 letters: nothing followed a finger that set off slowly.)
+    **A press on the rail held 0.12 s or longer goes to its letter**: before,
+    a rest and a lift opened the grid however long the rest.
+  - **A lift's smear lands where the finger rested.** A fingertip rolls as
+    it leaves the glass and is read a little off for a sample or two; a
+    px of the rail is a dozen albums of a large library. When the lift
+    follows at most 2 changes of the finger's place, the last within 30
+    ms, after a rest whose rows were kept (`ScrubPacer::settled()`,
+    `smeared()`), and the lift's place is within 5 px of the rail from
+    there (`scrubletter::smearBack()`), the list goes back to the rested
+    place, whose rows are ready.
+  The letter needs room (a band of 148 lines) and the overlays' panel;
+  without them, or with console `uirl0` (to compare by hand; RAM only), the
+  scrub is as before it: the touch has no hold
+  (`TouchRecognizer::noHold()`), so resting on the rail to read the thumb's
+  letter and then sliding still scrubs, and under the finger **the band is
+  drawn a row a loop pass** (0.14.0,
   `ListView::bandStep()`: the row's render and push, 8-15 ms, then the
   loop's pass: the finger read, the thumb and its letter drawn where it is
   now, only the rail's rows the thumb left and takes; then the next row),
@@ -4271,7 +4344,54 @@ Queue, Dance and Output (with its Pair and About pages).
   0.14.0 a band was drawn in one go, 47 ms and 87 with the MP3, no touch
   read meanwhile, and the next waited for `ScrubPacer`'s 60 ms: 6.6 bands
   and 19 thumbs a second, 5.3 and 10 with the MP3. `uir0` still draws it
-  so.) A tap on it opens the jump
+  so.) **The thumb is drawn in every pass of a band where the finger
+  moved on** (`listband::thumbFirst()`, since 2026-11-29): it used to
+  wait for the frame clock, and about a fifth of a band's passes went
+  without it. MEASURED on the Core2 (the scripted finger down the Albums
+  rail of the 1,761-album library and back, twice each way, the two
+  rules on one build by a console switch since removed): in 1 s the
+  thumb 39 times a second before and 50 since, a band 53 ms for 55; with
+  an MP3 decoding 21 for 27, a band about 103 ms either way; in 3 s (the
+  finger a pixel every 20 ms) 37 for 42, and 23 for 29. The owner tried
+  the two by hand that day: the new one "feels better". What bounds the
+  thumb now is a row's pass, 13 ms with nothing playing and about 26
+  with an MP3 (the decoder is above the loop under a scrub); what bounds
+  the rows is the band itself, every scrub position on a long list
+  being a jump. **The letter, MEASURED on the Core2** (2026-11-29, the
+  same library, nothing playing unless said; the scripted finger down the
+  Albums rail in 1 s and back, and the owner's hand with the serial log
+  attached): no band while the finger is on the rail and the thumb 77-84
+  times a second (the rows under the finger: 13.5 bands a second, the
+  thumb 50); a new letter 2.2 ms to compose and 1.9 to push (10 ms in the
+  first cut, which mixed three channels over the whole box and pushed all
+  of it); the card on the glass 10 ms after the first move (31 with the
+  band filled first); the rows on the glass 24 ms after the lift of a
+  finger that had paused, one frame's push, and 86 ms after a flick (its
+  rows rendered in 13 ms, their covers, the frame). With an MP3 decoding
+  the thumb 45-53 times a second (27 with the rows under the finger), a
+  letter about 9.5 ms and 12-26 at the worst (the decoder is above the
+  loop under a scrub and cuts in), the rows 35-50 ms after a paused lift;
+  the audio ring's low point 1,416 ms and no underrun in any run, as
+  without the letter. The motor's tick at each letter costs nothing that
+  shows: the same scrubs with it left out drew the thumb in 1.20 ms for
+  1.23 and a letter with music in 9.4 ms for 9.7 (a FreeRTOS timer plays
+  it, off the loop). By the owner's hand: with the 12 px slop the first
+  response came 0.5 to 1.7 s after the finger landed (four scrubs), with
+  the slider's touch 0.12 s (six of six, by resting); half the lifts of a
+  hand that had paused came 9-18 ms after a last move (seven of
+  fourteen), and with the smear's rule one lift in six was put back (5
+  rows) and one that had moved 21 px was left where it went. Screens: the
+  letter after a scrub through many others is pixel for pixel a fresh
+  card, and the rows after a lift are a whole redraw's. The owner: "feels
+  a lot better", "good enough". NOT done: with music the loop stays below
+  the decoder under a scrub (the letter's worst case above); raising it
+  for the letter's short draws is an audio-side change, the owner's to
+  ask for. (A code read of the first cut found that a thumb drawn before
+  the frame clock's deadline pushed the deadline a period further each
+  time, `FrameClock::drawn()`: little at the scan's 10 ms period, seconds
+  without a frame after a scrub at the governor's 66. The thumb's rule
+  above did the same with a band's rows. A frame before its deadline now
+  leaves the cadence: test_ui_nav.) A tap on the rail opens the jump
   grid (above). A
   press that only touches the list (a tap) doesn't hide it. **A move is
   drawn in steps of at most 84 lines a frame** (the hardware scroll's

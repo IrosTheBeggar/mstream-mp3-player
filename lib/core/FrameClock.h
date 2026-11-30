@@ -23,8 +23,13 @@ public:
 
   // A frame may be drawn at `now`.
   bool due(uint32_t nowMs) const { return periodMs_ == 0 || static_cast<int32_t>(nowMs - nextMs_) >= 0; }
-  // One was drawn at `now` (call only when due()).
+  // One was drawn at `now`. One drawn before its deadline (a picture that
+  // doesn't go by the clock: a scrub's thumb with a row of its band) leaves
+  // the cadence where it is: counted, each would put the next deadline a
+  // period further off, and after a second of them nothing would be due
+  // for as long again.
   void drawn(uint32_t nowMs) {
+    if (!due(nowMs)) return;
     nextMs_ += periodMs_;
     if (static_cast<int32_t>(nowMs - nextMs_) >= 0) nextMs_ = nowMs + periodMs_;
   }

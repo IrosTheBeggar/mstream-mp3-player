@@ -90,6 +90,23 @@ public:
   // within kGrabSlopPx it is a Tap as ever (the list takes it for the stop it
   // was). The next touch has its slop and its hold again.
   void grab() { grabbed_ = true; }
+  // The touch in progress is on a slider whose letter follows the finger
+  // (the A-Z rail with its letter over the list: nothing moves until the
+  // lift, and nothing under the finger is tapped but the rail itself). It
+  // needn't cross slopPx to be a drag: 12 px are two of the rail's 27
+  // letters, and a hand that set off slowly waited 0.5 to 1.7 s there with
+  // nothing following it (measured on the Core2). Down kSlideAfterMs, it
+  // is a drag as soon as it has moved more than kSlideSlopPx; down
+  // kSlideHoldMs, wherever it is (a finger that rests on the rail is shown
+  // the letter under it). Sooner than kSlideAfterMs slopPx holds as ever: a
+  // tap smears, and stays a tap. Lifted before any of this, it is a Tap.
+  // Never a LongPress. The next touch has its slop and its hold again.
+  // (The times: that hand's taps were down some 50 ms, one in twelve 160;
+  // with 200 ms to rest, twelve of its fourteen scrubs began by resting.)
+  void slide() { slide_ = true; }
+  static constexpr int kSlideSlopPx = 5;
+  static constexpr uint32_t kSlideAfterMs = 60;
+  static constexpr uint32_t kSlideHoldMs = 120;
   // The touch in progress, which landed on the button strip, is a swipe up
   // from it (StripButtons' `scroll`): the next update, with the same
   // sample, makes it a drag from that point. Nothing for any other touch
@@ -118,6 +135,7 @@ private:
   State state_ = State::Idle;
   bool holdOff_ = false;  // noHold(): this touch never becomes a LongPress
   bool grabbed_ = false;  // grab(): this touch drags past kGrabSlopPx, and never becomes a LongPress
+  bool slide_ = false;    // slide(): this touch drags past kSlideSlopPx after a moment, or by resting
   bool handOver_ = false;  // fromStrip(): the next update starts the drag
   bool strip_ = false;     // this touch is a swipe from the strip (its events say so)
   bool scripted_ = false;  // this touch was the scripted finger's, in part at least (its events say so)

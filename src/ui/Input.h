@@ -104,6 +104,10 @@ public:
   // that stopped it): a drag as soon as it moves past a smear, never a long
   // press (TouchRecognizer::grab()).
   void grab() { glass_.grab(); }
+  // The touch in progress is on a slider whose letter follows the finger
+  // (the A-Z rail's, ListView): a drag after a moment's small move, or by
+  // resting (TouchRecognizer::slide()).
+  void slide() { glass_.slide(); }
   // What the last update() read of the panel: a finger on it (its first
   // touch point, or the scripted finger), where (corrected, as the
   // events'), and whether it is the scripted one. For what has to see the

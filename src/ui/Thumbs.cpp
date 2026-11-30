@@ -422,6 +422,10 @@ const uint16_t* Thumbs::get(uint32_t album, Size s) {
   return px;
 }
 
+bool Thumbs::coming(uint32_t album, Size s) const {
+  return ready_ && !lent_ && album != kNone && cache_.asked(album) && !cache_.has(album, s);
+}
+
 void Thumbs::dropUnshown(bool (*shown)(uint32_t album, void* ctx), void* ctx) {
   if (!ready_ || lent_) return;
   const uint32_t gone = cache_.keepWanted(shown, ctx);

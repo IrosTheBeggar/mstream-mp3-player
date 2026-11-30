@@ -370,17 +370,23 @@ void browseCommand(const char* a) {
 // (it flings the list).
 bool simulatedTouch(const char* a) {
   const char c = a[0];
-  if (c != 't' && c != 'h' && c != 's' && c != 'd' && c != 'p') return false;
+  if (c != 't' && c != 'h' && c != 's' && c != 'd' && c != 'p' && c != 'm') return false;
   int v[5] = {0, 0, 0, 0, 0};
   const int n = sscanf(a + 1, "%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4]);
   if ((c == 't' || c == 'h') && n >= 2) {
     input.simulate(v[0], v[1], v[0], v[1], c == 't' ? 60 : 800, 0, 0);
+  } else if (c == 'm' && n == 4 && v[3] > 0) {
+    // A finger that rests <ms> at (x, y0), is read at y1 for a sample as it
+    // leaves the glass (a fingertip rolls as it lifts), and is gone: a
+    // lift's smear, for the A-Z rail's rule about it (ScrubPacer::smeared()).
+    input.simulate(v[0], v[1], v[0], v[2], static_cast<uint32_t>(v[3]), 0, 12);
   } else if ((c == 's' || c == 'd') && n == 5 && v[4] > 0) {
     input.simulate(v[0], v[1], v[2], v[3], 30, static_cast<uint32_t>(v[4]), c == 'd' ? 150 : 0);
   } else if (c == 'p' && n == 2 && v[1] > 0) {
     input.simulate(v[0], 260, v[0], 260, static_cast<uint32_t>(v[1]), 0, 0);
   } else {
     Serial.println("[input] uit<x>,<y> tap, uih<x>,<y> long press, uis<x0>,<y0>,<x1>,<y1>,<ms> swipe, uid... drag, "
+                   "uim<x>,<y0>,<y1>,<ms> a rest of <ms> at y0 that leaves by y1 (a lift's smear), "
                    "uip<x>,<ms> a press on the button strip (y >= 240 is the strip in all of them)");
     return true;
   }

@@ -83,13 +83,22 @@ inline bool drawn(Band& b, const VScrollMap::Span& p) {
   return true;
 }
 
-// Before a band's row, the thumb where the finger is now: a frame is due,
-// the finger is on the rail, the rail is wanted and has a sprite, and it
-// isn't drawn for where the finger is (`railOffset`: the offset the rail on
-// the glass was drawn for).
-constexpr bool thumbFirst(bool frameDue, Touch touch, bool railSprite, bool railWanted, int32_t railOffset,
-                          int32_t finger) {
-  return frameDue && touch == Touch::Rail && railSprite && railWanted && railOffset != finger;
+// Before a band's row, the thumb where the finger is now: the finger is on
+// the rail, the rail is wanted and has a sprite, and it isn't drawn for
+// where the finger is (`railOffset`: the offset the rail on the glass was
+// drawn for). In every pass of the band, a frame due by the frame clock or
+// not: the thumb is the rows of the rail it left and takes, under a
+// millisecond of the bus, and it is what the finger holds. Until 2026-11-29
+// it waited for the frame clock, and about a fifth of a band's passes went
+// without it. MEASURED on the Core2 (a
+// scripted finger down the Albums rail of a 1,761-album library and back,
+// twice each way): in 1 s the thumb 39 times a second before and 50 since,
+// a band 53 ms for 55; with an MP3 decoding 21 for 27, a band about 103 ms
+// either way. In 3 s (the finger a pixel every 20 ms) 37 for 42, and 23
+// for 29. The owner's hand, that day, with the two side by side: "feels
+// better".
+constexpr bool thumbFirst(Touch touch, bool railSprite, bool railWanted, int32_t railOffset, int32_t finger) {
+  return touch == Touch::Rail && railSprite && railWanted && railOffset != finger;
 }
 
 // ---- the rail's letter ----

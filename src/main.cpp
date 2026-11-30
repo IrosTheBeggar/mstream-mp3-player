@@ -2956,7 +2956,7 @@ static void stepCard(uint32_t now, bool input) {
   if (!cardTasks) return;
   ScanScheduler::In in;
   in.nowMs = now;
-  in.listMoving = userInterface && userInterface->listMoving();
+  in.listMoving = userInterface && userInterface->listHoldsCard();
   // A list moving counts as input too: the walk, the scan and a compaction
   // then wait ScanScheduler::Config::inputQuietMs after a fling comes to
   // rest, so a listener flicking through a long list doesn't get a slice

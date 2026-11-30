@@ -95,6 +95,10 @@ struct Pass {
   bool pacerDue = false;    // ... and its band is due
   bool railSprite = false;  // the rail's sprite exists
   bool railUp = false;      // it is on the glass
+  // A scrub's letter has the band (lib/core ScrubLetter): the rows aren't
+  // on the glass, and none is drawn until the list gives the band back
+  // after the finger's lift.
+  bool letter = false;
   int32_t railOffset = -1;  // ... drawn for this offset (-1: owed again)
   // The panel.
   bool scan = false;      // the panel's scan can be followed (the rail aside)
@@ -154,6 +158,16 @@ inline Choice choose(const Pass& p) {
   const bool catchingUp = stepped && c.off != p.at;
   c.railWanted = p.edge && (p.touch == Touch::Rail || (!mov && !catchingUp));
   c.hideRail = !c.railWanted && p.railUp;
+  if (p.letter) {
+    // The letter's: under the finger the thumb alone follows it, at the
+    // frame clock's word (a frame a refresh at the most; fewer or none as
+    // the scroll governor says, for the audio's sake); after the lift
+    // nothing, the band owed whole.
+    c.off = p.at;
+    c.owed = true;
+    c.frame = p.frameDue && p.touch == Touch::Rail && p.railSprite && p.railOffset != p.at ? Frame::Rail : Frame::None;
+    return c;
+  }
   if (p.bandActive) {
     c.frame = Frame::BandRow;
     return c;
