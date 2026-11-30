@@ -6,7 +6,9 @@
 // Host). A list of the test's own stands for ListView: the real layout and
 // the real scroll, a source that says what each row is, and a record of
 // what the rules had it do. Each rule by itself, then every one of them
-// against the code as it was in ListView, on random lists and touches.
+// against the code as it was in ListView, on random lists and touches (but
+// the A-Z rail's, which have changed since: its three buttons are held to
+// what must be true of them after any touch).
 // Run: pio test -e native -f test_list_touch
 #include <unity.h>
 
@@ -19,6 +21,7 @@
 #include "InputEvent.h"
 #include "KineticScroll.h"
 #include "ListLayout.h"
+#include "ListRail.h"
 #include "ListTouch.h"
 
 void setUp() {}
@@ -45,6 +48,12 @@ struct Fake : listtouch::Host {
   std::vector<std::string> did;
   // The list.
   bool rail = false;       // its edge is the A-Z rail
+  // The touch the rules keep, for what the glass shows of the rail: which
+  // of its buttons was last drawn pressed (railLook() draws a button as
+  // the touch has it at that moment).
+  const State* touch = nullptr;
+  bool drawnDown[listrail::kButtons] = {false, false, false};
+  int pagedOffEnd = 0;     // pages asked of an arrow with no list its way
   int width = 320;         // its rows' width beside the edge
   bool behind = false;     // the frame is behind the scroll
   bool sprites = true;
@@ -65,6 +74,7 @@ struct Fake : listtouch::Host {
   }
 
   int32_t offset() const { return static_cast<int32_t>(std::lround(scroll.offset())); }
+  int32_t maxOffset() const { return static_cast<int32_t>(std::lround(scroll.maxOffset())); }
   void say(const char* what) { did.emplace_back(what); }
   void say(const char* what, long a) {
     char t[48];
@@ -90,6 +100,10 @@ struct Fake : listtouch::Host {
     return true;
   }
   bool onRail(const InputEvent& e) override { return rail && e.inRightEdgeZone(kRailHitX); }
+  int railButton(const InputEvent& e) override {
+    const int b = listrail::buttonAt(e.y - kTop, kBand);
+    return listrail::acts(b, offset(), maxOffset(), jumpGrid) ? b : -1;
+  }
   int32_t itemUnder(const InputEvent& e) override { return behind ? -1 : layout.itemAt(offset() + e.y - kTop); }
   int rowsWidth() override { return width; }
   bool topBarIsRow() override { return barIsRow; }
@@ -107,9 +121,19 @@ struct Fake : listtouch::Host {
   void tapTick() override { say("tick"); }
   void holdTick() override { say("holdTick"); }
   void grab() override { say("grab"); }
-  void railDown(uint32_t) override { say("railDown"); }
-  void railLifted() override { say("railLifted"); }
-  void scrub(uint32_t, int y) override { say("scrub", y); }
+  void railLook(int button) override {
+    say("railLook", button);
+    if (touch && button >= 0 && button < listrail::kButtons) {
+      drawnDown[button] = touch->on == Touch::Rail && touch->pressedButton == button;
+    }
+  }
+  bool railPage(int dir) override {
+    say("railPage", dir);
+    if (!listrail::acts(listrail::arrowOf(dir), offset(), maxOffset(), true)) ++pagedOffEnd;
+    const int32_t to = listrail::page(offset(), dir, maxOffset(), kBand, ListLayout::kPitch);
+    scroll.jumpTo(static_cast<float>(to));
+    return listrail::acts(listrail::arrowOf(dir), to, maxOffset(), true);
+  }
   void forgetItem(int32_t item) override {
     say("forget", item);
     if (item == 0) leadRendered = false;
@@ -444,59 +468,206 @@ void test_a_long_press() {
   TEST_ASSERT_FALSE(f.scroll.moving());
 }
 
-// The A-Z rail: a Down in its zone is the rail's (it stops a moving list on
-// a row), a drag scrubs, a tap opens the jump grid; where the edge is not a
-// rail the same Down is a row's.
+// The A-Z rail's three buttons (lib/core ListRail), beside a list standing
+// still: a Down in its column presses the button under it, a tap on an
+// arrow takes the list a page its way, one on the letters opens the jump
+// grid; where the edge is not a rail the same Down is a row's.
 void test_the_rail() {
+  const int kUpY = kTop + 20, kLettersY = kTop + 84, kDownY = kTop + 140;
   Fake f(200, false, false);
   f.rail = true;
   f.width = 284;
   State s;
-  on(f, s, ev(T::Down, 300, rowY(1), 10));
+  f.scroll.jumpTo(40.0f * ListLayout::kPitch);  // (in the middle: both arrows have list their way)
+  // The down arrow: pressed, and its tap is a page down.
+  on(f, s, ev(T::Down, 300, kDownY, 10));
   TEST_ASSERT_TRUE(s.on == Touch::Rail);
   TEST_ASSERT_EQUAL_INT32(-1, s.pressedItem);
-  EXPECT(f, "railDown");
-  on(f, s, ev(T::DragStart, 300, rowY(2), 40));
-  on(f, s, ev(T::DragMove, 300, rowY(3), 60));
-  EXPECT(f, "scrub 177", "scrub 219");
-  on(f, s, ev(T::DragEnd, 300, rowY(3), 80));
+  TEST_ASSERT_EQUAL_INT(listrail::kDown, s.pressedButton);
+  EXPECT(f, "railLook 2");
+  on(f, s, ev(T::Tap, 300, kDownY, 90));
   TEST_ASSERT_TRUE(s.on == Touch::None);
-  EXPECT(f, "railLifted");
-  // A tap: the tick, the rail at rest, the grid.
-  on(f, s, ev(T::Down, 300, rowY(1), 100));
-  on(f, s, ev(T::Tap, 300, rowY(1), 150));
-  TEST_ASSERT_TRUE(s.on == Touch::None);
-  EXPECT(f, "railDown", "tick", "railLifted", "railTap");
-  // ... with nowhere to go: the rail at rest, no tick.
-  f.jumpGrid = false;
-  on(f, s, ev(T::Down, 300, rowY(1), 200));
-  on(f, s, ev(T::Tap, 300, rowY(1), 250));
-  EXPECT(f, "railDown", "railLifted");
-  // It stops a moving list where it is, and the list settles on a row.
-  f.scroll.fling(300, 1500.0f);
-  f.scroll.update(400);
-  on(f, s, ev(T::Down, 300, rowY(1), 400));
-  TEST_ASSERT_TRUE(f.scroll.phase() != KineticScroll::Phase::Flinging);
-  EXPECT(f, "railDown");
-  on(f, s, ev(T::Cancel, 300, rowY(1), 450));
-  EXPECT(f, "railLifted");
-  f.scroll.jumpTo(0.0f);  // (at rest again, at the list's head)
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
   TEST_ASSERT_FALSE(f.scroll.moving());
-  // A reading clamped at the screen's edge is in the zone.
-  on(f, s, atEdge(ev(T::Down, 0, rowY(1), 500)));
+  TEST_ASSERT_EQUAL_INT32(44 * ListLayout::kPitch, f.offset());
+  EXPECT(f, "railLook 2", "tick", "railPage 1");
+  // The up arrow: a page back.
+  on(f, s, ev(T::Down, 300, kUpY, 200));
+  TEST_ASSERT_EQUAL_INT(listrail::kUp, s.pressedButton);
+  on(f, s, ev(T::Tap, 300, kUpY, 260));
+  TEST_ASSERT_EQUAL_INT32(40 * ListLayout::kPitch, f.offset());
+  EXPECT(f, "railLook 0", "railLook 0", "tick", "railPage -1");
+  // The letters: the jump grid, the list where it was under it.
+  on(f, s, ev(T::Down, 300, kLettersY, 300));
+  TEST_ASSERT_EQUAL_INT(listrail::kLetters, s.pressedButton);
+  on(f, s, ev(T::Tap, 300, kLettersY, 360));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(f.scroll.moving());
+  TEST_ASSERT_EQUAL_INT32(40 * ListLayout::kPitch, f.offset());
+  EXPECT(f, "railLook 1", "railLook 1", "tick", "railTap");
+  // ... with no grid to open: no press, no tick. The touch is still the
+  // rail's, to its lift.
+  f.jumpGrid = false;
+  on(f, s, ev(T::Down, 300, kLettersY, 400));
   TEST_ASSERT_TRUE(s.on == Touch::Rail);
-  on(f, s, ev(T::Release, 300, rowY(1), 550));
-  f.did.clear();
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  on(f, s, ev(T::Tap, 300, kLettersY, 460));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(f.scroll.moving());
+  EXPECT_NOTHING(f);
+  f.jumpGrid = true;
+  // At the list's head the up arrow has nothing to do: the same.
+  f.scroll.jumpTo(0.0f);
+  on(f, s, ev(T::Down, 300, kUpY, 500));
+  TEST_ASSERT_TRUE(s.on == Touch::Rail);
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  on(f, s, ev(T::Tap, 300, kUpY, 560));
+  TEST_ASSERT_EQUAL_INT32(0, f.offset());
+  EXPECT_NOTHING(f);
+  // A reading clamped at the screen's edge is in the column. The touch
+  // dropped: the button lets go, nothing done.
+  on(f, s, atEdge(ev(T::Down, 0, kDownY, 600)));
+  TEST_ASSERT_TRUE(s.on == Touch::Rail);
+  TEST_ASSERT_EQUAL_INT(listrail::kDown, s.pressedButton);
+  on(f, s, ev(T::Cancel, 300, kDownY, 650));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  TEST_ASSERT_FALSE(f.scroll.moving());
+  TEST_ASSERT_EQUAL_INT32(0, f.offset());
+  EXPECT(f, "railLook 2", "railLook 2");
   // Left of it: a row.
-  on(f, s, ev(T::Down, 279, rowY(1), 600));
+  on(f, s, ev(T::Down, 279, rowY(1), 700));
   TEST_ASSERT_TRUE(s.on == Touch::List);
-  on(f, s, ev(T::Cancel, 279, rowY(1), 650));
+  on(f, s, ev(T::Cancel, 279, rowY(1), 750));
   f.did.clear();
   // No rail (a scroll bar, or nothing): the same place is a row's.
   f.rail = false;
-  on(f, s, ev(T::Down, 300, rowY(1), 700));
+  on(f, s, ev(T::Down, 300, rowY(1), 800));
   TEST_ASSERT_TRUE(s.on == Touch::List);
   EXPECT(f, "forget 1", "push 1");
+}
+
+// A drag that starts on the rail is the list's: the button lets go and the
+// list moves with the finger, as from a row. And beside a list that moves
+// the rail is off the glass: a Down in its column catches the list, and its
+// tap is the stop it was, no button's.
+void test_a_drag_from_the_rail() {
+  const int kDownY = kTop + 140;
+  Fake f(200, false, false);
+  f.rail = true;
+  f.width = 284;
+  State s;
+  const int32_t from = 40 * ListLayout::kPitch;
+  f.scroll.jumpTo(static_cast<float>(from));
+  on(f, s, ev(T::Down, 300, kDownY, 10));
+  EXPECT(f, "railLook 2");
+  on(f, s, ev(T::DragStart, 300, kDownY - 14, 40));
+  TEST_ASSERT_TRUE(s.on == Touch::List);
+  TEST_ASSERT_TRUE(s.dragged);
+  TEST_ASSERT_FALSE(s.grabbed);
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  TEST_ASSERT_EQUAL_INT32(from + 14, f.offset());
+  EXPECT(f, "railLook 2");
+  on(f, s, ev(T::DragMove, 300, kDownY - 40, 60));
+  TEST_ASSERT_EQUAL_INT32(from + 40, f.offset());
+  EXPECT_NOTHING(f);
+  InputEvent end = ev(T::DragEnd, 300, kDownY - 60, 80);
+  end.vy = -900.0f;
+  on(f, s, end);
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_TRUE(f.scroll.phase() == KineticScroll::Phase::Flinging);
+  EXPECT_NOTHING(f);
+  // The list flings on: a finger in the rail's column catches it.
+  f.scroll.update(100);
+  TEST_ASSERT_TRUE(f.scroll.moving());
+  on(f, s, ev(T::Down, 300, kDownY, 100));
+  TEST_ASSERT_TRUE(s.on == Touch::List);
+  TEST_ASSERT_TRUE(s.grabbed);
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  EXPECT(f, "grab");
+  on(f, s, ev(T::Tap, 300, kDownY, 160));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  EXPECT_NOTHING(f);
+}
+
+// An arrow held pages on: the double tick and a page at the hold, a tick
+// and a page at each repeat (the list's pass asks when one is due), and at
+// the list's end the arrow lets go. The lift after it is no tap. A finger
+// that slides off after a hold's pages moves nothing; the letters' button
+// has no hold.
+void test_an_arrow_held() {
+  const int kLettersY = kTop + 84, kDownY = kTop + 140;
+  Fake f(200, false, false);
+  f.rail = true;
+  f.width = 284;
+  State s;
+  const int32_t max = f.maxOffset();
+  f.scroll.jumpTo(static_cast<float>(max - 9 * ListLayout::kPitch));  // (two pages and a row from the end)
+  on(f, s, ev(T::Down, 300, kDownY, 10));
+  EXPECT(f, "railLook 2");
+  listtouch::repeat(s, f);  // (not held yet: nothing repeats)
+  EXPECT_NOTHING(f);
+  on(f, s, ev(T::LongPress, 300, kDownY, 510));
+  TEST_ASSERT_TRUE(s.on == Touch::Rail);
+  TEST_ASSERT_TRUE(s.paging);
+  TEST_ASSERT_EQUAL_INT(listrail::kDown, s.pressedButton);
+  TEST_ASSERT_EQUAL_INT32(max - 5 * ListLayout::kPitch, f.offset());
+  EXPECT(f, "holdTick", "railPage 1");
+  listtouch::repeat(s, f);
+  TEST_ASSERT_TRUE(s.paging);
+  TEST_ASSERT_EQUAL_INT32(max - ListLayout::kPitch, f.offset());
+  EXPECT(f, "tick", "railPage 1");
+  // The last page reaches the end: the arrow lets go.
+  listtouch::repeat(s, f);
+  TEST_ASSERT_FALSE(s.paging);
+  TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
+  TEST_ASSERT_TRUE(s.on == Touch::Rail);
+  TEST_ASSERT_EQUAL_INT32(max, f.offset());
+  EXPECT(f, "tick", "railPage 1", "railLook 2");
+  listtouch::repeat(s, f);
+  EXPECT_NOTHING(f);
+  on(f, s, ev(T::Release, 300, kDownY, 1500));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(f.scroll.moving());
+  TEST_ASSERT_EQUAL_INT32(max, f.offset());
+  EXPECT_NOTHING(f);
+  // Lifted in the middle of its pages: the button lets go, the list stays.
+  f.scroll.jumpTo(static_cast<float>(40 * ListLayout::kPitch));
+  on(f, s, ev(T::Down, 300, kDownY, 2000));
+  on(f, s, ev(T::LongPress, 300, kDownY, 2500));
+  TEST_ASSERT_TRUE(s.paging);
+  on(f, s, ev(T::Release, 300, kDownY, 2600));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(s.paging);
+  TEST_ASSERT_EQUAL_INT32(44 * ListLayout::kPitch, f.offset());
+  EXPECT(f, "railLook 2", "holdTick", "railPage 1", "railLook 2");
+  listtouch::repeat(s, f);
+  EXPECT_NOTHING(f);
+  // Slid off after a page: the button lets go, and the list is not dragged
+  // from where the hold took it.
+  on(f, s, ev(T::Down, 300, kDownY, 3000));
+  on(f, s, ev(T::LongPress, 300, kDownY, 3500));
+  f.did.clear();
+  on(f, s, ev(T::DragStart, 300, kDownY - 20, 3600));
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(s.paging);
+  EXPECT(f, "railLook 2");
+  on(f, s, ev(T::DragMove, 300, kDownY - 60, 3620));
+  on(f, s, ev(T::DragEnd, 300, kDownY - 60, 3640));
+  TEST_ASSERT_EQUAL_INT32(48 * ListLayout::kPitch, f.offset());
+  TEST_ASSERT_FALSE(f.scroll.moving());
+  EXPECT_NOTHING(f);
+  // The letters' button has no hold: it stays pressed, and the lift (the
+  // Ui makes it a slow tap) opens the grid.
+  on(f, s, ev(T::Down, 300, kLettersY, 4000));
+  on(f, s, ev(T::LongPress, 300, kLettersY, 4500));
+  TEST_ASSERT_FALSE(s.paging);
+  TEST_ASSERT_EQUAL_INT(listrail::kLetters, s.pressedButton);
+  EXPECT(f, "railLook 1");
+  listtouch::repeat(s, f);
+  EXPECT_NOTHING(f);
+  on(f, s, ev(T::Tap, 300, kLettersY, 4700));
+  EXPECT(f, "railLook 1", "tick", "railTap");
 }
 
 // A swipe up from the button strip: a drag of the list from where it came
@@ -595,6 +766,7 @@ void test_the_pressed_look() {
 void test_a_list_goes_onto_a_page() {
   State s;
   s.on = Touch::Rail;
+  s.paging = true;
   s.grabbed = true;
   s.dragged = true;
   s.pressedItem = 4;
@@ -604,6 +776,7 @@ void test_a_list_goes_onto_a_page() {
   s.emptyPressed = 1;
   listtouch::attached(s);
   TEST_ASSERT_TRUE(s.on == Touch::None);
+  TEST_ASSERT_FALSE(s.paging);
   TEST_ASSERT_FALSE(s.grabbed);
   TEST_ASSERT_EQUAL_INT32(-1, s.pressedItem);
   TEST_ASSERT_EQUAL_INT(-1, s.pressedButton);
@@ -662,6 +835,16 @@ void test_a_recount_under_a_finger() {
   TEST_ASSERT_EQUAL_INT32(3, s.pressedItem);
   TEST_ASSERT_EQUAL_INT(1, s.pressedButton);
   TEST_ASSERT_EQUAL_INT32(-1, s.downItem);
+  // A finger on the rail: its button lets go and its pages stop; the touch
+  // is the rail's still, to its lift.
+  State r;
+  r.on = Touch::Rail;
+  r.pressedButton = listrail::kDown;
+  r.paging = true;
+  listtouch::recounted(r, from, to, 0, true);
+  TEST_ASSERT_TRUE(r.on == Touch::Rail);
+  TEST_ASSERT_EQUAL_INT(-1, r.pressedButton);
+  TEST_ASSERT_FALSE(r.paging);
 }
 
 namespace {
@@ -672,7 +855,10 @@ namespace {
 // stood before the rules moved to lib/core (main at 2b70f4d), line for line,
 // over the same list: its members under their old names, and where the code
 // reached for the glass, the scroll's map, the input layer or the source,
-// the same call on the Fake. To hold the move to what it was.
+// the same call on the Fake. To hold the move to what it was. (But for the
+// A-Z rail: its rules have changed since, the thumb to drag gone for three
+// buttons, and its branches are out of this copy. The lists it is run on
+// have no rail.)
 struct Old {
   enum class TouchOn : uint8_t { None, List, Rail };
   Fake& f;
@@ -790,15 +976,6 @@ struct Old {
       return;
     }
     if (e.type == T::Down) {
-      if (f.onRail(e)) {
-        touchOn_ = TouchOn::Rail;
-        f.railDown(e.ms);
-        if (f.scroll.moving()) {
-          f.scroll.press(e.ms, e.y);
-          f.scroll.release(e.ms, 0.0f);
-        }
-        return;
-      }
       const bool wasMoving = f.scroll.moving();
       touchOn_ = TouchOn::List;
       dragged_ = wasMoving;
@@ -822,21 +999,6 @@ struct Old {
       return;
     }
     const bool ends = e.type == T::Tap || e.type == T::Release || e.type == T::DragEnd || e.type == T::Cancel;
-    if (touchOn_ == TouchOn::Rail) {
-      if (e.type == T::DragStart || e.type == T::DragMove) f.scrub(e.ms, e.y);
-      if (e.type == T::Tap && f.railTaps()) {
-        f.tapTick();
-        touchOn_ = TouchOn::None;
-        f.railLifted();
-        f.railTap();
-        return;
-      }
-      if (ends) {
-        touchOn_ = TouchOn::None;
-        f.railLifted();
-      }
-      return;
-    }
     if (touchOn_ != TouchOn::List) return;
     switch (e.type) {
       case T::DragStart:
@@ -927,7 +1089,8 @@ void test_as_it_was_in_the_list() {
       set(a, v);
       set(b, v);
     };
-    both([](Fake& f, int v) { f.rail = v != 0; f.width = v ? 284 : 320; }, r.one(2));
+    // (No rail: see Old. Its rows' width beside one, still.)
+    both([](Fake& f, int v) { f.width = v ? 284 : 320; }, r.one(2));
     both([](Fake& f, int v) { f.hasEmpty = v != 0; }, r.one(2));
     both([](Fake& f, int v) { f.barIsRow = v != 0; }, r.one(3));
     both([](Fake& f, int v) { f.barButtons = v; }, r.below(4));
@@ -996,6 +1159,98 @@ void test_as_it_was_in_the_list() {
   TEST_ASSERT_TRUE(acts > 20000);
 }
 
+// The rail's buttons under any touch: 300 lists, 400 events each. Two in
+// three are what a finger would do next (a landing, mostly in the rail's
+// column; a tap, a hold, a lift, a slide off), the third any event at all;
+// an arrow's repeats are asked at any moment, the list is flung between
+// touches, its rows recounted under the finger. After every one of them: no
+// button is left drawn pressed without a finger on it, no page is asked of
+// an arrow with no list its way, the pages stop with the touch, and a touch
+// that is over has let the scroll go.
+void test_the_rail_under_any_touch() {
+  long events = 0, pages = 0, grids = 0, drags = 0;
+  for (uint32_t seed = 1; seed <= 300; ++seed) {
+    Rng r{seed * 2246822519u};
+    const uint32_t rows = static_cast<uint32_t>(31 + r.below(r.one(3) ? 12 : 400));
+    Fake f(rows, r.one(3), r.one(4));
+    f.rail = true;
+    f.width = 284;
+    State s;
+    f.touch = &s;
+    f.scroll.jumpTo(static_cast<float>(r.below(f.maxOffset() / ListLayout::kPitch + 1) * ListLayout::kPitch));
+    uint32_t ms = 0;
+    for (int n = 0; n < 400; ++n) {
+      ms += static_cast<uint32_t>(1 + r.below(40));
+      if (r.one(9)) f.jumpGrid = !r.one(4);
+      if (r.one(9)) f.behind = r.one(3);
+      // (Flung only with no finger on it: nothing flings a list under one.)
+      if (s.on == Touch::None && r.one(40)) f.scroll.fling(ms, static_cast<float>(r.below(3000) - 1500));
+      f.scroll.update(ms);
+      const Touch was = s.on;
+      if (r.one(25)) {
+        // The rows changed under the page (the same rows here: what the
+        // touch keeps of its press is the rule's).
+        listtouch::recounted(s, f.layout, f.layout, 0, r.one(2));
+        if (s.on == Touch::Rail) {
+          for (int b = 0; b < listrail::kButtons; ++b) f.drawnDown[b] = false;  // (the list draws the rail again)
+        }
+      } else if (s.paging ? r.one(2) : r.one(8)) {
+        listtouch::repeat(s, f);
+      } else {
+        static const T kinds[] = {T::Down, T::Down, T::Tap, T::Tap, T::LongPress, T::LongPress, T::Release,
+                                  T::DragStart, T::DragMove, T::DragMove, T::DragEnd, T::Fling, T::Cancel, T::None};
+        static const T onRail[] = {T::Tap, T::Tap, T::Tap, T::LongPress, T::LongPress, T::Release, T::Cancel, T::DragStart};
+        static const T onList[] = {T::DragMove, T::DragMove, T::DragEnd, T::Tap, T::Release};
+        const T type = r.one(3)                 ? kinds[r.below(14)]
+                       : s.on == Touch::None ? T::Down
+                       : s.on == Touch::Rail ? onRail[r.below(8)]
+                                             : onList[r.below(5)];
+        // (Two thirds of them in the rail's column.)
+        InputEvent e = ev(type, r.one(3) ? r.below(280) : 280 + r.below(40), kTop + r.below(kBand), ms);
+        if (r.one(7)) e = atEdge(e);
+        if (e.type == T::DragStart && r.one(6)) e.fromStrip = true;
+        e.vy = static_cast<float>(r.below(4000) - 2000);
+        on(f, s, e);
+      }
+      ++events;
+      for (const std::string& t : f.did) {
+        if (t.rfind("railPage", 0) == 0) ++pages;
+        if (t == "railTap") ++grids;
+      }
+      if (was == Touch::Rail && s.on == Touch::List && s.dragged) ++drags;  // (a drag from the rail: the list's)
+      f.did.clear();
+      char where[64];
+      snprintf(where, sizeof(where), "seed %lu, step %d", static_cast<unsigned long>(seed), n);
+      // No button drawn pressed but the one the touch has pressed.
+      for (int b = 0; b < listrail::kButtons; ++b) {
+        if (f.drawnDown[b]) TEST_ASSERT_TRUE_MESSAGE(s.on == Touch::Rail && s.pressedButton == b, where);
+      }
+      // A page only where there is list that way.
+      TEST_ASSERT_EQUAL_INT_MESSAGE(0, f.pagedOffEnd, where);
+      // The pages are a held arrow's.
+      if (s.paging) {
+        TEST_ASSERT_TRUE_MESSAGE(s.on == Touch::Rail && listrail::dirOf(s.pressedButton) != 0, where);
+      }
+      // A touch that is over has let the scroll go.
+      if (s.on == Touch::None) {
+        TEST_ASSERT_TRUE_MESSAGE(f.scroll.phase() != KineticScroll::Phase::Dragging, where);
+      }
+      // The rail's press is no item's.
+      if (s.on == Touch::Rail) TEST_ASSERT_EQUAL_INT32_MESSAGE(-1, s.pressedItem, where);
+      // The list is where a list can be.
+      TEST_ASSERT_TRUE_MESSAGE(f.offset() >= 0 && f.offset() <= f.maxOffset(), where);
+    }
+  }
+  char line[140];
+  snprintf(line, sizeof(line), "%ld events on 300 lists: %ld pages, the grid opened %ld times, %ld drags from the rail",
+           events, pages, grids, drags);
+  TEST_MESSAGE(line);
+  // (The rail was used: the test is not of idle lists.)
+  TEST_ASSERT_TRUE(pages > 1000);
+  TEST_ASSERT_TRUE(grids > 200);
+  TEST_ASSERT_TRUE(drags > 500);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_a_tap_on_a_row);
@@ -1007,6 +1262,8 @@ int main(int, char**) {
   RUN_TEST(test_a_drag);
   RUN_TEST(test_a_long_press);
   RUN_TEST(test_the_rail);
+  RUN_TEST(test_a_drag_from_the_rail);
+  RUN_TEST(test_an_arrow_held);
   RUN_TEST(test_a_swipe_from_the_strip);
   RUN_TEST(test_the_empty_states_buttons);
   RUN_TEST(test_a_tap_while_selecting);
@@ -1014,5 +1271,6 @@ int main(int, char**) {
   RUN_TEST(test_a_list_goes_onto_a_page);
   RUN_TEST(test_a_recount_under_a_finger);
   RUN_TEST(test_as_it_was_in_the_list);
+  RUN_TEST(test_the_rail_under_any_touch);
   return UNITY_END();
 }

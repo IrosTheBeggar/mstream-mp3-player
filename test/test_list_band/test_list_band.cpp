@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// Host tests for a list's band drawn a row a pass and the A-Z rail's letter
-// under a scrub (lib/core ListBand), and for what a recount owes the glass
-// and in what order it is paid (lib/core ListStage): the rules
-// ui/ListView's startBand(), bandStep(), scrub(), recountStaged() and
-// stageStep() had. Each rule by itself, over the real hardware scroll's map
-// and the real layout; then each against the code as it was in ListView.
+// Host tests for a list's band drawn a row a pass (lib/core ListBand), and
+// for what a recount owes the glass and in what order it is paid (lib/core
+// ListStage): the rules ui/ListView's startBand(), bandStep(),
+// recountStaged() and stageStep() had. Each rule by itself, over the real
+// hardware scroll's map and the real layout; then each against the code as
+// it was in ListView.
 // Run: pio test -e native -f test_list_band
 #include <unity.h>
 
@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "ListBand.h"
-#include "ListFrames.h"
 #include "ListLayout.h"
 #include "ListStage.h"
 #include "VScrollMap.h"
@@ -27,7 +26,6 @@ void tearDown() {}
 namespace {
 
 using listband::Band;
-using listframes::Touch;
 using liststage::Owed;
 using liststage::What;
 
@@ -142,65 +140,6 @@ void test_a_band_across_the_wrap() {
   }
   TEST_ASSERT_TRUE(wrapped);   // (the test met a band in two spans ...
   TEST_ASSERT_TRUE(splitRow);  //  ... and a row cut by the wrap)
-}
-
-// The thumb before a band's row: the finger on the rail, the rail wanted
-// and with a sprite, and not drawn for where the finger is. In every pass,
-// whatever the frame clock says (the rule takes no frame's word since
-// 2026-11-29: a thumb the finger left waits for no clock).
-void test_the_thumb_before_a_row() {
-  TEST_ASSERT_TRUE(listband::thumbFirst(Touch::Rail, true, true, 420, 840));
-  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::List, true, true, 420, 840));   // a recount's band
-  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::None, true, true, 420, 840));
-  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, false, true, 420, 840));  // no rail's sprite
-  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, true, false, 420, 840));  // the rail not wanted
-  TEST_ASSERT_FALSE(listband::thumbFirst(Touch::Rail, true, true, 840, 840));   // drawn where the finger is
-  TEST_ASSERT_TRUE(listband::thumbFirst(Touch::Rail, true, true, -1, 0));       // (not up yet)
-  // A band of a scrub: every pass in which the finger has moved on draws the
-  // thumb (about a fifth of them went without it while it waited for the
-  // frame clock: measured on the device).
-  int thumbs = 0;
-  int32_t rail = 0;
-  for (int pass = 0; pass < 40; ++pass) {
-    const int32_t finger = 1000 + pass * 126;  // (three rows of an album list a pass)
-    if (listband::thumbFirst(Touch::Rail, true, true, rail, finger)) {
-      rail = finger;
-      ++thumbs;
-    }
-  }
-  TEST_ASSERT_EQUAL_INT(40, thumbs);
-}
-
-// The rail's letter is the row's at the band's top; a lead item or a top
-// bar reads the first row's. A scrub ticks at each new letter, not at its
-// first.
-void test_the_rails_letter() {
-  ListLayout plain;
-  plain.set(100, false, false);
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(plain, 0));
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(plain, 41));
-  TEST_ASSERT_EQUAL_UINT32(1, listband::railRow(plain, 42));
-  TEST_ASSERT_EQUAL_UINT32(57, listband::railRow(plain, 57 * kPitch + 3));
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(plain, -5));  // (the band pulled past its head)
-  ListLayout led;
-  led.set(100, true, true);  // the lead row, the top bar, then the rows
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(led, 0));
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(led, kPitch));
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(led, 2 * kPitch));
-  TEST_ASSERT_EQUAL_UINT32(1, listband::railRow(led, 3 * kPitch));
-  // A row's open bar reads its row's.
-  ListLayout open;
-  open.set(100, false, false);
-  open.setExpanded(5, 0, kBand);
-  TEST_ASSERT_TRUE(open.item(6).kind == ListLayout::Kind::InlineBar);
-  TEST_ASSERT_EQUAL_UINT32(5, listband::railRow(open, 6 * kPitch));
-  TEST_ASSERT_EQUAL_UINT32(6, listband::railRow(open, 7 * kPitch));
-  // Past the items (a list shorter than asked): the first row's.
-  TEST_ASSERT_EQUAL_UINT32(0, listband::railRow(plain, 500 * kPitch));
-  TEST_ASSERT_FALSE(listband::letterTicks(-1, 'A'));  // the finger's landing
-  TEST_ASSERT_TRUE(listband::letterTicks('A', 'B'));
-  TEST_ASSERT_FALSE(listband::letterTicks('B', 'B'));
-  TEST_ASSERT_TRUE(listband::letterTicks('B', 'A'));
 }
 
 // What a recount owes is paid one a pass: the lead item, the positions top
@@ -437,17 +376,6 @@ struct OldStage {
   }
 };
 
-// drawRailSprite()'s row for the thumb's letter, and scrub()'s.
-uint32_t oldRailRowDrawn(const ListLayout& layout, int32_t off) {
-  const int32_t item = std::max<int32_t>(0, off / kPitch);
-  const ListLayout::Item it = layout.item(static_cast<uint32_t>(item));
-  return it.kind == ListLayout::Kind::Row || it.kind == ListLayout::Kind::InlineBar ? static_cast<uint32_t>(it.row) : 0u;
-}
-uint32_t oldRailRowScrubbed(const ListLayout& layout, int32_t o) {
-  const ListLayout::Item it = layout.item(static_cast<uint32_t>(o / kPitch));
-  return it.row >= 0 ? static_cast<uint32_t>(it.row) : 0u;
-}
-
 struct Rng {
   uint32_t s;
   uint32_t next() {
@@ -499,16 +427,6 @@ void test_a_band_as_it_was_in_the_list() {
   snprintf(line, sizeof(line), "20000 bands, %ld pieces, %d of the bands in two spans: the same", pieces, twoSpans);
   TEST_MESSAGE(line);
   TEST_ASSERT_TRUE(twoSpans > 5000);
-  // The letter's row, the two ways the list read it: one rule.
-  for (int n = 0; n < 20000; ++n) {
-    ListLayout l;
-    l.set(static_cast<uint32_t>(1 + r.below(300)), r.one(2), r.one(3));
-    if (r.one(3)) l.setExpanded(r.below(static_cast<int>(l.rows())), 0, kBand);
-    const int32_t off = r.below(static_cast<int>(l.contentPx()) + 100);
-    TEST_ASSERT_EQUAL_UINT32(oldRailRowDrawn(l, off), listband::railRow(l, off));
-    TEST_ASSERT_EQUAL_UINT32(oldRailRowScrubbed(l, off), listband::railRow(l, off));
-    TEST_ASSERT_EQUAL_UINT32(oldRailRowDrawn(l, -off), listband::railRow(l, -off));
-  }
 }
 
 // The staging's rules against the code as it was: 200,000 recounts over
@@ -579,8 +497,6 @@ int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_a_band_a_row_a_pass);
   RUN_TEST(test_a_band_across_the_wrap);
-  RUN_TEST(test_the_thumb_before_a_row);
-  RUN_TEST(test_the_rails_letter);
   RUN_TEST(test_the_order_a_recount_is_paid_in);
   RUN_TEST(test_a_recount_over_one_unpaid);
   RUN_TEST(test_the_lead_items_sprite);

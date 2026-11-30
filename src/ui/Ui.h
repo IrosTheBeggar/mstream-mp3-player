@@ -170,9 +170,8 @@ public:
   // libraryChanged() follows.
   void libraryUpdating();
   // ---- for the card worker (app/CardTasks, ScanScheduler's inputs) ----
-  // A list moves (the page's animating(): a drag, a fling, a snap), or a
-  // finger is on a list's A-Z rail (ListView::railTouch(): a scrub, whose
-  // every position is a band drawn whole, or resting on it before one).
+  // A list moves (the page's animating(): a drag, a fling, a snap, a finger
+  // down on it, a page of its A-Z rail's arrows on its way to the glass).
   // None while its page draws no frame: the screen dark, identify()'s
   // banner, a modal over it (loop() draws the page under none of them). The page
   // then owes its list's frame to the wake, or to the modal's end (a
@@ -188,15 +187,8 @@ public:
   // wait and the take put back its block: S9's review.)
   bool listMoving() const {
     return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp() && page_ &&
-           ((page_->animating() && !list_.stagingOnly()) || (railHold_ && list_.attached() && list_.railTouch()));
+           page_->animating() && !list_.stagingOnly();
   }
-  // The card worker's word of it (lib/core ScanScheduler, through
-  // app/CardTasks): the same, but for a list whose scrub's letter waits for
-  // its rows' covers, after the lift or under a finger that rests on the
-  // rail (ListView::letterWaits()): the worker is what loads them. (The
-  // loop's own card writes and the rest go by listMoving(): they wait the
-  // letter out.)
-  bool listHoldsCard() const { return listMoving() && !list_.letterWaits(); }
   // A cover may be made now: the UI is up and lit, the whole UI or the
   // glance (which shows the cover and the waveform: app/CardTasks gates
   // both lanes on this, and its scan takes its lit slices for the glance's
@@ -818,11 +810,8 @@ private:
   };
   mutable PassCost cost_;  // (printState() is const: it prints and counts again)
   bool thumbsStale_ = false;  // a cover arrived under a modal: repaintList() renders the rows again
-  // A finger on the A-Z rail holds the card worker (listMoving()); off with
-  // the scrub's pacing (console uir0: as before 0.12.0, to compare by hand).
-  bool railHold_ = true;
   // The stats pages' held condition as last evaluated (statsEdge()), in the
-  // padding after railHold_ (ui::Ui stays main's 9,416 B: S3b's call 2).
+  // padding after thumbsStale_ (S3b's call 2: no growth).
   bool statsHeld_ = false;
   // Its rise came with the card out, nothing asked since (statsview::
   // risesCardOut(): statsPhase() reads Idle as No card, phaseSeen()), until
@@ -835,27 +824,20 @@ private:
   // snapshot again (statsEdge()). The usual releases free it as any other.
   uint8_t statsView_ = 0;
   // The list's current motion, for its "[ui] scroll:" line (a page without
-  // a list, Now Playing's seek bar: "[ui] scrub:"; a finger on the A-Z
-  // rail: "[ui] rail scrub:", its band frames and its rail-only frames
-  // apart).
+  // a list, Now Playing's seek bar: "[ui] scrub:").
   struct Motion {
     bool on = false;
     bool list = false;  // a list moved (else a page's own animation: a scrub)
-    bool rail = false;  // a finger was on the list's A-Z rail
     // The rows a list's frames rendered themselves (ListView::FrameCost):
     // a move's rows are rendered between frames while there is time, so the
     // frame that brings them on only pushes; these weren't (255: or more).
     // In the padding here: ui::Ui keeps its size.
     uint8_t rowsOwn = 0;
     uint32_t startMs = 0;
-    uint32_t frames = 0;    // band frames (every frame of a scroll)
+    uint32_t frames = 0;    // its frames
     uint64_t sumUs = 0;
     uint32_t maxUs = 0;
     uint32_t slow = 0;      // frames over kSlowFrameUs
-    uint32_t railFrames = 0;  // a scrub's frames of the rail alone
-    uint64_t railSumUs = 0;
-    uint32_t railMaxUs = 0;
-    uint32_t thumbs = 0;      // ... and the thumb drawn with a row of a band
     uint32_t heldMaxUs = 0;   // the longest the page held the loop in one pass
     // A fling's frames: the time from one to the next (the longest, and
     // how many came later than a frame and a half).

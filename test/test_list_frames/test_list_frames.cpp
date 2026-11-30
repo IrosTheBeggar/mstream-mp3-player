@@ -193,9 +193,7 @@ void test_a_jump_goes_straight_there() {
 void test_the_rail_leaves_while_the_list_moves() {
   Pass p = listAt(4200, 4230);
   p.edge = true;
-  p.railSprite = true;
   p.railUp = true;
-  p.railOffset = 4200;
   p.phase = Phase::Flinging;
   Choice c = choose(p);
   TEST_ASSERT_FALSE(c.railWanted);
@@ -216,7 +214,6 @@ void test_the_rail_leaves_while_the_list_moves() {
   // nothing; up already, nothing; drawn again when a recount left it owed.
   p = listAt(4200, 4200);
   p.edge = true;
-  p.railSprite = true;
   c = choose(p);
   TEST_ASSERT_TRUE(c.railWanted);
   TEST_ASSERT_TRUE(c.frame == Frame::None);
@@ -233,55 +230,45 @@ void test_the_rail_leaves_while_the_list_moves() {
   TEST_ASSERT_FALSE(choose(p).railWanted);
 }
 
-// Under a finger on the rail every position is a jump. Paced, it waits for
-// the band to be due and the rail alone follows the finger; then the band is
-// drawn a row a pass. Never on the scan: the rail is in the band.
+// A finger on the rail's buttons: the list stands still under it (its Down
+// is the rail's only beside a list at rest), so nothing is drawn, and the
+// rail stays on the glass. It is up at once under the finger, whatever a
+// recount still owes; and a list still stepping after a finger that left it
+// is drawn off the scan while the rail is up, for the rail is in the band.
 void test_a_finger_on_the_rail() {
-  Pass p = listAt(4200, 21000);
+  Pass p = listAt(4200, 4200);
   p.edge = true;
-  p.railSprite = true;
   p.railUp = true;
-  p.railOffset = 4200;
   p.touch = Touch::Rail;
-  p.jumped = true;
-  p.pacing = true;
-  p.pacerOwed = true;
-  p.pacerDue = false;
+  p.phase = Phase::Dragging;  // (the touch is the scroll's too: a drag from the rail moves the list)
   Choice c = choose(p);
+  TEST_ASSERT_TRUE(c.frame == Frame::None);
+  TEST_ASSERT_FALSE(c.owed);
   TEST_ASSERT_TRUE(c.railWanted);
   TEST_ASSERT_FALSE(c.hideRail);
-  TEST_ASSERT_TRUE(c.frame == Frame::Rail);
-  TEST_ASSERT_EQUAL_INT32(21000, c.off);
-  // The rail there already (or none to draw): nothing.
-  p.railOffset = 21000;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  p.railOffset = 4200;
-  p.railSprite = false;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  p.railSprite = true;
-  // The band due: a row a pass.
-  p.pacerDue = true;
+  // Not up yet: put up at once, a recount's items owed or not.
+  TEST_ASSERT_TRUE(showRail(c.owed, Touch::Rail, false, c.railWanted, false, -1));
+  TEST_ASSERT_TRUE(showRail(c.owed, Touch::Rail, true, c.railWanted, false, -1));
+  // A finger there holds no boost for the loop: nothing moves under it.
+  TEST_ASSERT_FALSE(fingerHolds(true, Touch::Rail, true));
+  // The finger slides: the touch is the list's from there, and the rail
+  // goes with the list's first move.
+  p.touch = Touch::List;
+  p.dragged = true;
+  p.at = 4214;
   c = choose(p);
-  TEST_ASSERT_TRUE(c.frame == Frame::Band);
-  TEST_ASSERT_EQUAL_INT32(21000, c.off);
-  // A position a move away is one hold already: drawn now.
-  p.at = 4200 + kPitch;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
-  p.at = 4200 + kMaxStep + 1;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Band);
-  p.at = 4200 - kMaxStep - 1;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Band);
-  // Unpaced (uir0): every position at once, in one go.
-  p.at = 21000;
-  p.pacing = false;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
-  // Nothing drawn in rows on a dark screen, or with the hardware scroll off.
-  p.pacing = true;
-  p.dark = true;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
-  p.dark = false;
-  p.hwScroll = false;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  TEST_ASSERT_FALSE(c.railWanted);
+  TEST_ASSERT_TRUE(c.hideRail);
+  TEST_ASSERT_TRUE(c.frame == Frame::OnScan);
+  // A list still catching up with a finger that has left it, and a finger
+  // lands on the rail: the rail up at once, the steps drawn now beside it.
+  p = listAt(4200, 4500);
+  p.edge = true;
+  p.touch = Touch::Rail;
+  c = choose(p);
+  TEST_ASSERT_TRUE(c.railWanted);
+  TEST_ASSERT_TRUE(c.frame == Frame::Whole);
+  TEST_ASSERT_EQUAL_INT32(4200 + kMaxStep, c.off);
 }
 
 // A band under way goes on whatever the frame clock says, and before
@@ -298,60 +285,64 @@ void test_a_band_goes_on_a_row_a_pass() {
   TEST_ASSERT_TRUE(c.railWanted);
 }
 
-// A scrub's letter over the band (ui/ListView's trial): no row is drawn
-// while it stands there. Under the finger the thumb alone follows it, a
-// frame due or not; after the lift nothing, the band owed whole to the pass
-// in which the list takes the letter off.
-void test_a_letter_over_the_band() {
-  Pass p = listAt(4200, 21000);
+// A page of the A-Z rail's arrows (lib/core ListRail) is a jump drawn as a
+// page: its rows rendered first, then the band in place from them, the rail
+// standing beside it. However near it goes: the list's last page is a row or
+// two away, which the hardware scroll would take as a move, the rail's
+// column with it.
+void test_a_page_of_the_rail() {
+  Pass p = listAt(4200, 4200 + 4 * kPitch);
   p.edge = true;
-  p.railSprite = true;
   p.railUp = true;
-  p.railOffset = 4200;
-  p.touch = Touch::Rail;
   p.jumped = true;
-  p.force = true;  // (the band is owed whole from the letter's first frame)
-  p.pacing = true;
-  p.pacerOwed = true;
-  p.pacerDue = true;
-  p.letter = true;
+  // (Any other jump that far is drawn now, in one go.)
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.page = true;
   Choice c = choose(p);
-  TEST_ASSERT_TRUE(c.frame == Frame::Rail);  // (where it would have been a band)
-  TEST_ASSERT_EQUAL_INT32(21000, c.off);
-  TEST_ASSERT_TRUE(c.owed);
+  TEST_ASSERT_TRUE(c.frame == Frame::Page);
+  TEST_ASSERT_EQUAL_INT32(4200 + 4 * kPitch, c.off);
   TEST_ASSERT_TRUE(c.railWanted);
-  // No frame due (the clock's, or the governor's for the audio): nothing.
-  p.frameDue = false;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  TEST_ASSERT_TRUE(choose(p).owed);
-  // The thumb where the finger is: nothing.
-  p.railOffset = 21000;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  p.frameDue = true;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  // No rail's sprite: nothing either. And a band left under way doesn't go on.
-  p.railOffset = 4200;
-  p.railSprite = false;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::None);
-  p.railSprite = true;
-  p.bandActive = true;
-  TEST_ASSERT_TRUE(choose(p).frame == Frame::Rail);
-  p.bandActive = false;
-  // The finger gone, the letter still there (the rows loading): nothing is
-  // drawn, the band stays owed, and the rail stays wanted.
+  TEST_ASSERT_FALSE(c.hideRail);
+  // It is no draw for the boost: the decoder's turn comes first.
+  TEST_ASSERT_TRUE(longDraw(c.frame));
+  // The same under a finger still on the arrow (its hold's pages).
+  p.touch = Touch::Rail;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  TEST_ASSERT_TRUE(choose(p).railWanted);
   p.touch = Touch::None;
+  // A row away: a page still, where a recount's jump is one move.
+  p.at = 4200 + kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  p.at = 4200 - kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Page);
+  p.page = false;
+  p.stageBand = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  // (A recount's jump further off stays a band a row a pass.)
+  p.at = 4200 + 4 * kPitch;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Band);
+  p.stageBand = false;
+  p.page = true;
+  // It waits for a pass whose frame may be drawn.
+  p.frameDue = false;
   c = choose(p);
   TEST_ASSERT_TRUE(c.frame == Frame::None);
   TEST_ASSERT_TRUE(c.owed);
-  TEST_ASSERT_TRUE(c.railWanted);
-  TEST_ASSERT_FALSE(c.hideRail);
-  // The letter off (the list draws the band itself as it gives it back; a
-  // letter taken off by a redraw leaves it to the next frame): the band
-  // whole, where the finger left the rail.
-  p.letter = false;
-  c = choose(p);
-  TEST_ASSERT_TRUE(c.frame == Frame::Whole);
-  TEST_ASSERT_EQUAL_INT32(21000, c.off);
+  p.frameDue = true;
+  // Where the band is owed whole, on a dark screen, or with the hardware
+  // scroll off: drawn now, as any jump.
+  p.force = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.force = false;
+  p.dark = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.dark = false;
+  p.hwScroll = false;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::Whole);
+  p.hwScroll = true;
+  // A band under way comes first (a recount's): the page after it.
+  p.bandActive = true;
+  TEST_ASSERT_TRUE(choose(p).frame == Frame::BandRow);
 }
 
 // A recount's stale items: one a frame at a still pass, nothing else owed.
@@ -1341,14 +1332,14 @@ void test_the_whole_of_a_gesture() {
   // the list's moves follow the scan and the rule is allowed.
   TEST_ASSERT_TRUE(fingerHolds(true, Touch::List, true));
   TEST_ASSERT_FALSE(fingerHolds(true, Touch::None, true));
-  TEST_ASSERT_FALSE(fingerHolds(true, Touch::Rail, true));   // (its frames are bands)
+  TEST_ASSERT_FALSE(fingerHolds(true, Touch::Rail, true));   // (nothing moves under it)
   TEST_ASSERT_FALSE(fingerHolds(false, Touch::List, true));  // (off the scan: the list as it was)
   TEST_ASSERT_FALSE(fingerHolds(true, Touch::List, false));  // (nothing plays, or the ring is not full enough)
   // Below the decoder whoever holds the boost: everything but a move on the
   // scan and a pass that draws nothing.
   TEST_ASSERT_FALSE(longDraw(Frame::OnScan));
   TEST_ASSERT_FALSE(longDraw(Frame::None));
-  for (Frame f : {Frame::BandRow, Frame::Rail, Frame::Band, Frame::Whole, Frame::Stage}) TEST_ASSERT_TRUE(longDraw(f));
+  for (Frame f : {Frame::BandRow, Frame::Band, Frame::Page, Frame::Whole, Frame::Stage}) TEST_ASSERT_TRUE(longDraw(f));
   // Away after a frame: a list that moves by itself, a list a finger drags;
   // not one a finger has caught and not yet moved.
   TEST_ASSERT_TRUE(awayAfter(true, false, false));
@@ -1649,7 +1640,7 @@ int main(int, char**) {
   RUN_TEST(test_the_rail_leaves_while_the_list_moves);
   RUN_TEST(test_a_finger_on_the_rail);
   RUN_TEST(test_a_band_goes_on_a_row_a_pass);
-  RUN_TEST(test_a_letter_over_the_band);
+  RUN_TEST(test_a_page_of_the_rail);
   RUN_TEST(test_a_recounts_items_at_a_still_pass);
   RUN_TEST(test_one_frame_a_refresh);
   RUN_TEST(test_a_list_behind_isnt_kept_waiting);

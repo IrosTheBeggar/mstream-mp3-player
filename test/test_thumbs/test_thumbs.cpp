@@ -390,41 +390,6 @@ void test_cache_requests_newest_first() {
   TEST_ASSERT_FALSE(c.next(&id, &sizes));
 }
 
-// What is on its way: asked for or being made; not what is here, what
-// failed, what nobody asked for, or what its request was dropped for.
-void test_cache_knows_what_is_on_its_way() {
-  ThumbCache c(countAlloc, countFree);
-  TEST_ASSERT_TRUE(c.begin(4, 1));
-  TEST_ASSERT_FALSE(c.asked(1));
-  c.want(1, ThumbCache::Size::Small);
-  c.want(2, ThumbCache::Size::Small);
-  c.want(3, ThumbCache::Size::Small);
-  TEST_ASSERT_TRUE(c.asked(1));
-  TEST_ASSERT_TRUE(c.asked(3));
-  uint32_t id;
-  uint8_t sizes;
-  TEST_ASSERT_TRUE(c.next(&id, &sizes));  // 3, the newest: being made
-  TEST_ASSERT_EQUAL_UINT32(3, id);
-  TEST_ASSERT_TRUE(c.asked(3));
-  std::vector<uint16_t> px(40 * 40, 1);
-  c.put(3, ThumbCache::Size::Small, px.data());
-  c.done(3);
-  TEST_ASSERT_FALSE(c.asked(3));  // here
-  TEST_ASSERT_TRUE(c.next(&id, &sizes));  // 2
-  c.markFailed(2);
-  c.done(2);
-  TEST_ASSERT_FALSE(c.asked(2));  // failed: it never comes
-  TEST_ASSERT_TRUE(c.asked(1));
-  c.keepWanted([](uint32_t, void*) { return false; }, nullptr);
-  TEST_ASSERT_FALSE(c.asked(1));  // its request went
-  TEST_ASSERT_FALSE(c.asked(ThumbCache::kNone));
-  const ThumbCache::Stats before = c.stats();
-  c.asked(3);
-  c.asked(7);
-  TEST_ASSERT_EQUAL_UINT32(before.hits, c.stats().hits);
-  TEST_ASSERT_EQUAL_UINT32(before.misses, c.stats().misses);
-}
-
 // A list stopped: the requests of the rows it scrolled past go, the others
 // stay as they were, newest first, with their sizes.
 void test_cache_drops_the_requests_nobody_shows() {
@@ -600,7 +565,6 @@ int main(int, char**) {
   RUN_TEST(test_scaler_refuses_bad_sizes_and_no_memory);
   RUN_TEST(test_cache_stores_and_evicts_least_recently_used);
   RUN_TEST(test_cache_requests_newest_first);
-  RUN_TEST(test_cache_knows_what_is_on_its_way);
   RUN_TEST(test_cache_drops_the_requests_nobody_shows);
   RUN_TEST(test_cache_keeps_only_the_last_requests);
   RUN_TEST(test_cache_memory_goes_back);

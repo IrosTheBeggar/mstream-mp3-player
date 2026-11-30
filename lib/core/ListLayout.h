@@ -20,8 +20,8 @@
 //
 // The top row and the top bar are the lead items (0-2 of them). Offsets are
 // content pixels from the first item (0: item 0 at the top of the
-// viewport). Also the A-Z rail's geometry: where its thumb sits for an
-// offset, and the offset a scrub to a point asks for. Portable, host-tested.
+// viewport). Also where the scrollbar's thumb sits for an offset. Portable,
+// host-tested.
 class ListLayout {
 public:
   static constexpr int kPitch = 42;
@@ -90,12 +90,9 @@ public:
     return s > drawn ? s / pitch * pitch : (s + pitch - 1) / pitch * pitch;
   }
 
-  // ---- the rail (a scrollbar thumb, or the A-Z rail's letter thumb) ----
+  // ---- the scrollbar ----
   // The thumb's top in a track of `trackPx` for `offset`, a thumb of `thumbPx`.
   static int thumbTop(int32_t offset, int32_t maxOffset, int trackPx, int thumbPx);
-  // The offset a finger at `y` (in the track) asks for, snapped to a whole
-  // row pitch: the thumb's centre follows the finger.
-  static int32_t scrubOffset(int y, int32_t maxOffset, int trackPx, int thumbPx);
 
 private:
   uint32_t rows_ = 0;
@@ -113,7 +110,8 @@ static_assert(sizeof(ListLayout) == 12, "ListLayout grew");
 // rows land, and what a recount leaves stale on screen. Host-tested.
 namespace listlayout {
 
-// The list's right edge: nothing, a thin scrollbar, or the A-Z rail.
+// The list's right edge: nothing, a thin scrollbar, or the A-Z rail (three
+// buttons: lib/core ListRail).
 enum class Edge : uint8_t { None, Rail, Bar };
 // A long alphabetical list gets the A-Z rail (the review: only above about
 // 30 entries).
@@ -201,8 +199,7 @@ Staging staging(const ListLayout& from, Edge fromEdge, const ListLayout& to, Edg
 //     then the stale items still on screen, one a pass.
 //   - Band: further (a shelf drawn at 0 while its rows were pending, its
 //     ref's 420 px, at a wake; a shrink from far down): the band is drawn
-//     in place at the new offset a row a pass, as a scrub's jump is
-//     (ListView::startBand()). Every line on screen is the new offset's
+//     in place at the new offset a row a pass (ListView::startBand()). Every line on screen is the new offset's
 //     after it, so nothing else is owed. Not a whole-band draw in one pass
 //     (35-50 ms idle, 80-100 with an MP3), nor a slide there in steps (the
 //     list would scroll by itself for five frames).
