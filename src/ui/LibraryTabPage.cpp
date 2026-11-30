@@ -260,8 +260,6 @@ void LibraryTabPage::thumbReady(uint32_t album) {
 
 uint16_t LibraryTabPage::accent() { return accent::Library; }
 
-bool LibraryTabPage::alphabetical() { return railRows() > 0; }
-
 const char* LibraryTabPage::rowName(uint32_t row) const {
   const LibraryIndex* i = index();
   if (!i) return "";
