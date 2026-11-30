@@ -235,9 +235,9 @@ still change). `tools/version.py` names every build from git
 |---|---|
 | From the tag | `v0.5.0` |
 | 3 commits past it, with uncommitted changes | `v0.5.0-3-gabc1234-dirty` |
-| No `v*` tag reachable (before the first release, or a clone without its tags: `git fetch --tags`) | `v0.15.0-dev+abc1234` (`-dirty` too) |
+| No `v*` tag reachable (before the first release, or a clone without its tags: `git fetch --tags`) | `v0.16.0-dev+abc1234` (`-dirty` too) |
 
-The `0.15.0` in the last one is `NEXT_RELEASE`, at the top of
+The `0.16.0` in the last one is `NEXT_RELEASE`, at the top of
 `tools/version.py`: the one place the next version is written. The date a
 build shows is its commit's, not the day it was built.
 
@@ -436,7 +436,9 @@ on to go back to its start, "‹" in a page's header to go back one step.
 Lists scroll with a finger and fling (a touch stops a moving list without
 tapping a row). A long A-Z list (over 30) has a letter rail on the right
 (hidden while the list moves): slide a finger down it to go through the
-list, or tap it for a grid of the letters; a letter with many entries
+list (a large letter shows where you are; the list comes back there when
+you lift, where you paused), hold a finger on it to go to the letter under
+it, or tap it for a grid of the letters; a letter with many entries
 opens a second grid of its two-letter starts ("Ka", "Ke", "Ki"...). What the
 pages do:
 
@@ -484,7 +486,16 @@ pages do:
   shows only the albums where most of the analysed tracks fit. The row says
   what is set and how many remain, its cross clears it, and a dot on
   Albums says a filter is on once the row is scrolled away. A restart
-  forgets it ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md)).
+  forgets it ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md)). With the
+  play log on, the Artists list starts with a **Listening stats** row: the
+  time listened since counting began ("74 h 10 min since 1 Sep"). A tap
+  opens the stats: **Last 7 days** (the week's time and plays, seven bars
+  and the big day), **Most played** (a tray picks 7 days, 30 days or All
+  time), **New finds**, **Old favourites**, **Not played yet** (albums,
+  A-Z) and **Recently played**. Their tracks play as an album's do (Play,
+  Play next, + Queue). Rows that need a month of plays, or the board's
+  clock, say so and open nothing. The stats are counted from the play log
+  on the card ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md)).
 - **Queue**: the queue, opened on the playing track, with what's left in
   the header ("4 of 16 · 12 up next · 49 min": lengths are learned as
   tracks play, "49+ min" until they all are). Tap a track for Play now /
@@ -824,7 +835,7 @@ The serial console (115200 baud) is there for scripted testing:
 | `s` / `l` | stats / list the queue | `t<bpm>` | tempo prior for the dance (`t` clears) |
 | `f` | forget the paired headphones and restart | `y<ms>` | dance latency offset (not saved) |
 | `z` | silent test mode: speaker at volume 0, Bluetooth doesn't take over (until restart) | `k<n>` | freeze the dance pose, 0-15 (`k` unfreezes) |
-| `d` / `v` | the Dance tab (again: back) / per-beat log | `ui` (`ui0`-`ui4`, `uib`) | the UI's navigation state: each tab's stack, scroll positions, frames, bus holds, the loop's stack; `ui<n>` taps tab n, `uib` goes back; a scripted finger for tests: `uit<x>,<y>` tap, `uih<x>,<y>` long press, `uis<x0>,<y0>,<x1>,<y1>,<ms>` swipe (a fling when fast), `uid...` drag, `uip<x>,<ms>` a press on the button strip (y >= 240 is the strip in all of them); `uir0` / `uir1` the A-Z rail's scrub as before 0.12.0 (every position drawn at once, the card worker not held) / a row a loop pass, to compare by hand (`uir` says which); `uiv` how a moving list's frames go (the panel's scan as timed, the list's reserved memory; `uiv0` / `uiv1` take them off the scan and back, to compare by eye; `uiv!` times the panel again), `uif<ms>` the frame clock's period; `uiB` times the list shown (a row, the band, a move), `uiBv` checks the sprites' fast text against M5GFX's pixel for pixel, `uiBf0` / `uiBf1` turns that text off and on; `uil<n>` the Library shows a made-up library of n tracks (look only, to see the lists at scale), `uil0` the card's again; `uiM` the Albums list's mood filter ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md) 9.3: what is set, the albums it holds, the last pass's time, the editor), `uiMa<hex>` set it (bare hex, as `gm<hex>`: `uiMa127`; each pass logs its us), `uiMa0` clear it, `uiMe` open the editor (over Output > Auto DJ, Auto DJ's, as its Smart filters row's tap; its taps then the scripted finger's; while the library updates both say so and do nothing); `uic` the coach cards, `uiL` the languages (`uiL<tag>` uses one, `uiL-` forgets it and the tips, `uiP` the first start's picker), `uiT` decode the covers again (timings), `uiV` the volume HUD, `uiF<c/s/p/r/l/n/f/t/g/u/w>` show a faked Bluetooth (connecting, searching, pairing, resting, lost), no-card, exFAT-card, NTFS-card, GPT-card, can't-read-the-card or waiting-for-the-headphones state for screenshots, `uiF0` the real one; `uk1` the scripted finger on a skewed panel (the measured one's x), `uk2` the same with up to 4 px of jitter, `uk0` off: the touch check and the calibration run end to end without a hand |
+| `d` / `v` | the Dance tab (again: back) / per-beat log | `ui` (`ui0`-`ui4`, `uib`) | the UI's navigation state: each tab's stack, scroll positions, frames, bus holds, the loop's stack; `ui<n>` taps tab n, `uib` goes back; a scripted finger for tests: `uit<x>,<y>` tap, `uih<x>,<y>` long press, `uis<x0>,<y0>,<x1>,<y1>,<ms>` swipe (a fling when fast), `uid...` drag, `uim<x>,<y0>,<y1>,<ms>` a finger that rests <ms> at y0 and is read at y1 as it leaves (a lift's smear, for the A-Z rail), `uip<x>,<ms>` a press on the button strip (y >= 240 is the strip in all of them); `uirl0` / `uirl1` the A-Z rail's scrub with its rows drawn under the finger, as before the letter / with the letter over the list and the rows at the lift, to compare by hand (`uirl` says which; on at every start); `uir0` / `uir1` the rows' scrub as before 0.12.0 (every position drawn at once, the card worker not held) / a row a loop pass (`uir` says which); `uiv` how a moving list's frames go (the panel's scan as timed, the list's reserved memory; `uiv0` / `uiv1` take them off the scan and back, to compare by eye; `uiv!` times the panel again), `uif<ms>` the frame clock's period; `uiB` times the list shown (a row, the band, a move), `uiBv` checks the sprites' fast text against M5GFX's pixel for pixel, `uiBf0` / `uiBf1` turns that text off and on; `uil<n>` the Library shows a made-up library of n tracks (look only, to see the lists at scale), `uil0` the card's again; `uiS` the listening stats' pages as the UI reads them (the state and its counting days, the held condition, the phase, the snapshot served, then the page shown: Artists' first row, the hub's rows, a shelf's window, tray and rows, Last 7 days' look), a dark screen left dark; `uiSh`, `uiSw`, `uiS<shelf>[w]` open the hub, Last 7 days or a shelf over the hub, as their rows' taps do (shelf 0 Most played at window w: 0 the last 7 days, 1 the last 30, 2 All time, else the snapshot's; 1 New finds, 2 Old favourites, 3 Not played yet, 4 Recently played; with no clock `uiSw` shows Week shut on "Needs dates", which no tap reaches): they wake the screen and print the push's ms, and are refused while the hub can't be reached (the stats off, the library updating, `uil<n>`'s library); `uiSx1`-`uiSx9` a made-up stats view, to see the pages in each state (1 a full card, 2 nothing played, 3 no clock, 4 day 5 of counting, 5 folding, 6 no card, 7 waiting, 8 no room, 9 unread; RAM only, nothing ranked or read from the card): the pages ask nothing, and Play, the queue's adds, Auto DJ, Shuffle all and Try again are refused with a toast (the tray still works); `uiSx0` the card's own again, a bare `uiSx` the list; 1-9 are refused under `uil<n>`, and 1, 3 and 4 (their snapshot borrows the Dance tab's block) while the Dance tab is up ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md) 9.3); `uiM` the Albums list's mood filter ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md) 9.3: what is set, the albums it holds, the last pass's time, the editor), `uiMa<hex>` set it (bare hex, as `gm<hex>`: `uiMa127`; each pass logs its us), `uiMa0` clear it, `uiMe` open the editor (over Output > Auto DJ, Auto DJ's, as its Smart filters row's tap; its taps then the scripted finger's; while the library updates both say so and do nothing); `uic` the coach cards, `uiL` the languages (`uiL<tag>` uses one, `uiL-` forgets it and the tips, `uiP` the first start's picker), `uiT` decode the covers again (timings), `uiV` the volume HUD, `uiF<c/s/p/r/l/n/f/t/g/u/w>` show a faked Bluetooth (connecting, searching, pairing, resting, lost), no-card, exFAT-card, NTFS-card, GPT-card, can't-read-the-card or waiting-for-the-headphones state for screenshots, `uiF0` the real one; `uk1` the scripted finger on a skewed panel (the measured one's x), `uk2` the same with up to 4 px of jitter, `uk0` off: the touch check and the calibration run end to end without a hand |
 | `m` | next dancer: crab (default) / stick figure | | |
 | `x` / `X` | screenshot of the dancer / whole screen (base64 RGB565) | `q...` | the queue: `q` status, `qa` play everything, `qb` the built-in tracks, `ql` list albums, `qp<n>` / `qn<n>` / `q+<n>` album n: play / play next / add, `qr<n>` remove entry n, `qc` clear up next, `qx` clear, `qu` undo, `qs<sec>` start the current entry that far in, as a resume point would (`qs0` none), `qS` shuffle on/off (`qS0` / `qS1`), `qR` repeat off / all / one in turn (`qR0`-`qR2`) |
 | `L` | the partition table as flashed, the running app slot and the next, NVS use (the boot log has a `[flash]` line too) | `P...` | power measurement ([ARCHITECTURE.md](docs/ARCHITECTURE.md#power-measurement)): `P` a line (5 s of the power chip's readings: USB in, battery, the state), `Pl` one every 5 s, `Pw` to `/.player/power.csv`, `Pm<name>` a marker, `Pq1` the coulomb counter; A/B knobs (`P?`): backlight, screen off (and Touch when off, a finger's landing on it), CPU clock, Bluetooth TX power, 5 V boost, LED, IMU, speaker amp, loop delay, the dance tracker, the background reconnect; `Pz` plays an hour of silence |
@@ -833,6 +844,7 @@ The serial console (115200 baud) is there for scripted testing:
 | | | `O...` | Opus knobs for the device checks ([docs/OPUS.md](docs/OPUS.md); a file the library doesn't list plays by its path, `Rf</bench/opus/x.opus>` in silent mode, or benches by it, `b</bench/opus/x.opus>`): `O` status, `Ol` / `Oi` / `Oh` the decoder's state in the pinned PSRAM block / internal RAM / the PSRAM above 0x3FA00000 from the next open (an A/B of where it decodes fastest), `Ot1` / `Ot0` the rate converter's 7.6 KB table copy in a PSRAM block pinned next to it (the default: 7.6 KB of internal RAM stay free, for about 3 points of a core) / in internal RAM, from the next converted track |
 | | | `B...` | Bluetooth tests that leave your pairing alone: `B` status; `Bs` auto-pair by signal for the next scan (a device at -55 dBm or closer, whatever its name; RAM only, off at boot, logged; it starts that scan, with none remembered: `Bn` first), `Bs0` off; `Bf` the next boot as a fresh unit (a flag that boot clears: as if nothing were remembered and there were no `BT_SINK_NAME`, the stored address and the bond not read or touched; restarts now); `Bn` the same for this session (RAM only; not while linked or pairing), `Bn0` back |
 | | | `D...` | Auto DJ ([docs/AUTODJ.md](docs/AUTODJ.md)): `D` its status (the settings, the index or why there is none, the join, the session, the counters, the memory, the last pick's reads and time); `D0` / `D1` off / on; `Dm0` / `Dm1` Anchor: Follow the vibe / Stay on seed; `Df55`-`Df75` Match strictness, by 5; `Dt0` / `Dt1` BPM continuity off / on, `Dk0` / `Dk1` Harmonic mixing off / on (each saved, as the UI's); `Dq<hex>` the mood filter, its q as `gm<hex>` takes it, every pick then inside it (saved; [docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md) 6), `Dq0` none, a value that isn't a filter (`Dq800`) refused; `Ds<hex>` the next session's seed (1-8 hex digits, for a reproducible run), `Dr` a new session now; `Dp` a pick appended now, whatever the trigger says (cued at a finished queue), with its decision; `Dn<k>` k dry-run picks (1-2,000) on a copy of the session, the live one untouched, `Db<n>` n slot reads of random rows (1-5,000), a bench, both one a loop pass, `Dx` stops either with its summary so far; `Dj` the join again (only while Auto DJ is on), `Dc` the index file closed and opened again (a new session; after a read of the card's root that failed, the root read again, the session kept unless it names otherwise than an earlier read did); `Dh` / `Dh<id>` Auto DJ from here on the current track or on library track id, `De` the empty states' Auto DJ button (both play, as `qp` does); `D?` the list. None touches the output or the volume |
+| | | `H...` | the listening stats ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md) 9.3; counted into `/.player/stats.bin` and shown in the Library (Artists' first row, the hub, the shelves, Last 7 days); RAM holds only the plays since the last save, and every save merges them into the card's file): `H` the state (on, off, folding the boot's scan, its save tried again with its overflow held, behind its log, and why; how `stats.bin` was read; HEAD's totals by source; counting since and the counting days; RAM: the glue's object (internal RAM), the records (of 40; their save due from 24), MARK's rows and room (a card past 8 rows: MARK's block in PSRAM), the boot's overflow chunks (now and at the peak) and the scan's ranges' block; the last save; then, at the next pass the play log's write gate lets through and not behind the library update's fence, as `Hd` and `Ht`, `stats.bin`'s header and each section's rows on the card now); `Hd` the last 7 UTC days (plays, skips, time listened, by source: `stats.bin`'s DAYS and HOUR merged with the records; needs the board's clock; read at the next pass the write gate lets through); `Hm` MARK's rows beside the root's ACKS and the highest seq the boot's scan met for each player and epoch, with HEAD's twice and gap; `Ht<16 hex>` a track's row by its path hash (the base and `stats.bin`'s rows since it, read on the card at the next pass the write gate lets through, and the records); `Hs` save now (never a compaction), at the next pass the write gate lets through once the plays waiting for their slots are written (so it holds them): refused during the boot's scan or while its save is tried again, behind the library update's fence, with the stats off or the card away, after a log file not read whole (or the card gone away during the boot's scan), once the card's `stats.bin` isn't the one this session read or wrote, and when the session is behind its log (the records full after a save that didn't land, the boot's overflow not saved, a held `stats.tmp` lost, a section of `stats.bin` damaged). The lists (S2: nothing is held between asks, one ask at a time, its PSRAM given back at its end; each waits for the boot's scan, a library update and Auto DJ's join to be done, then runs at the next pass the write gate lets through, the card worker reading the card): `Hr` rank now (the card worker's time, the rows read, the lists' sizes); `Hl<shelf>[window]` a list with its track ids and titles: shelf 0 Most played (window 0 the last 7 days, 1 the last 30, 2 All time, the default), 1 New finds, 2 Old favourites, 3 Not played yet (the albums with no track played), 4 Recently played; `Hw` rank and walk the library now (passes, ms, the played hashes matched to a track and not, the albums played, the lists' ids); `Hp` the playing track's row as `Ht` gives it, read on the card worker (a binary search of the base). The stats pages' asks (9.7: the pages make them, these are their console twins; one ask at a time with the lists'): each waits as the lists' do, then for the card worker's walk or compaction, the tag scan while it holds its memory (its work memory or its View, a Rescan's too: a fresh card's or a Rescan's whole rest holds them (minutes); not while the battery floor pauses the scan (below 10% off USB, until USB or above 15%): a floor met mid-rest keeps that memory with no step to give it back, so a visit goes ahead and its take still checks there's room for a decoder; a scan the floor held before its first step, or one a library update's fence emptied, holds nothing; memory no step will give back, a chunk the card refused after a failed compaction, doesn't hold them; the wait stops a take only, and a scan that starts during a visit's hold carves beside it), and the rank's own waits (a lit list moving, input in the last 0.5 s, the ring low, an underrun, a long decode pass, a track change, a seek, Bluetooth; no memory taken while one holds, each wait and the pages' phase said), and runs at the next pass the write gate lets through: `Hv` a visit's ask as a stats page makes it (Full when Not played yet may open, else Lists; Full refused, Lists): its snapshot lent first (the Dance tab's 4,096 B tracker block, kept from the boot and idle off that tab, so nothing is carved: 3,860 B of it on a card of 1,706 albums; its address and PSRAM's free beside it; refused while the Dance tab is up, and past 18,432 albums: No room), then the grade's block taken, ranked on the card worker and walked on the loop; its lines give the grade and the block, the hold (the screen lit or dark at the take, the rank and the walk), the rank's priority, the queued, rank and walk ms with the passes and the longest, the loop's pieces in µs, then the snapshot as a page reads it (each list's rows and total, the 7 days, DAYS' span, Not played yet's count), released after it (a console ask holds nothing) unless one was held before (a page's or `Hu`'s: rewritten and kept); `Hv1` the same with Lists forced; `Hn` Not played yet's lean ask (the u40 played set; without the folders' states if refused): its count written into a held snapshot that has landed, else counted from its walk (it needs no snapshot, so it runs with the Dance tab up too; `Hv`, `Hv1` and `Hu` are refused then); `Hn1` without the folders' states, forced; `Hu` a held visit (`Hv`'s ask, its snapshot kept as a page keeps it: released when the Dance tab comes up, not asked again then, and at the library update's fence, then asked again after the Live and Auto DJ's rejoin); `Hu0` releases `Hu`'s snapshot (a page's is kept); `Hk` the held snapshot as a page reads it (its header, each list's rows, with titles once it has landed over this library, and Not played yet's first 20 albums), printed over later passes as the serial port's buffer has room, and cut short (it says so) when that snapshot is released or written over after its header; with no clock `Hk` and `Hl4` mark this session's rows; `Hc0`, `Hc1` the lit cap off, on for this session (RAM; on: the stats pages' asks and `Hv`, `Hn`, `Hu` rank at priority 1 and walk at the dark's pace, lit or not, and a visit's block is given back once its holds reach 3 s in all: Capped), `Hc` which (its default `kLitCap`, on). Under a made-up view (`uiSx1`-`uiSx9`, the `ui` row): its snapshot (views 1, 3 and 4) says so in `Hk` ("MADE UP"), in `Hv`'s and `Hu`'s lines, its release's and `Hu0`'s (which keeps it); `Hv` and `Hu` rewrite it whole at their write, a real snapshot the pages read once the view ends (still the view's if the ask ends first), and `Hn` writes nothing into it (its count from the walk); a view put on the stats pages (at once, or at their next rise) ends a console visit or lean ask under way (`Hv`, `Hn`, `Hu`), its result dropped (S2's `Hr`, `Hl`, `Hw` and `Hp` go on) |
 | | | `a...` | touch and haptics: `a` touch calibration (9 crosses; `a5`-`a9` for fewer), `ac` test taps, `ab` the first-start touch check (`ab0`: ask it again at the next start), `as` status, `ad` remove the calibration (no correction), `ah0` / `ah1` haptics off / on, `ar0` / `ar1` the A-Z rail's ticks off / on, `aq` close (saved on the device) |
 | | | `@...` | not a command: a computer's line (the USB visualizer, [docs/USB-VISUALIZER.md](docs/USB-VISUALIZER.md); the board's status for the terminal player's MP3 Player tab, `@status`, `@count`, `@identify <port>`, `@time [<unix-ms>]` and `@format`, [docs/HOST-STATUS.md](docs/HOST-STATUS.md)). Every byte from the `@` to the end of the line is the line's, never a key; an `@` abandons a half-typed command (logged), except inside an `R` argument that has text (`Rttone:1000@48000`). Typed by hand such a line gets an `@err` reply and does nothing else (but `@status` answers, `@count` counts, `@identify COM5` shows the banner, `@time` says the board's time or sets it and `@format` puts up the format's question, as a computer's would). `tools/usb_viz.py` sends the visualizer's (`--dry-run` prints them instead). If the Core2 starts reading in the middle of one (it booted while the computer sent, or input was lost), the rest of that line is dropped, not run as keys (`[console] dropped ...`); a command sent with its Enter in that moment goes too: send it again |
 
@@ -875,7 +887,8 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       the built-in ones
   QueueSaver          When the queue, its position and the resume point
                       (the second a paused track picks up at, and its
-                      anchor) are saved
+                      anchor) are saved: the file never while a list moves
+                      or a finger is on the glass
   TrackProgress, TrackSeek
                       A track's length (headers, read rate, a truncated
                       file's share); starting part of the way in: an MP3's
@@ -930,7 +943,8 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       letter's two-letter starts
   ThumbCache, ThumbScaler, JpegInfo
                       Album covers as thumbnails: the PSRAM LRU and what's
-                      asked, the card's .565 files; the box-filter scaler;
+                      asked (only what a list at rest still shows), the
+                      card's .565 files; the box-filter scaler;
                       a JPEG's size and whether it is progressive
   TouchCalibration    The touch correction: a monotonic piecewise-linear table
                       per axis, its fit to taps, and its bytes for NVS
@@ -984,6 +998,26 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       capped at 2,000 px/s); how hard a list may use the SPI
                       bus, from the audio buffer's fill
   VScrollMap          The LCD's hardware vertical scroll: which lines to draw
+  RowSlots            A list's six row sprites: which a row takes, which rows
+                      keep theirs, which is rendered ahead of a move, and
+                      which a list caught by a finger gets back
+  ListFrames          What a list does with a loop pass (a frame, a band's
+                      row, the rail alone, nothing), when a move's bus hold
+                      begins on the panel's scan, what the time between two
+                      frames is for, and when the loop keeps above the audio
+                      decoder from one hold to the next (a list that moves by
+                      itself, a finger on its rows, a track playing)
+  ListTouch           What a finger does to a list: a press on what is under
+                      it, a list caught while it moves, a drag, a tap and a
+                      hold, the A-Z rail, the empty state's buttons
+  ListBand, ListStage A list's band drawn in place a row a pass (a scrub's
+                      jump) and the rail's letter; what a recount of the
+                      rows still owes the glass, and the order it is paid in
+  ScrubLetter, PixelZoom
+                      The letter over a list while a finger scrubs its A-Z
+                      rail: the card, the rows around it and the wait after
+                      the lift, pass by pass, and where a lift lands whose
+                      fingertip rolled; a glyph laid in larger, smoothly
   RefillPacer         The decoder's gentle refill after a track start (on)
   BtControl           Bluetooth decisions: media stream (StreamControl), volume
                       (AbsVolumePolicy, GainRamp), reconnect (ReconnectPlanner)
@@ -1036,7 +1070,36 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       the rotation, the trim by the root's ACKS), a play
                       from its start to its end, the plays waiting (a slot
                       the card fails tried again, the same one; the orderly
-                      end's flush), when the loop may write
+                      end's flush), when the loop may write; the listening
+                      stats' hooks (Folds)
+  StatsFold, StatsFile, StatsGlue
+                      The listening stats (/.player/stats.bin,
+                      docs/LISTENING-STATS.md): the fold of the play log's
+                      slots into the records in RAM (40, and the boot's
+                      overflow); the card's files (the read and its
+                      verdicts, the save that merges the records with
+                      stats.bin as it streams, the base and its
+                      compaction); the session's rules (the play log's
+                      Folds, the saves and their refusals, the waits)
+  StatsRank, StatsMap The listening stats' lists (docs/LISTENING-STATS.md
+                      4.3, 6): the shelves ranked over the base, stats.bin
+                      and the records (each its cap and 16), the played set;
+                      the library walked for the album bits (Not played yet)
+                      and the lists' track ids
+  StatsVisit          The stats pages' snapshot (the lists, the 7 days, Not
+                      played yet: one block of at most 4,096 B), the asks'
+                      grades and their layouts, the pages' phase
+  StatsView, StatsText
+                      What the stats pages show and say
+                      (docs/LISTENING-STATS.md 7): each page's look by
+                      state and phase, the counting days a page holds, the
+                      made-up views; every line's words and fit in the ten
+                      languages
+  IdView              A run of track ids read where they are (u16 or u32
+                      at a stride): the queue's adds take one, so a stats
+                      shelf acts on its snapshot's ids in place
+  PathHashWalk        Every library track's path hash, a folder's path
+                      hashed once: Auto DJ's join and the stats' map
   SheetLayout         Where a sheet sits (3 rows, or 4 from y 40)
   DialogLayout        Where a dialog and its buttons sit, and their hit areas
   DialogTouch         Which touch answers a dialog (a press, a tap, the hold
@@ -1084,17 +1147,25 @@ src/                  Core2 firmware
                       CardSpace (the card's free space: FatFs's count, and
                       @count's steps under FatFs's lock)
   ui/                 Ui (the one owner of the display: navigation, tab bar,
-                      overlays, pages), TabBar, ListView (lists on the
+                      overlays, pages; its console commands in UiConsole),
+                      TabBar, ListView (lists on the
                       hardware scroll), Overlays (toast, HUD, sheet, volume
                       sheet, jump grid, dialog, coach cards), FilterSheet
                       (the mood filters' editor), EmptyState,
-                      the pages (NowPlaying, Library, Queue, Dance, Output
-                      with Pair and About), Thumbs (album covers: the
+                      the pages (NowPlaying; the Library tab's two over
+                      LibraryTabPage: LibraryPage, its own lists, and
+                      StatsPage, the listening stats' hub, shelves and
+                      Last 7 days; Queue, Dance; the Output tab's six, an
+                      object each: OutputPage its root, PairPage, AutoDjPage,
+                      LanguagePage, AboutPage with DeviceInfoPage, over
+                      OutputTabPage and OutputParts), Thumbs (album covers: the
                       card worker decodes them below the loop),
                       Fonts + VlwFonts (DejaVu, anti-aliased; CJK and
                       Hangul from the glyph store behind it), Icons +
                       IconData, Gfx (pushes through the scroll and the
-                      bus lock), Theme; Input (the one input layer: corrected
+                      bus lock; a picture that changes in place put whole,
+                      on the panel's scan: PanelScan's Whole), Theme; Input
+                      (the one input layer: corrected
                       touches and the buttons as events, haptic feedback,
                       settings in NVS); CalibrationScreen (touch calibration);
                       BootScreen (the mStream logo and the version);
@@ -1107,7 +1178,9 @@ src/                  Core2 firmware
                       walk, the tag scan, the update step), TagConsole
                       (the other g commands), QueueStore
                       (the queue on the card, its position in NVS), Psram,
-                      SerialConsole, Diagnostics, DanceMode, Screenshot, Haptics,
+                      SerialConsole (the console's keys; main.cpp's commands
+                      and benches in MainConsole, over MainParts), Diagnostics,
+                      DanceMode, Screenshot, Haptics,
                       PowerProbe + PowerLab (power measurement and its knobs),
                       Version (the build's version and ELF hash; the image's
                       app description), BoardGuard (not a Core2: says so
@@ -1122,7 +1195,14 @@ src/                  Core2 firmware
                       console's D; its settings in NVS), Waves (the card's
                       waveform index: Now Playing's shapes, the console's gw?),
                       PlayHistory (the play log on the card: the player's
-                      plays, a slot each, written on the loop; NVS's ids)
+                      plays, a slot each, written on the loop; NVS's ids),
+                      ListeningStats (the listening stats: stats.bin read
+                      at the boot, the folds, the saves, the console's H),
+                      StatsLists (the console's Hr, Hl, Hw, Hp, and the
+                      stats pages' asks and their console twins Hv, Hn, Hu,
+                      Hk, Hc: one ask at a time, its memory given back when
+                      it ends; a visit's snapshot in the Dance tab's block,
+                      lent while a page shows)
   spike/              UI spike tools: input lab, scroll lab, font and thumbnail
                       probes (docs/UI-SPIKE.md)
   main.cpp            Wires it together; input events (the buttons' policy),

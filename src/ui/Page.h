@@ -9,7 +9,9 @@
 #include "NavModel.h"
 
 // A page of the UI: what a tab shows (its root) or what was pushed on it.
-// One object per kind of page (static, in the Ui, no heap churn); the
+// One object per page (static, in the Ui, no heap churn; the Library's own
+// lists are one LibraryPage's, the stats' pages one StatsPage's:
+// Ui::pageFor()); the
 // state of each place it is shown at lives in its nav entry (PageRef): the
 // thing it shows (an artist id...), its scroll position, its expanded row.
 namespace ui {
@@ -33,6 +35,13 @@ enum class PageKind : uint8_t {
   DeviceInfo,  // About's Device info (the board, chips, memory, uptime)
   Language,    // Output > Language: the ten languages (id kFirstBootPicker: the first boot's)
   AutoDj,      // Output > Auto DJ: its switch, settings and status (the engine design's 5.1)
+  // The listening stats' pages (docs/LISTENING-STATS.md 7.1), all three the
+  // StatsPage's (Ui::pageFor()): the hub (id 0), a shelf (id: shelf * 4 +
+  // window, statsview::shelfId()), Last 7 days. lib/core's statsview names
+  // them 15-17 (Ui.cpp checks it).
+  StatsHub,
+  StatsShelf,
+  StatsWeek,
 };
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).
@@ -105,6 +114,14 @@ public:
   virtual void screenOff() {}
   // An album's cover thumbnail arrived (ui/Thumbs): redraw what shows it.
   virtual void thumbReady(uint32_t album) { (void)album; }
+  // The page shows `album`'s cover, or would as soon as it is made (a list's
+  // rows on screen and the ones kept beside them; Now Playing's cover): its
+  // request stays when a list comes to rest, the others go
+  // (Thumbs::dropUnshown()).
+  virtual bool showsCover(uint32_t album) const {
+    (void)album;
+    return false;
+  }
   // 'ui' on the console: one line about its state.
   virtual void describe(char* buf, size_t size) const;
 

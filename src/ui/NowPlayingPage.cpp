@@ -176,9 +176,9 @@ void NowPlayingPage::leave() {
 }
 
 uint16_t NowPlayingPage::navBg() const {
-  // The press look (a Down highlights): not while a play waits (the cover
-  // alone takes the touch then, and isn't lit).
-  return pressed_ == Nav && ui_.state().play != PlayState::Waiting ? col::ROW_SEL : col::BG;
+  // The press look (a Down highlights): not while a play waits for the
+  // headphones (the cover alone takes the touch then, and isn't lit).
+  return pressed_ == Nav && !ui_.state().headphonesWait() ? col::ROW_SEL : col::BG;
 }
 
 void NowPlayingPage::fillNav() {
@@ -219,8 +219,26 @@ void NowPlayingPage::repaint() {
   update(0, false, false);
 }
 
+bool NowPlayingPage::showsCover(uint32_t album) const { return album == playingAlbum(); }
+
 void NowPlayingPage::thumbReady(uint32_t album) {
   if (album == playingAlbum() && !drawn_.coverShown) drawCover();
+}
+
+void NowPlayingPage::put(M5Canvas& c, int x, int y, int w, int h) {
+  if (drawn_.valid) {
+    gfx::pushWhole(c, x, y, w, h);
+  } else {
+    gfx::push(c, x, y, w, h);
+  }
+}
+
+void NowPlayingPage::putRows(M5Canvas& c, int x, int y, int w, int sy0, int sy1) {
+  if (drawn_.valid) {
+    gfx::pushRowsWhole(c, x, y, w, sy0, sy1);
+  } else {
+    gfx::pushRows(c, x, y, w, sy0, sy1);
+  }
 }
 
 void NowPlayingPage::drawCover() {
@@ -246,7 +264,7 @@ void NowPlayingPage::drawCover() {
     c.fillCircle(1 + kCoverPx / 2, 1 + kCoverPx / 2, 28, col::BTN);
     icons::drawCentred(c, icons::kNote, 1 + kCoverPx / 2, 1 + kCoverPx / 2, ui_.state().current >= 0 ? col::DIM : col::FAINT);
   }
-  gfx::pushRows(c, kCoverX - 1, kCoverY - 1, kCoverPx + 2, 0, shownRows);
+  putRows(c, kCoverX - 1, kCoverY - 1, kCoverPx + 2, 0, shownRows);
 }
 
 void NowPlayingPage::drawTitle(int rows) {
@@ -269,7 +287,7 @@ void NowPlayingPage::drawTitle(int rows) {
   if (s.current >= 0) ui_.player().catalog().title(s.trackId, title, sizeof(title));
   const uint16_t ink = s.current >= 0 ? col::TXT : col::DIM;
   const int x = kTextX - kColumnX;
-  if (s.play == PlayState::Waiting) {
+  if (s.headphonesWait()) {
     // The wait's status takes the strip's lower lines: the title on one
     // line over "Waiting for SPYDRONE…" (amber) and "try 2 of 3".
     f.draw(c, Font::Bold, title, x, 9, kTextW, ink, ink);
@@ -289,7 +307,7 @@ void NowPlayingPage::drawTitle(int rows) {
       trf(line, sizeof(line), S::now_playing_wait_connecting);
     }
     f.draw(c, Font::Small, line, kWaitTextX, 43, kWaitTextW, col::DIM, col::DIM);
-    gfx::push(c, kColumnX, kTitleY, w, h);
+    put(c, kColumnX, kTitleY, w, h);
     return;
   }
   // Two big lines (Title), else up to three smaller ones (Bold): too long
@@ -302,14 +320,14 @@ void NowPlayingPage::drawTitle(int rows) {
   for (int i = 0; i < l.count; ++i) {
     f.draw(c, l.bold ? Font::Bold : Font::Title, lines[i], x, titlelayout::lineY(l, i), kTextW, ink, ink);
   }
-  gfx::push(c, kColumnX, kTitleY, w, h);
+  put(c, kColumnX, kTitleY, w, h);
 }
 
 void NowPlayingPage::repaintHeader() {
   // The states with a layout of their own (nothing loaded, no card, a play
   // that waits): all of it, as before.
   const AppState& s = ui_.state();
-  if (s.current < 0 || drawn_.empty || drawn_.noCard || drawn_.waiting || s.play == PlayState::Waiting) {
+  if (s.current < 0 || drawn_.empty || drawn_.noCard || drawn_.waiting || s.headphonesWait()) {
     repaint();
     return;
   }
@@ -324,7 +342,7 @@ void NowPlayingPage::repaintHeader() {
   // colour, as drawCover() has it then); the title strip's.
   const int coverRows = kRowEnd - (kCoverY - 1);
   if (cover_) {
-    gfx::pushRows(*cover_, kCoverX - 1, kCoverY - 1, kCoverPx + 2, 0, coverRows);
+    putRows(*cover_, kCoverX - 1, kCoverY - 1, kCoverPx + 2, 0, coverRows);
   } else {
     gfx::fill(kCoverX, kCoverY, kCoverPx, kRowEnd - kCoverY, col::CARD);
   }
@@ -359,7 +377,7 @@ void NowPlayingPage::drawArtistAlbum() {
     }
     f.draw(c, Font::Body, album, x, kArtistH + kAlbumH / 2, kTextW, col::DIM, bg);
   }
-  gfx::push(c, kColumnX, kArtistY, w, kArtistH + kAlbumH);
+  put(c, kColumnX, kArtistY, w, kArtistH + kAlbumH);
 }
 
 bool NowPlayingPage::seekable() const {
@@ -367,10 +385,10 @@ bool NowPlayingPage::seekable() const {
   return s.current >= 0 && !s.failed && s.seekable && SeekBar::seekable(s.durationMs);
 }
 
-wave::Strip NowPlayingPage::stripNow() const {
+wave::Strip NowPlayingPage::stripNow(bool shapeComing) const {
   const AppState& s = ui_.state();
   return wave::stripOf(bar_, seekable(), s.play == PlayState::Playing, s.positionMs, s.durationMs, ui_.waves().shape(),
-                       s.trackId, ui_.waves().version());
+                       s.trackId, ui_.waves().version(), s.durationKnown, drawn_.strip, shapeComing);
 }
 
 // The strip's x rx..rx + rw - 1, all of it or the part a moved playhead needs, into
@@ -379,6 +397,8 @@ wave::Strip NowPlayingPage::stripNow() const {
 // pushed.
 void NowPlayingPage::drawBar(M5Canvas& c, const wave::Strip& now, int rx, int rw) {
   c.fillRect(0, 0, rw, wave::kStripH, col::BG);
+  // (Its background alone while the track's shape is on its way: wave::stripOf().)
+  if (now.fill == wave::Fill::Blank) return;
   const wave::Inks in = wave::inksOf(now.look);
   if (now.fill == wave::Fill::Bars) {
     // (A Bars strip has the record: fillOf().)
@@ -515,9 +535,9 @@ void NowPlayingPage::drawProgressText(M5Canvas& c, int top) {
     const char* text = fit.text == Text::Full ? mid : fit.text == Text::Base ? base : fit.text == Text::Warn ? warn : "";
     const uint16_t tc = fit.text == Text::Warn ? col::AMBER : mc;
     const int tw = !text[0] ? 0 : fit.text == Text::Warn ? warnW : f.width(Font::Small, text);
-    const int x0 = kW / 2 - fit.width / 2;
-    if (text[0]) f.draw(c, Font::Small, text, x0, textY, tw, tc, col::BG);
-    const int sx = text[0] ? x0 + tw + kSleepGap : x0;
+    const int lineX = kW / 2 - fit.width / 2;
+    if (text[0]) f.draw(c, Font::Small, text, lineX, textY, tw, tc, col::BG);
+    const int sx = text[0] ? lineX + tw + kSleepGap : lineX;
     const uint16_t sc = s.sleepFading ? col::AMBER : col::SOFT;
     if (fit.moon) icons::drawMoon(c, sx, textY - 6, 11, sc);
     if (fit.moonText) f.draw(c, Font::Small, s.sleepShort, sx + kSleepMoonW, textY, sw - kSleepMoonW, sc, col::BG);
@@ -542,15 +562,15 @@ void NowPlayingPage::drawSeekBar(const wave::Strip& now, int rx, int rw, wave::T
       c.fillRect(0, wave::kStripH, kW, wave::kTextRowH, col::BG);
     }
     drawBar(c, now, 0, kW);
-    gfx::push(c, 0, wave::kStripY, kW, wave::kStripAndTextH);
+    put(c, 0, wave::kStripY, kW, wave::kStripAndTextH);
   } else {
     if (rw > 0) {
       drawBar(c, now, rx, rw);
-      gfx::push(c, rx, wave::kStripY, rw, wave::kStripH);
+      put(c, rx, wave::kStripY, rw, wave::kStripH);
     }
     if (text == TextDraw::Draw) {
       drawProgressText(c, 0);
-      gfx::pushRows(c, 0, kTextCellY, kW, 1, 1 + wave::kTextRowH);
+      putRows(c, 0, kTextCellY, kW, 1, 1 + wave::kTextRowH);
     }
   }
   if (rw > 0) drawn_.strip = now;
@@ -590,10 +610,10 @@ void NowPlayingPage::drawReadout() {
   // Entering the scrub's look (or after the middle was drawn again) while
   // a play waits: the buttons' upper halves (y 94-109) would stick out
   // above the readout, so the artist row goes too.
-  if (!drawn_.scrubUp && ui_.state().play == PlayState::Waiting) {
+  if (!drawn_.scrubUp && ui_.state().headphonesWait()) {
     gfx::fill(kColumnX, kArtistY, kW - kColumnX, kArtistH, col::BG);
   }
-  gfx::push(c, 0, kReadoutY, kW, kReadoutH);
+  put(c, 0, kReadoutY, kW, kReadoutH);
   drawn_.scrubUp = true;
   drawn_.readout = bar_.readout();
 }
@@ -607,7 +627,7 @@ void NowPlayingPage::endScrub() {
   drawn_.scrubUp = false;
   const int from = kReadoutY - (kCoverY - 1);  // the sprite's row on the readout's first
   if (cover_) {
-    gfx::pushRows(*cover_, kCoverX - 1, kCoverY - 1, kCoverPx + 2, from, kCoverPx + 2);
+    putRows(*cover_, kCoverX - 1, kCoverY - 1, kCoverPx + 2, from, kCoverPx + 2);
   } else {
     gfx::fill(kCoverX, kReadoutY, kCoverPx, kCoverY + kCoverPx - kReadoutY, col::CARD);
   }
@@ -649,15 +669,15 @@ uint32_t NowPlayingPage::waitSig() const {
 void NowPlayingPage::drawMiddle() {
   // (The glance: the rows while a play waits too; its buttons can't be
   // pressed there, and the title strip says it waits.)
-  if (ui_.state().play == PlayState::Waiting && !readOnly_) {
+  if (ui_.state().headphonesWait() && !readOnly_) {
     drawWaiting();
   } else {
     drawArtistAlbum();
   }
 }
 
-// While a play waits: [Play on speaker] and [Cancel] in the artist and
-// album rows (Cancel reaches the screen's edge; the status is the title
+// While a play waits for the headphones: [Play on speaker] and [Cancel] in
+// the artist and album rows (Cancel reaches the screen's edge; the status is the title
 // strip's, drawTitle()).
 void NowPlayingPage::drawWaiting() {
   using namespace uitext;
@@ -676,7 +696,7 @@ void NowPlayingPage::drawWaiting() {
   c.fillRoundRect(kWaitCancelX, 4, kWaitCancelW, 36, 8, cn);
   f.draw(c, Font::Body, tr(S::now_playing_wait_cancel), kWaitCancelX + kWaitCancelW / 2, 22,
          kWaitCancelW - kWaitButtonPad, col::TXT, cn, Fonts::Align::Centre);
-  gfx::push(c, kColumnX, kArtistY, w, h);
+  put(c, kColumnX, kArtistY, w, h);
 }
 
 void NowPlayingPage::drawTransport() {
@@ -706,7 +726,7 @@ void NowPlayingPage::drawTransport() {
       drawZoneInto(c, z, z * kZoneW + kZoneW / 2, cy, pressed_ == static_cast<Zone>(Volume + z));
     }
   }
-  gfx::push(c, 0, kTransportDrawY, kW, kTransportDrawH);
+  put(c, 0, kTransportDrawY, kW, kTransportDrawH);
   drawn_.shuffle = s.shuffle;
   drawn_.repeat = s.repeat;
 }
@@ -745,7 +765,7 @@ void NowPlayingPage::drawZone(int z) {
   M5Canvas& c = gfx::strip();
   c.fillRect(0, 0, kZoneW, kTransportDrawH, col::BG);
   drawZoneInto(c, z, kZoneW / 2, kTransportDrawH / 2, pressed_ == static_cast<Zone>(Volume + z));
-  gfx::push(c, z * kZoneW, kTransportDrawY, kZoneW, kTransportDrawH);
+  put(c, z * kZoneW, kTransportDrawY, kZoneW, kTransportDrawH);
 }
 
 void NowPlayingPage::drawModes(M5Canvas& c, int cx, int cy) {
@@ -789,11 +809,11 @@ void NowPlayingPage::drawPlayButton(M5Canvas& c, int cx, int cy, bool down) {
 }
 
 
-bool NowPlayingPage::emptyState(EmptyState& e) const {
+void NowPlayingPage::emptyState(EmptyState& e) const {
   const AppState& s = ui_.state();
   if (!s.card && s.libraryTracks == 0) {
     noCardState(e, s.cardKind);
-    return true;
+    return;
   }
   e.icon = &icons::kNote;
   e.title = tr(S::empty_nothing_playing_title);
@@ -811,7 +831,6 @@ bool NowPlayingPage::emptyState(EmptyState& e) const {
     e.buttons[1] = tr(S::empty_shuffle_all);
     e.buttonIcons[1] = &icons::kShuffle;
   }
-  return true;
 }
 
 void NowPlayingPage::onEmptyEvent(const InputEvent& e) {
@@ -878,6 +897,18 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   }
   if (bar_.active()) bar_.live(s.positionMs);  // the marker follows where it plays
   // Nothing queued: the empty state, drawn when it (or the card) changes.
+  // The test compares this pass's values with drawn_'s, the last draw's,
+  // so each is stored as tested (noCard: the card's, two lines down). In
+  // 0.14.0 a second noCard, emptyState()'s result, always true, hid it
+  // inside: with a card in, every pass redrew the whole state, about 38 ms.
+  // Two of emptyState()'s inputs aren't in the test: queueUnread (the
+  // lines) and libraryTracks > 0 (Shuffle all). Once the UI is up, and
+  // while nothing is queued, each changes only with a library rebuild or
+  // update (an unread queue.txt isn't written for an empty queue:
+  // QueueStore::keepUnread()), whose libraryChanged() or libraryUpdating()
+  // repaints this page or the glance. Changed anywhere else, either would
+  // need to be in the test: onEmptyEvent() takes this pass's emptyState()
+  // as the one drawn.
   const bool empty = s.current < 0;
   const bool noCard = !s.card && s.libraryTracks == 0;
   if (empty) {
@@ -886,7 +917,7 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
     if (!drawn_.valid || !drawn_.empty || drawn_.noCard != noCard || drawn_.cardKind != s.cardKind ||
         drawn_.autoDjButton != dj || drawn_.noFit != noFit) {
       EmptyState es;
-      const bool noCard = emptyState(es);
+      emptyState(es);
       // The glance: no Open Library, Shuffle all, Auto DJ or Try again
       // (nothing on it can be pressed), and the state over y 36-175 only,
       // its line under it in the transport's strip. A card in the slot that
@@ -926,7 +957,7 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   const uint32_t names = ui_.player().catalog().namesVersion();
   const bool newTrack =
       all || s.trackId != drawn_.track || (s.current < 0) != (drawn_.current < 0) || names != drawn_.names;
-  const bool waiting = s.play == PlayState::Waiting;
+  const bool waiting = s.headphonesWait();  // (the stats' moment: the play button's spinner alone)
   const uint32_t wsig = waiting ? waitSig() : 0;
   if (!waiting && (pressed_ == WaitSpeaker || pressed_ == WaitCancel)) pressed_ = None;
   const bool scrub = bar_.scrubbing();
@@ -956,9 +987,13 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   uint32_t sleep = s.sleepFading ? 1u : 0u;
   for (const char* p = s.sleepShort; *p; ++p) sleep = sleep * 31u + static_cast<unsigned char>(*p);
   // The seek bar is two draws on two triggers (docs/SEEK-BAR.md 4.5). The strip
-  // when what it shows changed; the text row when what it says did.
-  const wave::Strip strip = stripNow();
-  const wave::Region region = wave::regionToDraw(drawn_.strip, strip);
+  // when what it shows changed (while a new track's shape is still being read,
+  // never the plain line first: bars up stay until it lands, wave::
+  // heldForShape(), and a strip not on the screen yet is its background alone,
+  // wave::stripOf()); the text row when what it says did.
+  const bool shapeComing = ui_.waves().coming();
+  const wave::Strip strip = stripNow(shapeComing);
+  const wave::Region region = wave::regionToDraw(drawn_.strip, strip, shapeComing);
   const wave::TextDraw text = wave::textDraw(strip.look, drawn_.textRow,
                                              second != drawn_.second || durS != drawn_.durationS || s.play != drawn_.play ||
                                                  s.failed != drawn_.failed || s.current != drawn_.current ||
@@ -1024,7 +1059,7 @@ NowPlayingPage::Zone NowPlayingPage::zoneAt(const InputEvent& e) const {
   if (e.y >= kBarTouchY) return Bar;
   // The cover's column: the navigation menu, waiting or not.
   if (e.x < kColumnX) return Nav;
-  if (ui_.state().play == PlayState::Waiting) {
+  if (ui_.state().headphonesWait()) {
     // The title strip holds the wait's status (inert); the rows under it
     // the buttons, which take y 90-137. Cancel reaches the edge.
     if (e.y < kArtistY) return None;
@@ -1214,7 +1249,7 @@ void NowPlayingPage::seekTo(const SeekBar::Out& o, uint32_t nowMs) {
   }
   const PlayState st = player.state();
   const char* then = r == S::Started              ? "plays from there"
-                     : st == PlayState::Waiting ? "waiting, it starts there when they connect"
+                     : st == PlayState::Waiting ? "waiting, it starts there when the wait ends"
                      : st == PlayState::Stopped ? "stopped, the next play starts there"
                                                 : "paused, the next play starts there";
   Serial.printf("[ui] now playing: seek %s -> %s of %s (%s): %s\n", from, to, of, how, then);
@@ -1247,7 +1282,7 @@ void NowPlayingPage::onEvent(const InputEvent& e) {
   }
   bar_.cancel();  // (a Down: a touch whose end never came is over)
   const Zone z = zoneAt(e);
-  const bool waiting = s.play == PlayState::Waiting;
+  const bool waiting = s.headphonesWait();
   if (e.type == T::Down) {
     pressed_ = z;
     if (z == Bar) {
@@ -1362,34 +1397,39 @@ void NowPlayingPage::describe(char* buf, size_t size) const {
   char* rest = buf + n;
   size_t room = size - static_cast<size_t>(n);
   int m = 0;
-  const wave::Strip strip = stripNow();
+  const wave::Strip strip = stripNow(ui_.waves().coming());
   const bool bars = strip.fill == wave::Fill::Bars;
-  switch (strip.look) {
-    case wave::Look::Inert: m = snprintf(rest, room, "; the bar: inert"); break;
-    case wave::Look::RestPlaying:
-    case wave::Look::RestPaused:
-      // (The live x, where a touch finds the knob: what is drawn stands on the
-      // whole second, up to a second's px behind it. The glance's plain line
-      // has no knob: its fill ends there.)
-      m = snprintf(rest, room, "; the bar: rest, %s at x %d",
-                   bars        ? "the playhead"
-                   : readOnly_ ? "the fill's end (no knob on the glance)"
-                               : "the knob",
-                   wave::playheadX(s.positionMs, s.durationMs));
-      break;
-    case wave::Look::Pressed: m = snprintf(rest, room, "; the bar: pressed"); break;
-    case wave::Look::Off: m = snprintf(rest, room, "; the bar: off"); break;
-    case wave::Look::Scrubbing: {
-      if (bar_.staying()) {
-        m = snprintf(rest, room, "; the bar: staying");
+  if (strip.fill == wave::Fill::Blank) {
+    // (A repaint with the track's shape still on its way: wave::stripOf().)
+    m = snprintf(rest, room, "; the bar: blank (its shape is being read)");
+  } else {
+    switch (strip.look) {
+      case wave::Look::Inert: m = snprintf(rest, room, "; the bar: inert"); break;
+      case wave::Look::RestPlaying:
+      case wave::Look::RestPaused:
+        // (The live x, where a touch finds the knob: what is drawn stands on the
+        // whole second, up to a second's px behind it. The glance's plain line
+        // has no knob: its fill ends there.)
+        m = snprintf(rest, room, "; the bar: rest, %s at x %d",
+                     bars        ? "the playhead"
+                     : readOnly_ ? "the fill's end (no knob on the glance)"
+                                 : "the knob",
+                     wave::playheadX(s.positionMs, s.durationMs));
+        break;
+      case wave::Look::Pressed: m = snprintf(rest, room, "; the bar: pressed"); break;
+      case wave::Look::Off: m = snprintf(rest, room, "; the bar: off"); break;
+      case wave::Look::Scrubbing: {
+        if (bar_.staying()) {
+          m = snprintf(rest, room, "; the bar: staying");
+          break;
+        }
+        char to[16], live[16];
+        mmss(bar_.targetMs(), to, sizeof(to));
+        mmss(bar_.liveMs(), live, sizeof(live));
+        m = snprintf(rest, room, "; the bar: scrubbing to %s (%s; readout %s; %s plays)", to,
+                     bar_.knobGrab() ? "drag from the knob" : "drag", bar_.readoutLeft() ? "left" : "right", live);
         break;
       }
-      char to[16], live[16];
-      mmss(bar_.targetMs(), to, sizeof(to));
-      mmss(bar_.liveMs(), live, sizeof(live));
-      m = snprintf(rest, room, "; the bar: scrubbing to %s (%s; readout %s; %s plays)", to,
-                   bar_.knobGrab() ? "drag from the knob" : "drag", bar_.readoutLeft() ? "left" : "right", live);
-      break;
     }
   }
   if (m < 0 || static_cast<size_t>(m) >= room) return;

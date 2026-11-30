@@ -637,6 +637,10 @@ void AutoDj::stepJoin(const Env& env) {
     if (!index || !index->ready() || !env.uiStarted || env.cardHeld) return;
     if (block_ == Block::Build || block_ == Block::Reads) return;
     if (block_ == Block::Retry && static_cast<int32_t>(env.nowMs - retryAtMs_) < 0) return;
+    // The listening stats' boot scan holds blocks (its ranges', its
+    // overflow's): the join would place around them, and can't around a full
+    // log's overflow (docs/LISTENING-STATS.md 5.14). Its next pass.
+    if (env.statsHold) return;
     block_ = Block::None;
     beginJoin(index);
     return;
@@ -646,6 +650,22 @@ void AutoDj::stepJoin(const Env& env) {
   join_.stepPass(index, passTimeLeft, &clock);
   ++joinPasses_;
   joinStatus();
+}
+
+bool AutoDj::joinPending() const {
+  if (file_ != File::Open || !dj_.settings().on) return false;
+  using S = autodj::Join::Status;
+  const S s = join_.status();
+  if (s == S::Working) return true;
+  const LibraryIndex* index = const_cast<Library&>(lib_).index();
+  if (s == S::Ready) return !join_.matches(index);
+  // Idle or Aborted: due when stepJoin() would begin it, the index readable
+  // and neither the next build (Block::Build) nor a run of failed reads
+  // (Block::Reads) holding it; an update it was given back to is the
+  // update's (the rank waits for that anyway). With no readable index it
+  // isn't due: a rank asked then would wait for a join that never begins.
+  if (!index || !index->ready()) return false;
+  return (s == S::Idle || s == S::Aborted) && block_ != Block::Build && block_ != Block::Reads;
 }
 
 void AutoDj::beginJoin(const LibraryIndex* index) {

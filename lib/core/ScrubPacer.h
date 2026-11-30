@@ -48,10 +48,28 @@ public:
   bool bandDue(uint32_t nowMs) const;
   // A position is owed (asked for and not drawn yet).
   bool owed() const { return owed_; }
+  // The finger has asked for no other position for `ms` (since it landed,
+  // or since its last move): it rests there. (A scrub's letter prepares
+  // the rows of where it rests: ui/ListView.)
+  bool rested(uint32_t nowMs, uint32_t ms) const;
+  // The caller took note of where the finger rests (the letter's rows of
+  // that place): the moves from here on are counted.
+  void settled() { sinceSettled_ = 0; }
+  // The finger's lift comes on the heels of a move or two that followed a
+  // rest: they were its leaving the glass, not a place it asked for (a
+  // fingertip rolls as it lifts: on the Core2 seven of fourteen lifts came
+  // 9 to 18 ms after a last move, a sample or two of the panel's). True:
+  // a place was settled() on, the position has changed at most `moves`
+  // times since (and has), the last of them no more than `ms` ago.
+  bool smeared(uint32_t nowMs, uint8_t moves, uint32_t ms) const;
+  // The moves since settled() (kUnsettled: no place was; it stops at 254).
+  uint8_t sinceSettled() const { return sinceSettled_; }
+  static constexpr uint8_t kUnsettled = 255;
 
 private:
   Config config_;
   bool owed_ = false;
+  uint8_t sinceSettled_ = kUnsettled;  // (in the padding: the pacer is ListView's, whose size is pinned)
   uint32_t changedMs_ = 0;  // the last targetChanged()
   uint32_t drawnMs_ = 0;    // the last bandDrawn() (or begin()'s stand-in)
 };

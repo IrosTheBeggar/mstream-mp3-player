@@ -22,10 +22,10 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  LibraryIndex  LibrarySynth  TextFold  TouchGesture           |
               |  LibraryBuilder  LibraryUpdate  CardJobs  ScanScheduler       |
               |  KineticScroll  ScrollGovernor  VScrollMap  RefillPacer       |
-              |  ScanSync  ScrubPacer  RadioLinkNotes                         |
+              |  ScanSync  ScrubPacer  RowSlots  ListFrames  RadioLinkNotes   |
               |  ByteStream  QueueModel  QueueText  TrackCatalog              |
               |  TouchCalibration  TouchCheck  TouchRecognizer  ButtonGesture |
-              |  ButtonPolicy  InputEvent                                     |
+              |  ButtonPolicy  InputEvent  ListTouch  ListBand  ListStage     |
               |  NavModel  FrameClock  ListLayout  BitSet  TextFit            |
               |  TabBarModel  TrackProgress  JumpIndex  OggPage  OggOpus      |
               |  ThumbCache  ThumbScaler  JpegInfo                            |
@@ -42,12 +42,17 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  MoodFilter (the mood tail, the word, the filter's rules)     |
               |  FilterGrid  FilteredAlbums (the filters' editor, Albums)     |
               |  PlayLog (the play log: slot, files, tracker, outbox, gate)   |
+              |  StatsFold  StatsFile  StatsGlue (the listening stats)        |
+              |  StatsRank  StatsMap  PathHashWalk (their lists, their map)   |
+              |  StatsVisit (their pages' snapshot, its grades, the phase)    |
+              |  StatsView  StatsText  IdView (their pages; the queue's view) |
               +------------------------------+--------------------------------+
                                              |
               +------------------------------+--------------------------------+
   src/        |  audio/  Core2AudioBackend (decode task), RingOutput,         |  Arduino-ESP32 3.x
   (Core2)     |          BtSink (ESP32-A2DP source), SpeakerSink (M5.Speaker) |  (pioarduino),
               |  storage/LocalStorage   app/SerialConsole   app/Library        |  M5Unified/M5GFX,
+              |  app/MainConsole + ui/UiConsole (the console's commands)      |
               |  storage/CardFat (FatFs), storage/SectorDisk (sector cache)   |
               |  app/CardWorker + app/CardTasks (covers, walk, scan, update)  |
               |  app/QueueStore   ui/Input   ui/CalibrationScreen             |
@@ -62,12 +67,15 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         ui/HotMem), Overlays, pages,                          |
               |         Fonts (VLW DejaVu + CJK store), Icons, Gfx, Thumbs,   |
               |         EmptyState, FilterSheet (the mood filters' editor)    |
+              |         StatsPage (the Library tab's listening stats pages)   |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
               |  app/AutoDj + app/AutoDjStore (Auto DJ: its index, NVS)       |
               |  app/Waves (the waveform index: Now Playing's shapes)         |
               |  app/PlayHistory (the play log on the card: plays.jnl, NVS)   |
+              |  app/ListeningStats (listening stats: stats.bin, console H)   |
+              |  app/StatsLists (their lists, the pages' asks: console H)     |
               |  main.cpp: input events, Bluetooth events, UiHost             |  ESP8266Audio
               +---------------------------------------------------------------+
 ```
@@ -411,8 +419,8 @@ The rules that keep it deadlock- and glitch-free:
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
 | speaker pump | 1 | 3 | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
 | M5.Speaker | 1 | 2 | mixes to 44.1 kHz mono (its input is always 44.1 kHz now); runs only while the amp is on |
-| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves or a finger is on its A-Z rail), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
-| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`HoldBoost` in ui/ListView: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold; rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
+| the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves or a finger is on its A-Z rail; but a scrub's letter whose finger rests, or has lifted, has its rows' covers loaded: `Ui::listHoldsCard()`), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
+| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
 
 ### The loop's pass
 
@@ -422,7 +430,8 @@ The rules that keep it deadlock- and glitch-free:
    the console's bytes, the Bluetooth events and the session, PlayGate,
    the sleep timer, `player.update()` (a natural end, a failure, a heard
    gapless join), the idle power-off, the power settings and a CPU
-   speed's restart, `audio.loop()`, the power lab.
+   speed's restart, **the loop's rule for its own card writes**
+   (`loopWrites()`: below), `audio.loop()`, the power lab.
 2. **`stepCardGuard()`:** what the SD wrapper's guard found at FatFs's
    remounts (a card pulled and put back, or another put in: METADATA.md
    3.8); the same card: the play log's `remounted()` first. Then
@@ -454,11 +463,33 @@ The rules that keep it deadlock- and glitch-free:
    position and the resume point (Library and queue, below). Then
    **`stepPlays()`**: the play log's look at the backend's position for
    the play under way (`app/PlayHistory`, Storage below), and, when the
-   pass's audio and list let it (lib/core `PlayLog`'s `WriteGate`) and the
+   loop's rule for its card writes lets it and the
    card isn't held, out of the slot or refusing writes (METADATA.md 3.10),
    a piece of the boot's scan of the log or one play's slot (`Outbox`: a
    play the card failed waits first in line for its next try, 5 s on or at
-   the card's remount, and nothing is written behind it meanwhile).
+   the card's remount, and nothing is written behind it meanwhile). The
+   listening stats ride on it (`app/ListeningStats`, Storage below): their
+   look at each pass first (the update step's safe point, which a boot's
+   compaction waits for; Auto DJ's join; a library update asked), a piece
+   of the boot's scan waiting a pass while that join is Working, or, before
+   its first piece, while an update is asked (its ranges' block and
+   overflow chunks are carved only in a pass that may carve). Then, at a
+   pass the gate lets through, one thing of the card's
+   (`statsglue::turnOf()`): a stats save due first (the records' save at
+   24 plays since the last, behind an update's fence until 40; the boot's
+   save tried again, its overflow held), else one play's slot, else the
+   console's `Hs` once no slot is due, else one of the console's looks
+   that read the card (`H`'s card part, `Hd`, `Ht`; never behind an
+   update's fence). While the scan holds its blocks a
+   library update asked waits in Asked (`LibraryUpdate::Wait::Stats`) and
+   Auto DJ's join doesn't begin; while it holds overflow chunks (a fold
+   past the 40 records: a full log's, once a card) a track's start waits
+   (main.cpp's `OutputHold` holds a start that isn't from Playing, as for
+   the headphones; `stepPlayGate()` gives PlayGate `In::statsHold`, which
+   starts a wait the stats held alone once they let go, and releases a
+   wait for the headphones, begun as ever, only after it). A card that
+   goes away mid-scan, which stops the scan there, ends the stats' fold as
+   a partial scan's, its blocks given back (`ListeningStats::scanAway()`).
 5. A track's learned length, a restart that is due, the `[queue] now at`
    and Repeat One lines, the spike tools, the calibration, the dancer.
 6. **`userInterface->loop()`:** the snapshot (`MainUiHost::snapshot()`,
@@ -507,6 +538,54 @@ The rules that keep it deadlock- and glitch-free:
   fails. So Auto DJ never puts a library update off to the next boot
   (logged: `[dj] the library update's memory check: the join given back
   ...`).
+
+**One rule for the loop's own card writes** (2026-11-27). The loop task
+writes to the card itself in three places: a play's slot and the listening
+stats' saves (`app/PlayHistory`), the queue's file (`app/QueueStore`), and
+the Opus open cache (`Core2AudioBackend::saveOpusCache()`). A write holds
+the loop for as long as the card takes, and the loop draws a moving list's
+frames and answers the finger; the card's other reader is the decoder. So
+one gate (lib/core `PlayLog`'s `WriteGate`, which was the play log's own)
+is asked once a pass (main.cpp's `loopWrites()`, after the player's update
+so a join is taken first) and its word handed to all three:
+
+| Its word | Until | The play log, the stats | The queue's file | The Opus cache |
+|---|---|---|---|---|
+| a start | 2 s after a start or a join; a seek's start taken up | waits | waits, until the file is 30 s behind | waits |
+| the gapless window | the heard track's last 5 s, the decoder at its end | waits | the same | waits |
+| the ring | playing, the ring under half | waits | the same | waits |
+| an underrun | 5 s after one | waits | the same | waits |
+| a list moving | it rests, or the finger leaves the A-Z rail (`Ui::listMoving()`) | waits | waits, however long | waits |
+| a finger down | it lifts, or has rested still 15 s (`Input::touching()`) | waits | waits, however long | waits |
+
+The queue's file alone has a limit on the audio's reasons
+(`QueueSaver::Hold::Audio`): a run of tracks shorter than those moments
+(7 s) never leaves them, and the file must not wait for its end (the soak
+that gave it its 30 s rule, Library and queue below; host-tested with every
+pass held: a write at most every 37.4 s). A list or a finger holds it
+however long: a hand comes off the glass. A write under way stops between
+two passes, its temporary file open, and goes on at the pass that lets
+it. The position and the resume point are NVS's and wait for nothing
+(1-2 ms each); `flushNow()` (a power-off, the library update's fence, the
+guard's restart) takes no hold.
+
+Until then only the play log waited. `queue.txt` was written 2 s after an
+edit and the Opus cache 3 s after an open, whatever the list did: add an
+album, scroll on, and the write landed in the scroll. MEASURED on the
+owner's Core2 (its 39-track queue, an album of 4 added from the console,
+then two flings of the Artists list, nothing playing; a timer round
+`queueStore.loop()` in both builds, not kept): the save is two passes, 4-9
+ms (the temporary file opened, its lines) and 24-41 ms (the rest, its close
+and the rename). On main they came 2.0 s after the add, in the fling, whose
+frames were 31.0 ms apart at most (2 of 289 late); with the rule they came
+53 ms after the list rested, 6.5 s after the add, and the fling's frames
+were 15.4 ms apart at most, none of 286 late. Under a finger held 5 s on
+the Library's header: on main 2.0 s after the add, the finger down; with
+the rule at its lift. `q` says what holds a write (`file generation N (to
+write: held while a list moves or a finger is down)`). Not checked on the
+device: the audio's reasons for the queue's file (the gate is the one the
+play log's device rounds ran: METADATA.md, LISTENING-STATS.md) and the
+Opus cache's save (no Opus track was played).
 
 ### The loop task's stack
 
@@ -576,6 +655,48 @@ hundred bytes in PSRAM (app/TagConsole's `Work`).
   own worst (about 4.9 KB, the power probe's CSV) and the boot's. It
   prints no `[console]` line; `ui`'s lowest since the boot shows it
   (METADATA.md 6.3.1, L1).
+- **The listening stats save on the loop** (Storage below;
+  [LISTENING-STATS.md](LISTENING-STATS.md) 11), their writer, its plan,
+  the merge's row readers and its buffers in PSRAM (`statsfile::kWorkBytes`,
+  11,456 B, carved for each read and save), never on this stack.
+  `-fstack-usage`'s sums with the core2 build's flags (MEASURED-HOST,
+  FatFs's own frames not counted; S1's rework, R5): the records' save,
+  once each 24 plays (`PlayHistory::loop` → `ListeningStats::runSave` →
+  `statsglue::Glue::saveNow` → `recordsSave` → `commit` →
+  `statsfile::Store::save` → `replace` → `toTwin` → `FatFs::rename`),
+  1,488 B (its sort of the records, a heap sort, 1,136 B; its merge's
+  read of `stats.bin`, 1,056 B), and a boot overflow's try the same; a
+  rotation's save under a play's write (`PlayHistory::loop` →
+  `Outbox::writeOne` → `append`, `put`, `place` → `rotate` →
+  `Glue::save` → `commit` → `Store::save` → `replace` → `toTwin` →
+  `rename`) 2,464 B, under the rotation's own deepest (its `onOp` printf,
+  about 2,592 B), and 2,736 B in the orderly end's flush; the boot's save
+  1,696 B; `Hs` 1,456 B; a remount's read of `stats.bin`, at the boot's
+  scan's next piece (`loop` → `mayScan` → `Glue::reserve` → `settle` →
+  `readNow` → `Store::read` → `promoteHeld` → `replace` → `toTwin` →
+  `rename`), 1,568 B; the console's looks that read the card, in `Hs`'s
+  turn since the plan's internal-RAM review (`PlayHistory::loop` →
+  `ListeningStats::runLook` → `printDays` → `Glue::lookDays` →
+  `lookRows` → `FatFs::openRead`), `Hd`'s open 1,296 B, its line about
+  2,096 B with printf's own; `Ht`'s open 1,248 B; `H`'s card part's open 848 B (each look's lines, printf's own with them, under `Hd`'s).
+  From `loop()`'s own 592 B the records' save is
+  2,080 B and a rotation's 3,056 B. A save's `[listen]` line runs printf
+  (about 1,392 B: `_svfprintf_r` 800 B, the ms's `_dtoa_r` 160 B): the
+  records' 2,000 B and the boot's 2,208 B from `PlayHistory::loop`, under
+  their saves; a rotation's is owed to the next pass
+  (`ListeningStats::owedLine()`, 1,856 B), since under its save it was
+  the deepest of all (about 2,976 B: the rework review). A tmp an earlier save holds is
+  promoted in a call of its own (`Store::promote()`), never under the
+  save's frame, and the records sort by a heap sort, not `std::sort`,
+  whose introsort recursed up to about 2 KB more under `Store::save`.
+  Read on the device as a bound (the lowest since the boot, unchanged
+  across each save): 3,700 B across the move's two records' saves (the
+  plan's run M), 3,508 B across B1's M2 save (225 ms), 3,708 B through
+  a full log's boot save and B2's 17 failed records' tries, all over the
+  house's lowest, 2,548 B left under a held boot with DO low
+  (METADATA.md 3.8). S1 as first built's boot save left 3,700 B unused
+  (round 1's run K). The rotation's save read 3,708 B at every stop of
+  the plan's K (two rotation saves, 2026-11-19); DO low is not read yet.
 - **ESTIMATED worst cases**, bytes used from the stack's top (from the
   image: each function's `entry` frame, its calls and long calls, the
   VFS's, FatFs's disk and the console's function pointers by hand, the
@@ -1350,6 +1471,13 @@ and offsets; its art, `CrabArt`, is generated by `tools/crab_art.py` from
 RGB565 sprite in PSRAM), or the first stick figure (`DancePose`, an 8-bit
 sprite). Console `m` or a tap on the dancer swaps them. Design, commands and
 results: [MASCOT-POC.md](MASCOT-POC.md).
+The tracker's scratch (2,048 mono frames, 4,096 B of PSRAM, carved at
+`DanceMode::begin()` and kept) is read only while the tab is up. While it is
+down it is lent (`DanceMode::lendScratch()`) to the listening stats' pages'
+snapshot, and to the console's made-up views' (`uiSx1`, 3 and 4), and
+`setActive(true)` takes it back before the
+tracker reads into it (`dancelend::reclaim()`: the snapshot released; Library
+and queue's Listening stats bullet; LISTENING-STATS.md 9.7).
 
 **Frame rate** (`DanceRate` in lib/core, host-tested: test_dance_rate;
 [ENERGY.md](ENERGY.md) item 8). The rate follows what the last frame
@@ -1493,8 +1621,10 @@ is one read; OPUS.md section 10) and `thumbs/` (the album covers'
 thumbnails, below); on the card also `tags.bin` and its journals
 `tags.jnl` and `walk.jnl` (the device's tag records: docs/METADATA.md
 3.3.2), `device.txt` (what this firmware reads, for the transfer software:
-METADATA.md 2.15), `plays.jnl` and `plays.1.jnl` (the play log, below)
-and, for one boot, `build.req` (a library build deferred to the next
+METADATA.md 2.15), `plays.jnl` and `plays.1.jnl` (the play log, below),
+`stats.bin` and the base file it names, `stats-<gen>.bin` (the listening
+stats, below; `stats.tmp` during a save, `stats.bad` a corrupt one set
+aside) and, for one boot, `build.req` (a library build deferred to the next
 boot). The transfer software's `/.mstream` (its root, its tags file, its
 AutoDJ index, its thumbnails) is read, never written, but for the root's
 ACKS section, which the play log trims by.
@@ -1511,8 +1641,10 @@ and how it ends (completed, skipped, stopped: `setPlays()`); the
 waits; the loop writes it when `WriteGate` lets it (not from 5 s before
 the heard track's end to 2 s after the next one's start, not during a
 seek or a start's refill, not with the ring under half, not within 5 s of
-an underrun, not while a list moves or a finger is on its A-Z rail, the
-write being on the loop that draws the list's frames): the file's size and
+an underrun, not while a list moves or a finger is on its A-Z rail or
+anywhere on the glass, the write being on the loop that draws the list's
+frames and answers the finger; the loop's one rule for its own card
+writes, "The loop's pass" above): the file's size and
 FAT time (`f_stat`), its start from the
 board's clock (`boardclock::at()`; 0 while unset), the seq in NVS
 ("plays"/"seq") first, then one append and its `f_sync`, rotating into
@@ -1530,7 +1662,16 @@ the log's files a few reads a pass (the boot rules for the seq and the
 boot count; the trim of the files the root's ACKS acknowledges whole:
 the root is read with the board's id, its ACKS rows kept first). The same
 card mounted again (`stepCardGuard()`): the cut-rename rule again, and
-before the boot's first slot the scan again from its start.
+before the boot's first slot the scan again from its start. The next
+seq also takes the seq the root's ACKS holds for this board and epoch,
+and with the listening stats their MARK's (METADATA.md 2.20.4: a log
+trimmed behind an NVS put back never reuses a seq). With the listening
+stats (below; the journal's `Folds`, null without them): the scan reads a
+new epoch's files too (0.14.0's read nothing on a new epoch with no
+ACKS), each file opened so that one the card failed to give whole is
+known (no stats save that session); a file is trimmed only once the
+stats on the card hold its plays as well; and a rotation saves the stats
+first when `plays.1.jnl` holds a play they don't.
 Before every orderly power-off and restart, after the settings the taps
 queued (`lib/core/OrderlyEnd`, main.cpp's `endInOrder()`), the open play
 ends, stopped, and is written (`PlayHistory::flush()`: the idle power-off,
@@ -1538,6 +1679,81 @@ the CPU speed's restart, `restartNow()`): each play waiting once, in
 order, until the card fails one or 3 s are up
 (`PlayHistory::kFlushBudgetMs`), so the end never waits on a card gone
 bad. Log lines: `[plays] ...`, one per slot with the time its write took.
+
+**The listening stats** (`/.player/stats.bin` and the base it names;
+[LISTENING-STATS.md](LISTENING-STATS.md), METADATA.md 3.11; that plan's
+S1, reworked by its 5.14: counted and saved; on the screen since S3b,
+the UI's Library paragraph below):
+every play on the card, from every player that wrote its log, counted
+from the play log into one card container. RAM holds a fixed few
+kilobytes; the aggregate lives in `stats.bin` alone, and each save merges
+the plays since the last into it as it streams. lib/core `StatsFold` is
+the fold (HEAD's totals; MARK, the highest seq folded for each deviceId
+and epoch, kept for good; the records: up to 40 slots folded since the
+last save; past them, a boot's overflow in chunks), `StatsFile` the
+card's files (the read and its verdicts; the save, a counting pass and a
+writing pass over `stats.bin`'s HOUR, DAYS, RCNT and TRKD merged with the
+records; the compaction into a new base, three sorted streams; and
+`stats-<gen>.bin`), `StatsGlue` the session's rules and the journal's
+`Folds`: each host-tested against tools/statsref.py's fixtures and
+sessions (test_stats_fold, test_stats_file, and test_stats_store through
+the real journal, tracker and outbox). `app/ListeningStats`, a member of
+`app/PlayHistory`, is the firmware's side. The read is in
+`PlayHistory::begin()`, before the journal's: `stats.bin` read whole in
+one pass, each section's CRC and order checked as it streams, HEAD and
+MARK kept, the rest not; its base read whole; a card fault read again
+after 100, 300 and 1,000 ms (a remount's read once, at the boot's scan's
+next piece). Unread, or a newer stats firmware's, the stats are off this
+session, and the log is trimmed by nothing (no MARK known); corrupt
+twice, it is set aside as `stats.bad` and counting starts again from the
+log. The boot's scan folds each slot above the MARK it read, once, into
+the records (40, in internal RAM); past them (a card a 0.14.0 player used, or a session whose
+saves failed) into overflow chunks, at most 16 for a full log, in one
+arena carved at the top of PSRAM's largest free block (64 KB kept free
+with it carved, the free block above it closed by caps until the save:
+LISTENING-STATS 5.14's fix A). Each play
+written is folded live into the records (RAM only: no card write for a
+play but its slot). Saves: at the scan's end, inside `finishScan()`
+before its trim (the only one that may compact, and only at the update
+step's safe point; with an overflow whose save failed, tried again 100,
+300 and 1,000 ms apart, four tries, before the session is behind its
+log); the records' save, once the records number 24, at a pass the write
+gate lets through, before that pass's slot (behind a library update's
+fence only at 40; never in the orderly end's flush); before a rotation
+deletes a `plays.1.jnl` holding plays the card's stats don't (in that
+flush only with 1 s of its 3 s left); and the console's `Hs`. Each is the
+queue's commit: `stats.tmp` written in pieces ending on the file's 4 KB
+boundaries, its size checked, then the rename; a tmp whose rename the
+card refused is held (the records it took are in it) and promoted at the
+next save. No free space is asked for first: on a card with one free
+cluster each failed try after the first held the loop about 5.3 s on
+the device before #63 (FatFs's search for `stats.tmp`'s clusters reads
+the whole FAT: LISTENING-STATS 5.14's B2); with #63's hole hint
+(METADATA.md 3.2.4) each took 98-191 ms (the plan's visit B, 2026-11-19);
+the first allocation after a computer filled the card still walks the
+FAT once a mount (5,523 ms), and a few free clusters far apart or a free
+count not known stay uncured, by code (LISTENING-STATS 13's "A nearly
+full card"; a save doesn't check free space first: the owner's call, settled 2026-11-19). A save is refused with the card away
+or another card in the slot, after a log file not read whole, once the card's `stats.bin` is no
+longer the copy this RAM stands on (another player had the card: its
+stats aren't saved over), and once the session is behind its log (the
+41st record with a save that didn't land, the boot's overflow unsaved, a
+held tmp lost, a section of `stats.bin` damaged under the session): the
+next boot folds what the log still holds, and a rotation meanwhile loses
+those in `plays.1.jnl` to the stats. With nothing new a save writes
+nothing. A library update costs the stats nothing: no save, no give-back,
+no read after it. But the boot's scan doesn't begin while an update is
+asked, and once it has begun an update asked waits for its blocks (the
+ranges' block, the overflow), Auto DJ's join doesn't begin while they are
+held, and a track's start waits while overflow chunks are held (a start
+from a pause, a stop or a wait; a track following one playing isn't
+held). Log lines: `[listen] ...` (the read, each save with its ms and
+bytes or why not, the boot's fold at the scan's end, the overflow's
+tries); `[play] the start waits for the listening stats ...`; the
+console's `H` commands (README). (As first built, 2026-11-11, the stats
+held their aggregate in PSRAM, 62-195 KB, and gave it back during each
+library update; S1's device round 2 found the blocks carved again after
+each update moved the decoders' long-lived blocks: the plan's 5.14.)
 
 **FatFs itself, for the card's records** (`storage/CardFat`, METADATA.md
 3.8): the validation walk lists `/music` with `f_readdir`, whose `FILINFO`
@@ -2078,7 +2294,7 @@ a beta); the README has how to cut one.
   changed). With no `v*` tag reachable, `--always` gives only a hash, and
   the build reads `v<NEXT_RELEASE>-dev+abc1234[-dirty]`; `NEXT_RELEASE`, at
   the top of the script, is the only place a version is written by hand.
-  Without git at all: `v0.15.0-dev+nogit`.
+  Without git at all: `v0.16.0-dev+nogit`.
 - **One file recompiles.** The script writes
   `$BUILD_DIR/generated/PlayerVersion.h` (`PLAYER_VERSION`, the commit,
   its date and time in UTC), rewritten only when its text changes, and
@@ -2279,7 +2495,7 @@ strings.
     already played folder by folder.
   - **Sort names** (`textfold::sortName()`): the Artists and Albums lists,
     an artist's albums, their A-Z rail buckets and jump grid
-    (`LibraryPage::railName()`) and an artist row's initial go by the name
+    (`LibraryTabPage::railName()`) and an artist row's initial go by the name
     past one leading article: mStream's list (its `orderName`), the, el,
     la, los, las, le, les, not "A"/"An". "The Lantern Choir" is under L, its
     name shown whole; names that sort alike go by their whole names
@@ -2499,7 +2715,14 @@ strings.
   current entry and + Queue after the highest rank, never shuffled in (the
   listener put them there); a move to play next ranks the moved right after
   the current entry; an add to an empty queue is laid out as a Play from
-  its first.
+  its first. The three adds (`replace()`, `insertNext()`, `append()`, and
+  `PlaybackController`'s `playNow()`, `playNext()` and `addToQueue()`)
+  take the tracks as a u32 array or as an **id view** (`lib/core/IdView`:
+  u16 or u32 ids at a stride, read in place, made only by `IdView::of()`
+  and `IdView::u16()`); the array forms are views of the array, and the
+  queue copies the ids either way. So a stats shelf acts on its
+  snapshot's u16 ids where they are, nothing copied or carved for the
+  act (LISTENING-STATS.md 7.6; `test_queue` pins the two forms equal).
   **Auto DJ's add** ([AUTODJ.md](AUTODJ.md)) is `appendQuiet(track)`: one
   entry at the end, as an `append()` of one (ranked after the highest
   rank while shuffled, never shuffled in; the current entry on an empty
@@ -2617,7 +2840,11 @@ strings.
   before the queue). The file is rewritten 2 s after the
   last edit, 32 lines a loop pass (a 10,000-track queue is ~700 KB and never
   holds the loop), into `queue.tmp`, then renamed over `queue.txt`; an
-  edit while a write is under way drops that write. On a nearly full card
+  edit while a write is under way drops that write. Its passes wait for
+  the loop's rule for its own card writes ("The loop's pass", above;
+  `QueueSaver::Hold`): no pass of it while a list moves or a finger is on
+  the glass, and none in the audio's moments until the file is 30 s
+  behind. On a nearly full card
   `queue.tmp` takes the clusters the last save freed at once (the hole
   hint, METADATA.md 3.2.4). Before it, with one free cluster, two saves in
   a row read the whole FAT between them (on the host model, and on the
@@ -2784,7 +3011,16 @@ strings.
   another index. Switched off, the join is given back (155,284 B at
   19,410 tracks, MEASURED 2026-10-13), so a listener who never uses Auto
   DJ keeps that PSRAM. All of it is in PSRAM; internal RAM holds
-  main.cpp's pointer.
+  main.cpp's pointer. The join's Folders and Hash phases (each folder's
+  path hashed once, each track's hash from its folder's) are
+  `lib/core/PathHashWalk`'s (`pathhash::Walk`, with `trackPathHash()`),
+  the walk the listening stats' map takes too (LISTENING-STATS.md 6.2):
+  one hashing rule, the join's output unchanged (`test_autodj_join`).
+  The join doesn't begin while the listening stats hold a block: the
+  boot scan's, or an ask's (Hr, Hl, Hw, Hp; the stats pages' asks, S3a's
+  made by S3b's pages, and Hv, Hn, Hu, but not their held snapshot:
+  `Env::statsHold`); and a rank
+  waits for a join that works or is due (`AutoDj::joinPending()`).
 - **Waveforms** ([WAVEFORM-INDEX.md](WAVEFORM-INDEX.md) 11): `app/Waves`,
   a member of the `Ui`, takes the path and the row the boot's root names,
   and opens nothing. Now Playing wants its track's path hash, with no card
@@ -2800,6 +3036,318 @@ strings.
   next boot. An open the card fails is a failed read, as a slot's: read again
   once, 2 s on, then none for that track. A library update needs nothing: the
   key is a path hash, not a track id. All of it is in PSRAM.
+- **Listening stats** ([LISTENING-STATS.md](LISTENING-STATS.md) 5.6, 5.14,
+  6.7, 9.7, 11; Storage above): a fixed resident set, in internal RAM since
+  2026-11-17 (5.14's "Moved to internal RAM"). The glue's object
+  (`statsglue::Glue`: the fold's HEAD, MARK's first 16 rows and the 40
+  records, the store's and the session's state) is `app/ListeningStats`'
+  `.bss` (`s_glue`), made with placement new at `PlayHistory::begin()` in
+  `setup()`, after Auto DJ's, and never destroyed: 2,008 B on the device
+  since the PSRAM fix (1,992 B as moved),
+  held to at most 2,048 B by a `static_assert` (the core2 builds check
+  it), whatever the card holds, and the stats' only internal RAM. Static,
+  not an internal-heap carve: it never splits a free block the card
+  worker's stack, A2DP's buffers or a track's decoder buffers would have
+  taken, and it can't fail; it does shrink the DRAM heap above `.bss` by
+  its size (`_heap_start` to 0x3FFE0000: 79,040 B, 2,344 B less than S0's
+  build), and `heap_caps_malloc()` tries the internal heaps in address
+  order, so a carve that fit at that heap's end can go to the next
+  internal heap (the plan's internal-RAM review). A card with more than 8
+  MARK rows (each new player or NVS erase adds one) gets one block more
+  at the boot's read, its rows and 8 more, where PSRAM's heap puts it
+  (`statsglue::Memory::keep`: plain `psramAlloc`, fix G), kept for the
+  session: on the internal heap its size, the card's, had no bound. The
+  budget is internal RAM's margin, counted as the build's `.dram0.bss`
+  over main's (2,344 B over S0's since the PSRAM fix: the object, the
+  rework's 96 B of statics, `Ht`'s 8 B, the hold's 232 B; 2,096 B as
+  moved): from the lowest figures then held with the
+  headphones linked (METADATA 3.8's, 2026-11-04), OPUS.md's G5 steady
+  50 KB was expected to hold with 0-1 KB to spare (`ram=52K`:
+  51,152-52,175 B), a card job under a Bluetooth play 364 B over 42 KB
+  (45,468 B: 43,372 B), and a whole Rescan's scan (`min=43K`) to come
+  under 42 KB. At those figures 3,200 B would have put the steady figure
+  and the card job under, so the records are 40, not the design's 96,
+  and their save comes each 24 plays. Measured since (2026-11-17, the
+  move's re-run, main's firmware beside it in the same sequences): with
+  the headphones linked and a real A2DP stream, steady `ram=` 56K (main
+  58K) and the session's lowest 49,124 B, in a whole Rescan (main
+  51,000 B), so both of G5's floors hold with about 6 KB to spare (main
+  now reads about 6 KB over 3.8's figures) in that sequence, the link
+  first and a real stream. In G5's play-before-link order (OPUS.md 2.1;
+  MEASURED 2026-11-19) main 89188f4 read 35,916 B since the boot, main
+  987216f 45,140 B in silent mode and 52,872 B on a real stream, and the
+  merged build (985f4a9) 42,808 B and 50,764 B: by the owner's call the
+  session floor counts the real stream's figure, silent mode's, 200 B
+  under, recorded beside it. On the speaker PSRAM was
+  main's to the byte at every `D` and join line of those runs, whose
+  folds ended before the first frame, and internal RAM 2,180-2,192 B
+  under main's at the boots' lines from the library's load on. B1
+  (2026-11-17) then found the largest free block split for the session
+  where the first frame or a queue came inside the boot's hold (589,812 B
+  against main's 638,964 B at the join; 442,356 B after a full-log boot):
+  the free block the hold's blocks left above them took those carves.
+  With fix A + G (below) PSRAM is main's to the byte on those boots too
+  (device-checked 2026-11-18, the plan's runs c1-i3m2 and c1-i1), but for
+  c1-i1's after-stop `D`: the card's boot validation walk, carving while
+  a decoder was open, split it there as it splits main's (the plan's
+  C3/M3). Under #64's 4,095 B malloc limit ([Build notes](#build-notes)),
+  which puts each File's 4 KB stdio buffer in PSRAM, PSRAM stayed main
+  987216f's to the byte (2026-11-19, the plan's C4/M4 and visit A), a
+  track's buffer opened inside the hold among those runs (visit A's
+  s1mv-a3). Nothing else is held between saves, and nothing of the stats is
+  in PSRAM between calls but the boot's scan's blocks (and MARK's block
+  on a card past 8 rows); with the hold's caps closing the free block above them,
+  PSRAM's layout is main's once the hold ends on a card of 8 MARK rows or
+  fewer, and a library update needs nothing of the stats: nothing given
+  back, nothing read again. The console's looks that read
+  the card (`H`'s card part, `Hd`, `Ht`) carve a save's work memory, so
+  they wait for a pass the write gate lets through, in `Hs`'s turn, and
+  never behind the update's fence. The stats' work is the loop's, so
+  none of the card worker's Bluetooth waits (a radio link's set-up,
+  AVRCP: "The card worker's jobs", above) holds it: a save can run while
+  a link is set up (READ, not measured; the plan's 5.14, "S1 and #64's
+  waits"). The transients: each read's and save's work memory
+  (`statsfile::kWorkBytes`, 11,456 B: the writer, its plan, the merge's
+  readers, a 4 KB buffer and two of 2 KB) and a 4,148 B FatFile for each
+  file open (`FatFs::open()`'s `psramNew<FatFile>`), carved and given
+  back in one call: 19,752 B in three blocks for a save, 23,900 B in four
+  for a compaction. The boot's scan carves, at its first piece and only
+  in a pass where Auto DJ's join isn't Working and no library update is
+  asked, its ranges' block (1,284 B with MARK's 16 rows and no ACKS row
+  above them, 3,076 B at most) and, past 40 records, overflow chunks of
+  16,384 B (819 records each, at most 16, in one arena of 262,080 B for
+  a full never-synced log; chunk by chunk when PSRAM has no block for
+  it), all at the top of PSRAM's largest free block through Auto DJ's
+  spacers keeping 64 KB free with the block carved, the free block left
+  above each closed by caps found by a heap walk (LISTENING-STATS 5.14's
+  fix A: a carve made meanwhile, the first frame's canvas or a queue,
+  would otherwise land there and split the largest free block for the
+  session; the caps are given back, and the arena, when the largest free
+  block wouldn't then take the Opus's buffers: the ranges' block asks
+  that at every take, since no start is held while it alone is, and the
+  arena and its chunks while a track plays, its next track's decoder
+  opening in the hold, never held), and gives them back at the fold's
+  end, bottom-up (the arena once the boot's save lands, or after its
+  fourth try; the ranges' block waits for it).
+  Only a fold past the 40 records holds chunks (the scan's pieces reserve
+  no look-ahead, `statsglue::kReserveAhead`: the fold carves one at the
+  41st record), a full log's, once a card; a card that goes away mid-scan
+  gives them back (the fold ends as a partial scan's). While the scan's
+  blocks are held an update asked
+  waits in Asked (`LibraryUpdate::Wait::Stats`) and Auto DJ's join
+  doesn't begin; while chunks are held a track's start waits. In Auto
+  DJ's heap model (test_autodj_join, MODELLED, the firmware's own glue on
+  a card in memory, nothing of it resident in the model's PSRAM) the
+  stats fail none of the 65 update steps the control passes with the
+  device's decoder requests, and where no stats block is live when a
+  decoder opens their figures are main's to the byte
+  (`test_the_listening_stats_across_updates`; a start let through under a
+  full log's overflow beside the ranges' block at its largest costs the
+  boot's join 65,536 B: the start's wait is load-bearing), and join the
+  control's 360,436 B after two updates in every shape
+  (`test_the_listening_stats_in_a_model_heap`). The rework's device
+  re-run (2026-11-17), with the object in PSRAM, matched main's figures
+  but after a library update made while a FLAC played: its 3.2 KB moved
+  Auto DJ's kept block out of its hole (106,484 B against 188,404 B),
+  which is why it moved; moved, the same sequence gave main's 188,404 B.
+  As first built
+  (2026-11-11) the stats held HOUR, DAYS, MARK and RCNT's and TRKD's
+  chunks in PSRAM (62-195 KB) and gave them back during each update;
+  S1's device round 2 found the carves again after each update cost the
+  largest free block up to 106,496 B against main, and the owner chose
+  the rework (2026-11-12).
+
+  S2 (the lists, the map: LISTENING-STATS.md 6, 9.6; console only) keeps
+  nothing between asks (the owner's "A: nothing held", 2026-11-20). Each
+  console ask (`app/StatsLists`: Hr, Hl, Hw, Hp; one at a time) waits for
+  the stats on and the boot's scan done, no library update asked, Auto
+  DJ's join neither working nor due and the card worker's walk and
+  compactions done (a rank, which comes after them), the card there;
+  then, at a
+  pass the play log's write gate lets through (the turn Hs and the looks
+  take), carves ONE block at the top of PSRAM's largest free block
+  through the boot hold's TopHold (the free block above it closed by
+  caps; a decoder's room asked, the ask refused without it), holding the
+  ask's state and everything its steps fill (the rank's work memory, the
+  lists, the 30 days' RCNT rows, a copy of the records, and for Hl or Hw
+  the played set, the folders' states, the album bits, the lists'
+  hashes). At the hand-off (the worker free, on the loop) it copies the
+  records and opens `stats.bin` and its base (the worker allocates
+  nothing); a step the worker hasn't taken in 30 s is given up. The card
+  worker then ranks (`ScanScheduler::
+  Job::Stats` in the Rank lane: background work after a compaction,
+  never under the update step or a yield, priority 0 lit and 1 dark,
+  never cut; `lib/core/StatsRank`: the base, `stats.bin`'s TRKD and the
+  records merged by hash, RCNT summed by hash, each list its cap and 16)
+  or reads a track's rows (Hp, the Track lane beside the waveform read:
+  a binary search of the base, no sparse index kept). While its step
+  runs, no stats save and no slot is made (`PlayHistory::loop`),
+  so nothing replaces `stats.bin` under its reads. Hl and Hw then walk the
+  library on the loop after Auto DJ's step (`lib/core/StatsMap` over
+  `pathhash::Walk`, up to 8 ms a pass, never in a pass the join works,
+  the loop's idle wait short meanwhile; an index that changes under it
+  begins it again). The block is given back when the ask ends; while it is
+  held a library update waits in Asked (`UpdateEnv::statsWait`, as for the
+  boot scan's blocks), Auto DJ's join doesn't begin, and a remount's boot
+  scan waits a pass at a time. `.bss` holds the ask's few bytes of state
+  (`ListeningStats::lists_`); its PSRAM comes and goes with it. The walk
+  keeps nothing Auto DJ's join keeps, so the join's object (824 B, in
+  Auto DJ's PSRAM from setup) is main's size.
+
+  S3a (the stats pages' asks: LISTENING-STATS.md 9.7, under "A: nothing
+  held"; the stats pages make them since S3b, below) shares S2's one slot. A
+  page's ask (`StatsLists::ask()`, forwarded by `PlayHistory::statsAsk()`
+  for S3b's `UiHost`) is a visit's (every list, the 7 days and Not played
+  yet) or Not played yet's lean ask, and only the listener's navigation
+  makes one; with the card away or held it is dropped at once (No card).
+  In Asked it holds nothing and waits for S2's gates, for the card
+  worker's tag scan while it holds its memory (its work memory and any
+  View in it, 90-124 KB of PSRAM no other gate counts:
+  `CardJobs::scanHeld()`, which `CardTasks` hands over each pass as
+  `restAhead()` by `statsvisit::restHolds()`, leaving out memory no
+  step will give back, `scanStuck()`, and the battery floor's pause:
+  memory carved mid-rest stays held there with no step to give it
+  back, so a visit goes ahead, its take's decoder-room check guarding
+  playback; the owner's "Only while held", 2026-11-21, and "Don't
+  wait at the floor", 2026-11-22; S2's asks don't wait for it) and
+  for the Rank lane's own waits (a lit list moving, input in the last
+  0.5 s, the ring, an underrun, a long decode
+  pass, a track change, a seek, Bluetooth: `ScanScheduler::yieldNow()`,
+  which `CardTasks` hands over as it hands `workerAhead()`, and the
+  pass's own input), so no block is taken while one holds; the pages'
+  phase (`statsvisit::phaseOf()`, pure) reads Working, then Waiting from
+  3 s. (The tag scan's wait stops a take only: a scan whose first carve
+  comes during a visit's hold carves beside it.) At its turn a visit
+  first borrows its **snapshot** (`lib/core/StatsVisit`: 3,860 B on the
+  spare's 1,706 albums, at most 4,096 B; byte-packed, a 160 B header
+  with the key, the totals, the 7 days and DAYS' span, each list's rows
+  with u16 track ids, Not played yet's album bits and their A-Z
+  directory). Nothing is carved for it: it is lent the Dance tab's
+  tracker scratch, 4,096 B of PSRAM that `DanceMode` carves at the boot
+  and keeps, idle while that tab is down (`DanceMode::lendScratch()`,
+  `statsvisit::loanOk()`, through main.cpp's `statshold::borrow()`; the
+  owner's "Borrow Dance's block", 2026-11-21: the stats own no memory).
+  The loan is refused while the Dance tab is up (shown and lit), past
+  18,432 albums, or with no block made at the boot: No room. The
+  snapshot is held after the ask while a stats page shows, served
+  (`snapshot()`) only once its ask has landed. Then the grades are tried
+  in order through S2's hold, each one block whose dead regions are
+  reused (`statsvisit::layout()`, the one arithmetic for the firmware,
+  the console and the heap model; its head is `sizeof(StatsLists::Ask)`,
+  1,600 B, held to `statsvisit::kAskHeadBytes` by a `static_assert`):
+  Full (the lists and a u40 played set, each played hash's top 40 bits)
+  130,800 B on the spare, else Lists 81,472 B; Not played yet's Lean
+  122,448 B, else No folders 109,856 B. Every grade refused releases the
+  snapshot the ask borrowed (No room). The card worker ranks (DAYS, then
+  RCNT, then the tracks; the lean ask's rank reads the tracks alone,
+  into the u40 set); at `finishRank()` the loop seals the wanted set (a
+  heap sort) and copies every kept row into the snapshot
+  (`statsvisit::write()`), then walks the library for the lists' ids
+  and, over the u40 set, the album bits (lit, 100 tracks a slice, 4 ms a
+  pass, none in a pass with input; dark, S2's), and in the walk's last
+  pass `resolve()` and `notPlayed()` write the track ids and the album
+  bits into the snapshot, the block given back in that pass. A take's
+  hold is bounded: a wait before the hand-off, the walk held 1 s, or the
+  card worker taking no step of it in 30 s gives the block back, the ask
+  back in Asked, no count (after the 30 s give-up it is held there 30 s
+  more, holding nothing: `statsvisit::stallHolds()`); each take's
+  figures are a `[listen]` line, landed or not. The lit cap (`kLitCap`,
+  on: the device's run 3a-1 found lit visits past 3 s, and the owner
+  chose "Cap on"; `Hc0`/`Hc1` switch it for the session): a visit's rank
+  at priority 1 and its walk at the dark's pace, lit or not, and its
+  block given back once its holds reach 3 s in all (Capped, nothing
+  asked by itself). The snapshot is released (the pointer dropped,
+  nothing freed), a `[listen]` line each, by `release()` (S3b's `Ui`:
+  the pages left, another tab, the dark, a suspend for another screen
+  such as the input lab, the clock set over an undated snapshot
+  (`Ui::statsUndated()`), `uil<n>`, a new index (a Live or a rebuild:
+  `Ui::libraryChanged()`) and a made-up view's write, `uiSx1`-`uiSx9`),
+  when the Dance tab comes up
+  (`DanceMode::setActive(true)` calls `dancelend::reclaim()` before its
+  tracker reads into the block; an ask in flight then ends without
+  writing, and nothing asks again by itself), at the library update's
+  fence (`StatsLists::drop()`: no heap bytes, so none in the fence's
+  `[lib]` line or the memory check's `alsoFreed`), at the orderly end
+  (`PlayHistory::flush()`, plays pending or not), with the card away or
+  held and with the stats off, and when the library's index is no
+  longer its key (a remount: `StatsLists::loop()`, each pass). A held
+  snapshot holds neither Auto DJ's join nor a library update:
+  `listsHold()` is the ask's block alone. The console's twins: `Hv`
+  (`Hv1` Lists forced) and `Hn` (`Hn1` without the folders' states) ask
+  as a page does (`Hn` needs no snapshot and runs with the Dance tab up;
+  `Hv`, `Hv1` and `Hu` are refused then), `Hu` holds a visit's snapshot
+  as a page would until `Hu0` (the Dance tab coming up releases it, not
+  asked again; the fence releases it and asks again after the Live),
+  `Hk` prints the held snapshot, paced by the serial port's room, and
+  `Hc0`, `Hc1`, `Hc` the cap. `.bss` is 16 B over main's (`StatsLists`
+  24 to 44 B); `DanceMode`, `ui::Ui`, `CardTasks` and Auto DJ's object
+  are main's sizes (`ui::Ui` held at 9,416 B by a `static_assert` since
+  S3b; 9,520 B since the pages' untangling, the UI section's "The pages'
+  objects"). S3a first carved the snapshot as a plain block, and
+  the device's run 3a-4 (2026-11-21) found that, held, it moved main's
+  PSRAM (free 3,908 B under, the largest free block 24,576-90,112 B
+  under from the second library update on), where the visits alone,
+  nothing held, were main's to the byte. The loan carves nothing, so
+  PSRAM is main's by construction: the heap model's borrowed way gives
+  the visits alone's figures in every history (MODELLED), and 3a-4's
+  re-run against main (2026-11-22, V10b's image) found it so on the
+  device: every `D`, join and fence main's to the byte, free included
+  (MEASURED; LISTENING-STATS.md 9.7, "S3a: V8-V10's device pass").
+
+  S3b (the stats pages' screens: LISTENING-STATS.md 7, and 9.7's "As
+  built (S3b)"; 2026-11-24: built on main 37ed055 and host-gated, not
+  merged, not yet on a device, its runs 3b-1 to 3b-9 owed) puts the
+  pages on the screen: the Artists root's entry row, the hub, the five
+  shelves and Last 7 days, all `LibraryPage`'s (`src/ui/LibraryStats.cpp`;
+  PageKinds `StatsHub`, `StatsShelf`, `StatsWeek`; since 2026-11-29 the
+  three kinds are a page object of their own, `StatsPage`,
+  `src/ui/StatsPage.cpp`, and the entry row alone is `LibraryPage`'s: the
+  UI section's "The pages' objects"), their looks and words
+  lib/core's (`statsview`, `statstext`; test_ui_stats). The `Ui` keeps
+  the **held condition**, `statsview::onStatsPages(nav, dark, suspended,
+  synthetic)`: the Library tab shown with a stats page in its stack (an
+  album, an artist, a bar or a sheet above one counts), the screen lit,
+  the UI not suspended, and the card's library (not `uil<n>`'s). The
+  snapshot is held exactly while it is true. Its rise comes after the old
+  page's `leave()` and before the stats page's `enter()` (at a wake,
+  before `redrawAll()`): it folds every shelf's open bar in the Library's
+  stack first (`statsview::foldShelfBars()`, the place kept), then asks a
+  visit, so the page's first frame reads Working. It asks nothing with
+  the stats off, the card out or nothing played; with the card out it
+  marks the `Ui` (`statsCardOut_`), so the pages read No card and, the
+  card back, offer Try again ("The card is back") with nothing asked by
+  itself. Its fall releases after the stats page's `leave()`, so the
+  page's place is saved with its rows. `Ui::loop` reads the stats' news
+  once a pass, after `host_.snapshot()` and before the dark's return and
+  the modal check (S3a's own releases run before it, in
+  `PlayHistory::loop`): a release under a shelf that drew the snapshot's
+  rows closes what reads them (its sheet, the jump grid) and enters it
+  again at 0 rows; the hub and Week follow in place. The pages keep no
+  pointer into the snapshot: each draw and act reads it again through
+  `UiHost`'s nine stats calls (`statsAsk`, `statsCancel`,
+  `statsRelease`, `statsPhase`, `statsNews`, `statsSnapshot`,
+  `statsSetWindow`, `statsLifetime`, `statsMadeUp`), checked against its
+  key and the index's tracks, and a shelf's act hands the queue an id
+  view over its rows (above). A stats page latches its counting days at
+  its `enter()` and at the wake, and holds them to the next
+  (`statsview::latchDays()`, LISTENING-STATS.md 7.10), so a new UTC day
+  never moves the hub's rows or the tray under the finger. The console's
+  made-up views (`uiSx1`-`uiSx9`, look only: the UI's console `ui`,
+  below) write theirs into the same Dance block (views 1, 3 and 4), carving
+  nothing. `ui::Ui` stayed main's 9,416 B to the byte for it (the owner's
+  "Byte-exact", 2026-11-22; a `static_assert`, which holds its size still:
+  the UI section's "The pages' objects"): its three new bytes, the
+  held condition, the card-out mark and the made-up view (RAM only), sit
+  in its padding. `LibraryPage` stays 836 B (the entry row's latch, the
+  minute, the drawn shape and texts and the counting days held are in its
+  holes; gdb; 608 B, and `StatsPage` 68 B with those four, since the
+  stats' pages are their own object), and `ListView` 432 B and
+  `ListLayout` 12 B (each a `static_assert`).
+  `.iram0.text`, `.dram0.data` and `.dram0.bss` are main's (`StatsLists`
+  44 B); flash grows by 35,888 B of `.flash.text` and 26,376 B of
+  `.flash.rodata` over main 37ed055, the strings and their nine
+  translations among it: 75 % of the 6 MB slot by flash_guard's count
+  (74 % at main; MEASURED, the host builds and gdb).
 
 ## Input
 
@@ -3013,7 +3561,37 @@ layer is suspended).
   frame of the hardware scroll moves more than its 84-line step and becomes
   a full redraw. A touch that lands on the button strip (raw y >= 240) is
   the buttons' and makes no glass events, unless it is a swipe up from the
-  strip (below).
+  strip (below). **A finger on the A-Z rail is on a slider** (2026-11-29,
+  `TouchRecognizer::slide()`, which `ListView` asks for at the rail's Down
+  where a scrub's letter shows, below; test_touch_input): a drag once it
+  has been down 60 ms and moved more than 5 px, or at 120 ms wherever it
+  is, never a long press; sooner the 12 px hold, so a quick tap is a tap
+  with its smear. The owner's hand had waited 0.5 to 1.7 s there for the
+  rail's first response. **A finger that lands on a moving list takes hold
+  of it** (2026-11-27, `TouchRecognizer::grab()`, which `ListView` asks for
+  at the
+  Down that stops a fling or a snap; test_touch_input): the owner saw a lag
+  between a quick scroll up and a quick scroll down. That press can't be a
+  tap on a row, yet it had to cross the tap's 12 px before it was a drag,
+  the list standing still under it, then jumping the 13. Now it is a drag
+  once it moves more than 2 px (a smear), and it never becomes a long press:
+  a finger that rests on the list it stopped, then slides, still scrolls it
+  (before, the long press at 500 ms took the rest of that touch). Lifted
+  where it landed it is a Tap as ever, the list's stop. The list counts as
+  moving from that Down, so the A-Z rail or the scroll bar no longer comes
+  up under the finger and goes again as it moves off (a column pushed, then
+  filled, in the turn). Host-tested, and on the owner's Core2 the same day
+  (v0.15.0's code with this, its 19,671-track card, nothing playing): the
+  scripted finger set down on a flinging Artists list for 0.8 s
+  (`uis160,220,160,90,60`, then `uih160,120`) logged its `[touch] down` and
+  its `[touch] tap` with no `[touch] long press` between them; a catch and
+  a pull back (`uid160,100,160,180,300`) drew 51 frames at 52.8 a second,
+  6.2 ms at most; and the owner, by hand: "The scrolling is a lot
+  smoother." Left as it was then: the row the turn brings back was still
+  rendered in its first frame (the six row sprites hold no row behind a fast
+  fling), and no row is rendered ahead while the finger rests (which way it
+  goes is the finger's). The list now gets that row back while the finger
+  holds it (UI, "A list a finger caught gets its row back").
 - **The button strip** (`StripButtons`, host-tested). The three buttons
   are made from the same touch point as the glass, not taken from
   M5Unified's BtnA/B/C: those press for any point in the strip that isn't
@@ -3267,15 +3845,234 @@ Queue, Dance and Output (with its Pair and About pages).
   panel that doesn't answer
   (`[ui] panel scan: not readable ...`) leaves the list on the clock, at 60
   frames a second (30 until 0.14.0); so do a scrub's frames and full
-  redraws, always. Another page's animation (Now Playing while a finger
+  redraws, always. (A frame drawn before the clock's deadline, a scrub's
+  thumb with a row of its band, leaves the cadence where it is:
+  `FrameClock::drawn()`; counted, each put the next deadline a period
+  further off.) Another page's animation (Now Playing while a finger
   scrubs its seek bar) stays at 30 a second on the clock. Everything is drawn into a PSRAM sprite and pushed in
   pieces of at most 40 lines, each under its own `LcdLock` (`ui/Gfx`).
+  **A picture put in place goes whole** (`ui/PanelScan`'s `Whole`,
+  `gfx::pushWhole()`; the rule is `ScanSync::rows()`, host-tested): a list
+  row drawn again where it shows (a press, a cover that landed, a
+  recount's row, `pushOnRow()`'s piece) and, once the page is up, Now
+  Playing's seek bar, readout, cover, text and zones. Such a picture used
+  to go out when its caller got to it, in those holds of 40 lines, at the
+  loop's priority: the scan could come on the line being written (the rows
+  above it new, those below old, for a refresh), and a decoder pass could
+  cut in (the picture half written for 10 ms and more). Now it is composed
+  first; then the scan is read and the hold begins when the scan will not
+  come on the written line. A wide picture's line is slower on the bus
+  than a scan row (130-140 us against 57): begun just behind the scan,
+  done before the scan is back. A narrow one's is quicker: begun clear of
+  the part the writing would overtake the scan in. How long a hold takes
+  is known between two figures (the wire's 0.4 us a pixel; 7/16 us a
+  pixel, 8 us a line and 100 us a hold), and the two limits lean on
+  opposite ones, so the window is the one that is clear for both and all
+  between. That is two thirds of a refresh for a list row, so the wait is
+  nothing most times and 4.6 ms at the worst (5.8 for Now Playing's
+  transport strip, the tallest). The loop task then holds the bus for all
+  of it at priority 3, as a move does (6 ms for a row, 8 at the most).
+  Three cases don't wait. A picture under a list that moves (a fling, a
+  drag, the press lifted at a drag's start) is held the same but begun at
+  once: the next frame has a window of its own to make. A page being drawn
+  whole (Now Playing's first draw, a repaint) pushes its pieces plainly,
+  as before: nothing of a 40 ms draw is whole to the eye. And with no scan
+  to go by (a panel that doesn't answer, the screen dark, inside a move's
+  own hold) the push is the plain one. A picture too tall for its hold to
+  stay clear of the scan (over 145 rows at full width: none is) would go
+  as before too. MEASURED on the owner's Core2, 2026-11-27, in one build
+  with the pictures as before and whole by turns (the console's `uiw0` /
+  `uiw1`, which counts them and says of each, by how long its hold really
+  took, whether the scan came on its written line: `ScanSync::met()`), an
+  MP3 decoding in silent test mode, nothing in the session moving the
+  player's place:
+
+  | | as before (`uiw0`) | whole (`uiw1`) |
+  |---|---|---|
+  | Now Playing's waiting panel shown and taken away from the console (`uiFw` / `uiF0`: what of the page changes with it; 2 runs, the screen dark for the later half of each) | 39 pictures: the scan on the written line of 19, 6 cut into | 44: none, none |
+  | A finger along the seek bar for 2.6 s, then off it (2 runs) | 307: 96 and 62; 74 frames, a frame's draw 17.3 ms; the LCD's bus holds 5.7 ms each | 306: none, none; 74 frames, 17.6-18.0 ms; 3.3 ms each |
+  | The Albums list, six flings (a row pressed and let go at each, the covers that land after; 2 runs) | 33: 12 at once under the moving list; of the other 21, 9; 13 of them all cut into | 27: 12 at once; of the other 15, none; none cut into |
+  | ... those flings' frames | 54.1-54.4 a second, 28-30 % late | 54.0-54.8 a second, 29 % late |
+
+  (Cut into: the hold took over twice its slowest and 1.5 ms. The flings'
+  frames are the moving list's own, which this leaves alone. A whole
+  picture's hold, 3.3 ms over a scrub's strips and readouts of 21 and 27
+  lines, is between the two figures' 3.1 and 3.7; as before the bus was
+  held 5.7 ms a time, the decoder's passes in it.) Two sessions the same
+  day before the window took two figures (it had the slower one alone, and
+  `uiw` counted the pictures begun outside it) said the same over 1,820
+  more pictures: as before 13-22 % begun outside and as many cut into,
+  whole none of either; a scrub's 83-85 frames and a fling's 54-55 a
+  second both ways, 67-69 with nothing playing; and Now Playing after such
+  pictures the same screenshot, byte for byte, as after a draw of the
+  whole page. Not checked: by eye (the counts say where the scan was, not
+  what the glass showed); a real finger; the seek bar under a real play;
+  music over Bluetooth.
 - **Navigation** (`NavModel`, host-tested): five tabs (Now Playing, Library,
   Queue, Dance, Output), a stack of pages each. A tab tap switches (the tab
   keeps its stack); a tap on the current tab takes it to its root (the Queue:
   back to the playing track); "‹" in a header pops. Each stack entry keeps its
   page's scroll position and expanded row. Deeper than 8, the oldest page
   above the root goes.
+- **The pages' objects** (`ui/Page.h`, `ui/Pages.h`): a page of the UI is an
+  object in `ui::Ui`, made once (no heap churn); what it shows at a place is
+  in that place's stack entry, and `Ui::pageFor()` gives the object for an
+  entry's kind. The Output tab's six pages are six objects since the pages'
+  untangling (2026-11-27; one `OutputPage` served all six kinds until then,
+  through 2 switches and 35 tests of its kind): the root (`OutputPage`),
+  `PairPage`, `AutoDjPage` (a `FilterOwner` too), `LanguagePage`, `AboutPage`
+  and `DeviceInfoPage`, each with its own state, a file each but About's two
+  (`src/ui/OutputPage.cpp`, `PairPage.cpp`, `AutoDjPage.cpp`,
+  `LanguagePage.cpp`, `AboutPage.cpp`). What they share is `OutputTabPage`
+  (the header and its touch, the list's, the way in and out, the console's
+  line) and `ui/OutputParts.h`'s pieces (the radio, the spinner and its
+  step pushed alone, the signal bars). The Library tab's pages are two
+  objects since 2026-11-29 (one `LibraryPage` served its eight kinds until
+  then, the stats' three through 25 tests of its kind): `LibraryPage`, the
+  Library's own lists (the root's three segments, an artist, an album, all
+  an artist's tracks, a folder; the Albums list's mood filter; the Artists
+  root's first row, the way in to the stats), and `StatsPage`, the
+  listening stats' hub, shelves and Last 7 days (`src/ui/StatsPage.cpp`,
+  `LibraryStats.cpp` until then). What they share is `LibraryTabPage`
+  (`src/ui/LibraryTabPage.cpp`: the place shown and the way in, what plays
+  and its mark in the rows, a cover arriving, the rail's names, a row's and
+  a container's Play, Play next and + Queue with their toasts, a held
+  row's sheet, "Auto DJ from here"), `ui/LibraryParts.h`'s pieces (the
+  three actions' names, the stats rows' recipe and bars, an album's row)
+  and the tab's header texts (`LibraryTexts`, in the `Ui`: one of the two
+  pages shows at a time, and each writes a text anew before the draw that
+  reads it). A page says what its rows are, which holds what plays and
+  what a row's action does (`rowAt()`, `playingRow()`, `onRowAction()`).
+  The code moved function by function (a script: every line of the two old
+  files carried once, or one of the 25 tests dropped), and an album's row,
+  which both draw, is one inline piece. **`ui::Ui`'s size
+  is the owner's call, byte for byte** (a `static_assert`,
+  `src/ui/Ui.cpp`): 9,416 B until then (S3b's "Byte-exact", 2026-11-22: its
+  new bytes in padding holes), and for the untangling one TLSF block up
+  (2026-11-27: the carve is the size and 12 B rounded to 256, 9,472 B
+  before and 9,728 B now, so up to 9,716 B; 256 B of PSRAM for good, and
+  the heap after it laid out 256 B on, so heap figures against older
+  builds need a new baseline), pinned again as each part lands. The six
+  objects made it **9,520 B** (+104: each of the five new ones has its own
+  20 B of bases and touch state). IRAM, `.data` and `.bss` are main's to
+  the byte; the image is 3.9 KB larger (six vtables, the console's `uiO`).
+  The stats' pages as their own object made it **9,584 B** (+64:
+  `StatsPage` is 68 B, the 60 that a page of the Library tab is and 6 of
+  state; `LibraryPage` went from 836 B to 608, and its header texts are
+  the tab's now, `LibraryTexts`' 224 B); IRAM, `.data` and `.bss` again
+  main's, the image 2.3 KB larger.
+  **The list's row source** (`ListView::Source`: what a page hands the
+  list) was 32 hooks, 19 of them answered by one page alone; since
+  2026-11-29 it is a core of 19 that every list has (its rows and their
+  draw, the top bar and a row's bar, a tap, a hold, the empty state and its
+  line, what plays tinted) and three parts that are interfaces of their
+  own, handed out by the source (`nullptr`: none): `HeadRows` (rows of the
+  source's own above its data rows: the top bar as a row, the Albums
+  list's filters and the Artists list's stats row; a lead row, Most
+  played's tray), `Rail` (rows sorted by name: the A-Z rail's rows, a
+  row's letter and name, the jump grid's title; `alphabetical()` is gone,
+  a rail with rows says it) and `Selection` (the Queue's selection mode).
+  The Library tab's pages have the first two, the Queue the third, the
+  Output tab's none. Five hooks one page alone answers are left in the
+  core, each a list's own matter with a default: a tap with its place on
+  the row (the Output card's buttons), and the stats pages' rows that are
+  no control but say why, rows still to come, and a body drawn in the
+  rows' place. Nothing a page does moved: its functions are the same, the
+  list asks them through the part. It made `ui::Ui` **9,608 B** (+24: a
+  pointer for each part a page has, two in `LibraryPage` and in
+  `StatsPage`, one in `QueuePage`, and 4 B of the `Ui`'s 8-byte
+  alignment); `ListView` is 432 B still, IRAM, `.data` and `.bss` main's.
+  **The console's commands have files of their own** (2026-11-29, the
+  round's housekeeping; they are in every build still, the release's
+  checks drive the device through them). The UI's (`ui...`:
+  `Ui::printState()`, `command()` and what it hands on, the languages,
+  the mood filters, the text path's check, the Output tab's pages, the
+  listening stats' `uiS` and its made-up views) are `src/ui/UiConsole.cpp`,
+  members of `ui::Ui` as before: `Ui.cpp` went from 3,644 lines to 2,926.
+  main.cpp's commands and benches (`s`, `l`, `q...`, `a...`, the spike's
+  screens and `uil`, the scripted finger, `R...`, `G...`, `O...`, `B...`)
+  are `src/app/MainConsole.cpp`: `main.cpp` went from 4,458 lines to
+  3,767. They drive the player's own objects, which stay defined in
+  `main.cpp`, in the order they are built in; fifteen of them and nine of
+  its helpers are no longer file-local but `mainparts::`
+  (`src/app/MainParts.h`: a namespace, so `queue`, `input` or `screen`
+  can meet no library's global). The functions moved whole (a script:
+  each line once; the only edits are `static` dropped and one call
+  through a named helper); the console's table of keys stays in
+  `main.cpp`, as do the sleep timer's and the idle power-off's commands,
+  which sit with their logic. IRAM, `.data` and `.bss` are main's; the
+  image is 0.7 KB larger (calls across two files that were inlined in
+  one). For the same reason the loop task's stack under a few commands
+  moved by a frame (read from the objects' frames: `l` and `G...` about
+  32 B deeper, the scripted finger and `qa` 16 B deeper, `Bs` 32 B
+  deeper, `ui...` about 64 B shallower; the others the same), so the
+  figures in "The loop task's stack" for `l` and `ui` are off by that
+  much until the console's own lines are read again (`l`, `G`, `qa` and
+  `Bs` were not run in the session below).
+  **All three checked on the Core2** (2026-11-29; one scripted session of
+  screens and one of motions each on main f02d7e2 and on this tree,
+  silent test mode, the screen kept awake, no row tapped or held: the
+  taps were the root's segments, a header's back arrow and the A-Z rail,
+  whose grid the console's back closed; the stats' pages also under the
+  made-up views 1, 2, 3 and 6, look only, since this card's shelves are
+  mostly closed in its first month). **31 screens of 31 are the same
+  pixel for pixel**: the root's three segments at their top and three
+  rows down (the entry row, the filters row, covers), the jump grid, the
+  hub, each shelf (the tray and the top bar, ranked rows, headings, Not
+  played yet's 587 albums with their covers, a closed shelf's line),
+  Last 7 days, the empty hub, the hub with no clock and with no card,
+  the Queue and the Output root. The session's notes are the same line
+  for line (156; each page's `ui` line, `uiS`'s lines with the rows' ids
+  and figures, `uiL`, `uiM`, `uir`, `R`) but one: the build on the device
+  also carried a console switch for a trial of the A-Z scrubber (`uirt`,
+  left off, and drawing nothing differently while off; it is not in this
+  tree), and that line names it. The motions, one run a build:
+
+  | | main | this tree |
+  |---|---|---|
+  | Four flings (Artists) | 68.1 fps | 68.9 fps |
+  | The A-Z rail down Albums in 3 s | 47 bands, 53.1 ms a band, the thumb 122 times | 48, 52.7 ms, 120 times |
+  | Four flings caught and pulled back | 52.8 fps | 52.6 fps |
+  | Four flings, an MP3 decoding | 65.4 fps, ring never under 1,364 ms | 65.3 fps, 1,311 ms |
+  | Pulled back, an MP3 decoding | 48.8 fps | 47.5 fps |
+  | The Queue's fling | 67.4 fps | 69.8 fps |
+  | The bench: a row; the band in place | 3,568 us; 38.3 ms | 3,578 us; 38.0 ms |
+
+  No underrun in either; the pictures put in place the same where no
+  cover arrives (8, 7, 24, 8 and 4), and the stats' staging lines the
+  same in the same order. The heap at the boot is the same to the byte
+  (PSRAM's lowest free over `setup()` 730,992 B, the hold's top block at
+  the same address), and at the sessions' ends `ram=73K min=61K
+  psram=541K pmin=66K` in both. The loop task's stack, the least left
+  under a console command of the screens session, is a little more than
+  before: `uiS<n>` 4,008 B for 4,168, `uiSh` 4,056 for 4,184, `ui<n>`
+  4,136 for 4,296, `uiSw` 4,216 for 4,264, `uiS` 4,744 for 4,808, none
+  near the 1,536 B mark. The queue and the resume point were as found
+  after every session and no one pressed the device. NOT CHECKED: a tap
+  or a hold on a row and the Queue's selection mode (they act: the
+  reviews' reading of the code, and a hand), Bluetooth, and the console's
+  commands that were not run.
+  CHECKED on the owner's Core2 the same day: the code before (with `uiO`
+  alone added to it) and after, the same scripted session on each (silent
+  test mode; every page opened from the console and moved three rows a
+  drag; no setting touched). Of 20 screens (the root from top to bottom in
+  6, Auto DJ in 2, Language in 3, About in 4, Device info in 4, Pair) 16
+  are the same to the pixel, and the 4 others differ in what differs:
+  About's Version row names each build's own ELF (2 screens); Device
+  info's RAM row had the internal heap's largest free block at that moment
+  (63 K and 55 K; free 73 K and the lowest 61 K on both, as all through
+  both sessions); Pair showed what its search had found (nothing yet, and
+  a TV). The header's arrow, the console's back and the tab tapped again
+  go where they went; `uiMe` over Auto DJ opens its editor; Pair's search
+  starts on the way in. The heap is as foretold: PSRAM's lowest free over
+  the boot 730,992 B for 731,248 (256 less); Auto DJ's join's kept block
+  256 B on (the same 155,586 B, the same 303,348 B at its peak) and the
+  largest free block after it the same 524,276 B; the listening stats'
+  top block where it was, the same 67,508 B above it; the Albums' mood
+  filter's carve the same 7,044 B; the sessions' lowest free PSRAM 66 K
+  on both. Not checked: by hand; a tap on a setting's row, a language
+  picked, a pairing made (their code moved as it was); the first boot's
+  language picker.
 - **The tab bar** (`TabBarModel`, host-tested for layout and redraws): 36 px
   at the top, in the panel's fixed area. Tabs 0-53, 54-107, 108-161, 162-215
   and **Output 216-319, to the screen's edge**: the user's panel reads the
@@ -3440,7 +4237,7 @@ Queue, Dance and Output (with its Pair and About pages).
   title row, and a Down there goes nowhere. A touch within 300 ms of its
   opening goes nowhere, as on a sheet. The Albums list opens it in the
   Library's violet, counting albums; Output > Auto DJ's Smart filters row
-  (`OutputPage`, a `FilterOwner` too) in blue, counting tracks, each tap
+  (`AutoDjPage`, a `FilterOwner` too) in blue, counting tracks, each tap
   applied and saved through `UiHost::autoDjSetMoods()`, whose count the
   editor shows; its close on a change settles it
   (`UiHost::autoDjMoodSettled()`) and draws the page's rows again.
@@ -3451,7 +4248,8 @@ Queue, Dance and Output (with its Pair and About pages).
   vertical scroll** (`ListScroller`), inertia from `KineticScroll` with
   **flings capped at 2,000 px/s**, presses highlighted on the Down and acted
   on at the Tap (a drag never taps, nor does a press that stops a moving
-  list), long press on rows that have a hold, a top action bar (a
+  list: that one **takes hold of the list**, below), long press on rows that
+  have a hold, a top action bar (a
   container's Play / Play next / + Queue) and **inline action rows** (a tap on
   a track opens its bar under it; `ListLayout` keeps the tapped row where it
   was and scrolls just enough to show the bar), and **selection mode**
@@ -3461,11 +4259,74 @@ Queue, Dance and Output (with its Pair and About pages).
   bar jitter), so they are **hidden while the list moves** (their column
   cleared once, the rows pushed full width over it) and drawn again when it
   settles, or at once when a finger lands on the rail (x 280 to the edge).
-  A drag on it scrubs (a haptic tick per new letter); the touch has no hold
-  (`TouchRecognizer::noHold()`), so resting on it to read the letter and
-  then sliding still scrubs. **A scrub's every position is a jump** (the
-  band drawn whole: 35-50 ms, 80-100 with an MP3 playing), so under a
-  finger on the rail **the band is drawn a row a loop pass** (0.14.0,
+  A drag on it scrubs (a haptic tick per new letter). **A scrub's every
+  position is a jump** (the band drawn whole: 35-50 ms, 80-100 with an MP3
+  playing), so rows drawn under the finger trail it: the owner's first UI
+  issue of 2026-11-27 ("janky", worst on Albums and Artists of a large
+  library). **A scrub's letter takes the band instead** (2026-11-29; the
+  owner's idea: "make the letter take over the UI and once the user has
+  removed their finger, we show a spinner until the results are loaded").
+  Its rules are `lib/core/ScrubLetter` (host-tested: test_scrub_letter),
+  which `ListView::letterTake()` .. `letterLoad()` carry out:
+  - **From the finger's first move the rows are off the glass.** A card of
+    88 px in the list's accent comes up in the band's middle with the
+    letter the finger is at, and the rows around it are filled in four
+    pieces, one a pass (the band in one fill was 20 ms with no thumb and no
+    letter in it). The band is owed whole from then on, so nothing is
+    pushed in place under the letter (a cover that lands is painted into
+    its row's sprite and waits), and no row is drawn while the finger is on
+    the rail: the thumb alone follows it. The letter is the 22 px Title
+    glyph, drawn white on black on a line of the overlays' panel (its
+    coverage) and laid in at three times its size in the card's two
+    colours (`pixelzoom::tinted()`: one value a pixel through a table of 64
+    colours; a font of that size would be 40 KB of flash). A new letter
+    draws and pushes what it and the one before it inked, a third of the
+    card for most pairs; the panel keeps the last letter and its box in
+    five of its own pixels, the list having no byte for them.
+  - **Everything the letter puts on the glass is a pass's, when a frame
+    may be drawn** (`update()`'s `frameDue`: the frame clock's word and
+    the scroll governor's): the scrub's event only takes the band. So the
+    thumb follows the finger at a frame a refresh at the most, and the
+    governor's "fewer frames" or "none" when the decoder's buffer runs low
+    holds for the letter as for every frame of the list's.
+  - **Under a finger that rests, its rows are made ready.** Still for 40
+    ms (`ScrubPacer::rested()`), the rows of that place are rendered into
+    their sprites, one a pass, not pushed; still for 100 ms, the card
+    worker may load their covers (`ListView::letterWaits()`,
+    `Ui::listHoldsCard()`: the one case where a finger on the rail doesn't
+    hold it; the loop's own card writes go by `Ui::listMoving()` and wait
+    the letter out).
+  - **At the lift the rows come back together.** Rows that wait for
+    nothing are shown in that pass: the band whole, from their sprites,
+    24 ms after the lift of a finger that had paused. Else the letter
+    stays over them for their covers, 6 steps of 125 ms at the most, a
+    spinner under the card from the second step (a load of a step or less
+    shows none). A cover that failed or that nobody asked for isn't waited
+    for (`ThumbCache::asked()`, `Thumbs::coming()`). A touch that lands on
+    the rows meanwhile is nobody's, a swipe up from the button strip
+    included; one back on the rail scrubs on.
+  - **The touch is a slider's** (`TouchRecognizer::slide()`, asked for at
+    the rail's Down where the letter fits): a drag once it has been down 60
+    ms and moved more than 5 px, or at 120 ms wherever it is, the finger
+    then shown the letter under it; sooner the 12 px slop holds, so a
+    quick tap smears and still opens the jump grid. (12 px are two of the
+    rail's 27 letters: nothing followed a finger that set off slowly.)
+    **A press on the rail held 0.12 s or longer goes to its letter**: before,
+    a rest and a lift opened the grid however long the rest.
+  - **A lift's smear lands where the finger rested.** A fingertip rolls as
+    it leaves the glass and is read a little off for a sample or two; a
+    px of the rail is a dozen albums of a large library. When the lift
+    follows at most 2 changes of the finger's place, the last within 30
+    ms, after a rest whose rows were kept (`ScrubPacer::settled()`,
+    `smeared()`), and the lift's place is within 5 px of the rail from
+    there (`scrubletter::smearBack()`), the list goes back to the rested
+    place, whose rows are ready.
+  The letter needs room (a band of 148 lines) and the overlays' panel;
+  without them, or with console `uirl0` (to compare by hand; RAM only), the
+  scrub is as before it: the touch has no hold
+  (`TouchRecognizer::noHold()`), so resting on the rail to read the thumb's
+  letter and then sliding still scrubs, and under the finger **the band is
+  drawn a row a loop pass** (0.14.0,
   `ListView::bandStep()`: the row's render and push, 8-15 ms, then the
   loop's pass: the finger read, the thumb and its letter drawn where it is
   now, only the rail's rows the thumb left and takes; then the next row),
@@ -3483,7 +4344,54 @@ Queue, Dance and Output (with its Pair and About pages).
   0.14.0 a band was drawn in one go, 47 ms and 87 with the MP3, no touch
   read meanwhile, and the next waited for `ScrubPacer`'s 60 ms: 6.6 bands
   and 19 thumbs a second, 5.3 and 10 with the MP3. `uir0` still draws it
-  so.) A tap on it opens the jump
+  so.) **The thumb is drawn in every pass of a band where the finger
+  moved on** (`listband::thumbFirst()`, since 2026-11-29): it used to
+  wait for the frame clock, and about a fifth of a band's passes went
+  without it. MEASURED on the Core2 (the scripted finger down the Albums
+  rail of the 1,761-album library and back, twice each way, the two
+  rules on one build by a console switch since removed): in 1 s the
+  thumb 39 times a second before and 50 since, a band 53 ms for 55; with
+  an MP3 decoding 21 for 27, a band about 103 ms either way; in 3 s (the
+  finger a pixel every 20 ms) 37 for 42, and 23 for 29. The owner tried
+  the two by hand that day: the new one "feels better". What bounds the
+  thumb now is a row's pass, 13 ms with nothing playing and about 26
+  with an MP3 (the decoder is above the loop under a scrub); what bounds
+  the rows is the band itself, every scrub position on a long list
+  being a jump. **The letter, MEASURED on the Core2** (2026-11-29, the
+  same library, nothing playing unless said; the scripted finger down the
+  Albums rail in 1 s and back, and the owner's hand with the serial log
+  attached): no band while the finger is on the rail and the thumb 77-84
+  times a second (the rows under the finger: 13.5 bands a second, the
+  thumb 50); a new letter 2.2 ms to compose and 1.9 to push (10 ms in the
+  first cut, which mixed three channels over the whole box and pushed all
+  of it); the card on the glass 10 ms after the first move (31 with the
+  band filled first); the rows on the glass 24 ms after the lift of a
+  finger that had paused, one frame's push, and 86 ms after a flick (its
+  rows rendered in 13 ms, their covers, the frame). With an MP3 decoding
+  the thumb 45-53 times a second (27 with the rows under the finger), a
+  letter about 9.5 ms and 12-26 at the worst (the decoder is above the
+  loop under a scrub and cuts in), the rows 35-50 ms after a paused lift;
+  the audio ring's low point 1,416 ms and no underrun in any run, as
+  without the letter. The motor's tick at each letter costs nothing that
+  shows: the same scrubs with it left out drew the thumb in 1.20 ms for
+  1.23 and a letter with music in 9.4 ms for 9.7 (a FreeRTOS timer plays
+  it, off the loop). By the owner's hand: with the 12 px slop the first
+  response came 0.5 to 1.7 s after the finger landed (four scrubs), with
+  the slider's touch 0.12 s (six of six, by resting); half the lifts of a
+  hand that had paused came 9-18 ms after a last move (seven of
+  fourteen), and with the smear's rule one lift in six was put back (5
+  rows) and one that had moved 21 px was left where it went. Screens: the
+  letter after a scrub through many others is pixel for pixel a fresh
+  card, and the rows after a lift are a whole redraw's. The owner: "feels
+  a lot better", "good enough". NOT done: with music the loop stays below
+  the decoder under a scrub (the letter's worst case above); raising it
+  for the letter's short draws is an audio-side change, the owner's to
+  ask for. (A code read of the first cut found that a thumb drawn before
+  the frame clock's deadline pushed the deadline a period further each
+  time, `FrameClock::drawn()`: little at the scan's 10 ms period, seconds
+  without a frame after a scrub at the governor's 66. The thumb's rule
+  above did the same with a band's rows. A frame before its deadline now
+  leaves the cadence: test_ui_nav.) A tap on the rail opens the jump
   grid (above). A
   press that only touches the list (a tap) doesn't hide it. **A move is
   drawn in steps of at most 84 lines a frame** (the hardware scroll's
@@ -3508,9 +4416,522 @@ Queue, Dance and Output (with its Pair and About pages).
   band and the row below it** are rendered into its two spare slots
   (`renderNeighbours()`, only while no cover is asked for or being made):
   a swipe's first frame, which rendered a row or two itself (30-57 ms with
-  an MP3 playing), only pushes. Rows kept outside the band are forgotten
-  when a cover arrives or the playing track changes (they would hold the
-  placeholder, or the old mark). `ui` counts the rows rendered ahead.
+  an MP3 playing), only pushes. **Which sprite a row takes, which rows keep
+  theirs and which is rendered next** are `lib/core/RowSlots`'s since
+  2026-11-27, apart from the sprites and the clock (the first step of
+  moving the list's decisions where a host test can hold them, nothing of
+  what it does changed): `ListView` hands in its table, an item a sprite,
+  and carries out what comes back. test_row_slots has each rule at its
+  edges and the list's use of them frame by frame over the real scroll and
+  scroll map: a fling at the cap renders every row between two frames and
+  none in one (and a turn's first frame rendered the top row itself then,
+  its sprite having gone to the second row ahead). The code as it stood was run against the new for 1.2 million
+  random steps and agreed at every one, and the two builds ran the same
+  scripted session on the owner's Core2 (the Artists list of its
+  19,671-track card, nothing playing): a row rendered in 2,916-2,928 us on
+  main and 2,922-2,931 on this, the band in place in 35.68-35.70 ms and
+  35.77-35.81, a fling at the cap at 67.9-70.2 frames a second and
+  68.5-69.4, the rail's scrub 49 bands in 3.18 s on both (a band
+  51.1-51.3 ms), no frame over 35 ms on either. (How many frames and rows
+  a scripted fling makes isn't repeatable between two runs of one build,
+  so those counts say nothing here.) **A list a finger caught gets its row
+  back** (2026-11-27, `rowslots::unheld()`). A fast fling's second row ahead
+  takes the sprite of the row leaving at the other edge; a turn back brings
+  that row's lines on in its first frame, and it was rendered there (a
+  render the decoder can stretch to 20-39 ms). Now, from the Down that
+  catches a moving list until the finger moves it or lifts
+  (`ListView::grabbed_`), the list standing still and owing no frame, the
+  row on screen that no sprite holds is rendered, into the sprite of the
+  furthest row ahead: the rows on screen and one either side keep theirs,
+  so a flick on the same way still finds its row. test_row_slots: a turn
+  only pushes, a flick on after a catch only pushes, and a turn in the pass
+  of the catch itself renders its row as before. A motion's report counts
+  the rows its frames rendered themselves since (`[ui] scroll moves: ...;
+  its frames rendered N of their rows themselves`: the number the look-ahead
+  is there to keep at none), and on the owner's Core2 (the Albums list,
+  1,761 albums of its 19,671-track card, nothing playing, both builds with
+  the count, a fresh boot each) five flings each caught 0.4 s in and pulled
+  back rendered 3, 1, 1, 1 and 1 rows in their frames before and 2, 0, 0, 0
+  and 0 after (the first one's other two came at its start on both builds:
+  the first motion after the rail's scrub, from the list's end); a fling
+  caught and held, and one left to its rest, none on either. With an
+  MP3 decoding the same five gave 10, 2, 4, 5 and 4 before and 2, 0, 10, 2
+  and 4 after: there a fling at the cap leaves rows to its frames on both
+  builds (the decoder takes the time between them), more of them than the
+  turn's one, so those say nothing of the turn; they are the list's next
+  cost to look at. Rows kept outside the band are forgotten when the playing
+  track changes (they would hold the old mark); a cover that arrives is
+  painted into the rows that hold its album (Covers, below). `ui` counts
+  the rows rendered ahead.
+  **What a pass does with the band, and when a move's hold begins** are
+  `lib/core/ListFrames`'s since 2026-11-27 (the second step of moving the
+  list's decisions where a host test can hold them; nothing of what it does
+  changed). `ListView::update()` hands in what the pass finds (a `Pass`:
+  the scroll, what is owed whole, the frame clock, the edge and the finger,
+  the panel) and carries out `listframes::choose()`'s word: the rail off
+  the glass while the list moves, a band's next row, the rail alone under a
+  paced scrub, a move on the panel's scan, a band begun, a frame drawn now,
+  a recount's stale item. `scanFrame()` takes its timing from it in the
+  order it always made it: `window()` (the refresh under way's, one frame a
+  refresh), `behind()`, `shownInUs()` (where a list moving by itself is
+  drawn), `start()` (now, at the window, or not in this pass) and `late()`;
+  `renderAhead()` and `renderNeighbours()` their gates (`look()`,
+  `rests()`). test_list_frames has each rule, and then the Core2's loop
+  around a list pass by pass with a clock of its own: the real scroll, scan
+  rule and sprites' rules, the frame clock and the loop's delay as ui/Ui
+  keeps them, a model of what a row, a line on the bus and the rest of a
+  pass cost (3 ms, 130 us, 1.2 ms), and one task above the loop that runs
+  as the firmware's decoder does (a pass makes an MP3 frame, then rests a
+  tick; with the ring full it rests 10 ms and looks again, so its passes
+  come 20 and 30 ms apart by turns; the loop's own work waits for it, its
+  sleep for a window and its hold don't). With the core to itself a fling
+  at the cap is 203 frames at 70.1 a second, none a refresh and a half
+  after the one before, no row rendered in a frame (the Core2: 199-208
+  frames at 67-70, none of 117-145 apart, a row in a frame once in four
+  flings).
+  On the Core2 the build before and the build with the rules in lib/core
+  ran one scripted session each (2026-11-27: four flings on Artists, the
+  A-Z rail down Albums in 3 s, four flings caught and pulled back, the
+  bench, all three again with an MP3 decoding, the stats' hub and two of
+  its pages landing, the Queue) and came to the same, as near as two runs
+  of one build do. MEASURED, before and after: the flings at 66.7-69.9 and
+  67.8-69.8 frames a second, none of their 561 and 546 frames late, a row
+  rendered in a frame once in each run's first fling and never after; the
+  rail's scrub 48 bands in 3.18 s both times (a band 52.4 and 52.5 ms, the
+  thumb drawn 121 and 122 times); the flings pulled back at 49.9-53.7 and
+  51.5-53.8; a row rendered in 3.57 and 3.53 ms, the band in place in 37.8
+  and 37.9, a move of 42 lines in 8.66 and 8.64. With the MP3: the flings
+  at 53.0-54.8 and 54.2-56.2, 100 of 360 and 107 of 411 frames late, 18
+  and 19 rows rendered in frames; pulled back, 35.4-39.7 and 38.2-40.3, 30
+  of 55 and 28 of 56 late, 18 and 19 rows. The stats' pages staged the
+  same rows in the same order. (Figures and log lines: no picture of the
+  glass was compared.) One order is not the old one: a pass is read before
+  the rail is taken off the glass, where the old code asked the rail's
+  place after it. It shows only on a list that lost its A-Z rail under a
+  finger resting on it, mid-scrub (a reload to a list without one): the
+  rail alone, wiped and pushed again every pass there, now comes every
+  other pass.
+  **A list that moves by itself keeps away between two holds, and stays
+  above the decoder from its waking to the next** (2026-11-27;
+  `listframes::backAt()`, ui/PanelScan's `raise()`, `keep()` and
+  `passEnded()`). Until then the loop was back below the decoder the moment
+  a hold ended, and the pass that plans the next frame (the finger read,
+  the choice, the plan: a millisecond or two of the loop's own work) ran
+  when the decoder let it. A pass of the decoder in that stretch left the
+  plan made after its window: the frame drawn at once, late, or a refresh
+  gone without one. MEASURED on the Core2 with an MP3 decoding
+  (2026-11-27, eight flings): 53-56 frames a second where an idle core
+  gives 67-70, 34-38 in a hundred of a fling's frames late, 21-31 in a
+  hundred a refresh and a half after the one before, 26-43 ms at the
+  worst. The model says the same of a decoder that keeps the core 14 ms a
+  pass (55.4 a second, 38 late, 30 apart, 37 ms). Of the decoder's own 9.4
+  ms a pass (an MP3's 36 % of the core) it says 66.9 a second and 11 late:
+  what the other 4.6 ms are on the Core2 is not known (the pump beside the
+  decoder, the card's reads, or a loop that costs more than the model's).
+  (The model of the slice before put the cost down to the look-ahead
+  finding no time for its row. It stamped a frame's deadline from the
+  hold's end, where ui/Ui stamps it from the pass's start, and its decoder
+  ran at a steady pace. With both put right a frame has a row to render
+  itself 0 to 7 times a fling, as on the Core2, and it is the plan that
+  comes late.)
+  Now, after a coasting list's hold and still above the decoder: the row
+  its next frame brings on is rendered (`renderAhead()`: nothing cuts into
+  it there, so what it took is what a row costs); the loop sleeps to 3 ms
+  (`kBackUs`) before the next refresh's window opens, which is the
+  decoder's turn (`ScanSync::opensUs()` from this frame's own showing: by
+  the scan as read, so a frame drawn late says the same as one in its
+  window); and it keeps the hold's priority through the pass that
+  follows, up to that window's hold. The finger is read in that pass, a
+  moment before the frame it stops; it was read just after the frame
+  before. A boost kept is given back at the end of the first pass that
+  draws no such frame (`passEnded()`, on every way out of `Ui::loop()`),
+  and at once by a pass whose choice is anything but a move on the scan:
+  the loop is never above the decoder for more than one pass without a
+  coasting list's frame (the model's every fling asserts it). `uik0` /
+  `uik1` put a coasting list as before / so, to compare the two on one
+  build. No state added: the flags are bits in the two bytes PanelScan's
+  two bools took (ListView 432 B, ui::Ui 9,520 B, IRAM, .data and .bss as
+  they were).
+  In the model it gives 68.6-69.5 frames a second under a decoder of 9.4,
+  12 and 14 ms a pass, none a refresh and a half after the one before, 3-4
+  in a hundred late (a motion's first frames, as with nothing playing), no
+  row left to a frame; and it costs the decoder: the loop above it 19 in a
+  hundred of a fling's time (25 with a pass of 2 ms; its holds alone were
+  7), a pass of its own stretched to 27-37 ms by the clock, the ring 20 to
+  40 ms less full at its worst moment.
+  MEASURED on the Core2 (2026-11-27, one build, `uik0` and `uik1` by
+  turns, eight flings each with an MP3 decoding in silent test mode;
+  the rule then allowed whenever the governor had nothing to say):
+
+  | A fling, an MP3 decoding | as before (`uik0`) | kept away (`uik1`) |
+  |---|---|---|
+  | Frames a second | 49.0-56.5 (54.6) | 63.7-66.8 (65.5) |
+  | Moves begun late | 389 of 1,104 (35 in a hundred) | 117 of 1,524 (8) |
+  | Frames a refresh and a half after the one before | 199 of 735 (27 in a hundred) | 8 of 1,055 (under 1) |
+  | ... the longest wait | 28-55 ms | 15-28 ms |
+  | Rows a frame rendered itself | 1-9 a fling (37) | 0-2 (9) |
+  | The ring at its lowest | 1,416 ms | 1,271-1,375 ms |
+  | Underruns; the governor | none; normal | none; normal |
+  | The decoder's longest pass, by the clock | 29 ms | 41-83 ms |
+
+  So the plan's lateness was the cost, and the rule takes it away. It took
+  more from the decoder than the model said: a fling's first frames catch
+  up with a fast finger in steps of two rows (11 ms on the bus, rows to
+  render), which leave no time to be away, and the loop was above the
+  decoder for all of it (the model, with the list 130 px behind at the
+  start: 66 ms for the decoder's pass, the Core2 57-83 ms). And with
+  nothing playing, where the rule has nothing to give, a list moving down
+  (whose window at speed is 1.6 ms wide, where one moving up has 3.8)
+  began 26 of 401 frames late for 7 of 282 before it (moving up: 16 of 404
+  for 14 of 404): the loop comes back 3 ms before a window, where it used
+  to be asleep for it long before.
+  **So it is allowed** (`listframes::keepAllowed()`, the Ui's word to
+  `allowKeep()` each pass) only while a track plays and its ring has
+  filled, the scroll governor has nothing to say, and the ring holds its
+  guard (`kKeepRingMs`: 1.2 s of its 1.42 then; 1,050 ms since the sixth
+  session, below) or more: with nothing playing the list is as it was,
+  and what the rule may take from the ring ends above the governor's first
+  step (300 ms above it then, 150 now), so a list never comes to the
+  governor's fewer frames by it.
+  MEASURED so (the second session, 2026-11-27, a build with the lead and
+  a least time away set from the console). With nothing playing `uik1` is
+  `uik0` again (26 of 704 moves late for 26 of 739). With the MP3, four
+  flings a setting: as before 54.6-54.9 frames a second, 35-37 in a
+  hundred late, 28-31 apart; kept away with a lead of 3, 4.5 and 6 ms the
+  same as one another (64.3-64.9 a second, 8 late, under 1 apart, the ring
+  1,265-1,404 ms at its lowest): the lead is not what the last late
+  frames wait on, and it stays 3 ms. Twelve flings one after another, 1.6
+  s apart: 54.0 a second and 33 in a hundred apart as before; 67.1 and 4
+  of 1,272 apart kept away, the ring 1,236 ms at its lowest, no underrun,
+  the governor never out of its normal level.
+  **NOT FIT TO SHIP AS IT STANDS: the catch.** A fling caught by a finger
+  0.4 s in and pulled back (four each way): the frames no longer come a
+  refresh and a half apart (0 of 76 for 24 of 59), but the pass in which
+  the finger lands took 39, 39, 52 and 88 ms under the rule, where none
+  took 35 before it. The boost is given back at the catch (the choice is
+  no longer a move on the scan), and the decoder, 35 to 150 ms of audio
+  behind by then, takes the core until its ring is full again: the list
+  does not follow the finger for that long, at the very moment a quick
+  turn asks it to. What the rule lets the decoder fall behind by is paid
+  back when the loop next needs the core, so it must be next to nothing:
+  a ring guard at 1.2 s keeps the audio safe and not the turn.
+  MEASURED (the third session, 2026-11-28: four flings and five catches a
+  setting, the ring's least level and a least time away set from the
+  console, the catch timed from the finger's landing):
+
+  | An MP3 decoding | A fling: frames a second; apart | The ring at its lowest | The pass the finger lands in ends after (median; most) |
+  |---|---|---|---|
+  | As before (`uik0`), twice | 54.6, 53.6; 28-30 in a hundred | 1,416 ms | 2-3 ms; 15, 23 ms |
+  | Kept away, the ring 1,200 ms | 65.5; under 1 | 1,306-1,399 | 42 ms; 104 ms |
+  | ... 1,364 ms | 64.1; 2 | 1,340-1,399 | 37 ms; 48 ms |
+  | ... 1,390 ms | 63.5; 3.5 | 1,369-1,387 | 26 ms; 33 ms |
+  | ... 1,200 ms, away 1 ms at least | 63.4; 4 | 1,323-1,399 | 31 ms; 44 ms |
+  | ... 1,390 ms, away 1 ms at least | 63.6; 4 | 1,381-1,393 | 23 ms; 25 ms |
+
+  (The first frame after the landing comes 45-55 ms after it either way,
+  as before: the scripted finger takes that long to move past a smear. A
+  quick hand is past it sooner, and waits out the pass.) So the debt can
+  be held to a frame, and the catch's pass to 23 ms: but not to the 2-3
+  ms it takes with no rule, because a decoder that runs in the loop's
+  sleeps always has a pass under way and one waiting when the boost is
+  given back. With no rule the pass is that long one time in three (a
+  decoder's pass under way: 15 and 23 ms at the most); with the rule held
+  short it is that long every time.
+  **So a finger on the list's rows holds the boost too, for the whole of
+  its gesture** (2026-11-28, the owner's call among: ship it held short,
+  this, or leave the list as it was; `listframes::fingerHolds()`,
+  `longDraw()`, `awayAfter()`). `ListView::update()` raises the loop and
+  keeps the boost in every pass with a finger on the rows, a frame in it
+  or none, so nothing is given back at the catch and the decoder is paid
+  in the gaps of the drag: the loop's own delay between two passes, and
+  its time away after each frame under the finger (as after a coasting
+  list's: the finger is then read on the loop's return, a moment before
+  the frame that follows it; a finger that has caught the list and not
+  moved it yet is read every pass, for its first move is the turn). A
+  band or one of its rows, a frame drawn whole, the rail, a recount's item
+  are drawn below the decoder whoever holds the boost (tens of
+  milliseconds some of them), and the next pass takes it again. Not a
+  finger on the rail: its frames are bands. The same guards: a track
+  playing with its ring filled, the governor at its normal level, the ring
+  at its guard or over (which is for the audio alone again: there is no
+  catch to pay at).
+  In the model (a fling caught 0.3 s in by a swipe the other way, 45
+  places, a decoder of 14 ms a pass): from the landing to the first move
+  drawn under the finger 15.4 ms as it was (31 at the most), 20.7 (42)
+  with the boost given back at the catch, 12.8 (18.6) held through it; the
+  flings either side none a refresh and a half apart for 35 in a hundred.
+  And a list dragged 300 px in 0.6 s from rest: 65 in a hundred of its
+  frames a refresh and a half apart as it was (the pass that reads the
+  finger waits for the decoder), none with the finger holding the boost;
+  the decoder's longest pass 27 ms by the clock, the ring 18 ms less full
+  at the worst (34 and 23 before a finger's still passes were away:
+  below).
+  MEASURED on the Core2 (the fourth session, 2026-11-28: one build, `uik0`
+  and `uik1` by turns, two rounds each with an MP3 decoding in silent test
+  mode; the scripted finger rests 30 ms where it lands before it moves,
+  and a catch's times are from its landing):
+
+  | An MP3 decoding | as before (`uik0`) | the whole gesture (`uik1`) |
+  |---|---|---|
+  | Eight flings: frames a second; begun late; a refresh and a half apart | 54.7; 441 of 1,227 (36 in a hundred); 246 of 823 (30) | 65.7; 122 of 1,517 (8); 3 of 1,042 (under 1) |
+  | Twenty catches (ten by a swipe back, ten pulled back slowly): the pass the finger lands in ends after (median; most) | 2.6 ms; 23 ms (8 of the 20 over 5 ms) | 5.4 ms; 6.5 ms |
+  | The ten swipes back: the first frame after the landing (median; most) | 47 ms; 59 ms | 43 ms; 55 ms |
+  | ... the frames of those ten turns: begun late; a refresh and a half apart | 290 of 536 (54 in a hundred); 176 of 419 (42) | 177 of 904 (20); 19 of 634 (3) |
+  | Eight drags of 100 px in 0.7 s, from rest: frames; begun late | 333; 125 (38 in a hundred) | 386; 31 (8) |
+  | Four drags of 120 px in 1.5 s, from rest: frames a drag; begun late | 77-81; 120 of 313 (38 in a hundred) | 97-99; 10 of 392 (3) |
+  | The ring at its lowest | 1,416 ms | 1,259-1,381 ms |
+  | Underruns; the governor | none; normal | none; normal |
+  | The decoder's longest pass, by the clock | 29-30 ms | 66-106 ms |
+
+  Twelve flings 1.6 s apart under `uik1`: 66.6 frames a second, 3 of 1,273
+  a refresh and a half apart, the ring 1,265 ms at its lowest. So nothing
+  is paid at the catch any more: its pass is 4 to 7 ms every time (2 ms and
+  what fits the row a caught list gets in that pass, `Look::Unheld`: not
+  checked by itself), where it was 23 to 104 ms with the boost given back
+  there, and with no rule 2 or 3 ms but 5 to 23 two times in five. The
+  swipe back is drawn no later than it was, a drag has its frame at every
+  refresh, and the flings are as the rule first made them. (The first
+  frame's figure under `uik1` was read after the row rendered behind its
+  hold, 3 ms at the most. Pulled back slowly it was read after the loop's
+  time away too, 55-56 ms for 47, and says nothing: the fifth session's
+  build times the hold itself, from the finger's first move.)
+  **A finger that rests held the decoder off.** In the drags the decoder's
+  longest pass was 57 to 106 ms by the clock (30 as before) and the ring
+  70 to 140 ms less full, though a drag's frames leave the decoder more
+  time than a fling's. The scripted drag is at rest 30 ms where it lands,
+  the 84 to 150 ms it takes to cross the slop, and 150 ms where it ends:
+  passes with a finger on the rows and nothing to draw, the boost held,
+  each ending at once and the next a tick after it. Of that tick the
+  decoder has what the pass left: a tenth of the core here (9.4 ms of work
+  in 79 to 106). No underrun came of it and the ring never neared its
+  guard (the scripted fingers rest no longer than that), but a finger
+  resting a third of a second on the list would bring the ring to 1.2 s,
+  the boost would be given back there and the decoder paid at once: the
+  catch's stall again, under a finger. The model's pass cost 1.2 ms, which
+  leaves the decoder 0.8 ms of each 2: with a pass of 0.9, 1.8 or 1.9 ms
+  it says what the Core2 did (the decoder's pass 93 to 187 ms in the
+  scripted long drag; the ring at its guard within 0.6 s of a finger
+  resting on a list it caught, and the swipe that follows drawn 26 to 48
+  ms after its first move where it takes 4).
+  **So a pass above the decoder for a finger that draws nothing is away 3
+  ms before it ends** (`kStillUs`, `stillUntil()`;
+  `ListView::restStill()`), the boost kept: the decoder has three fifths
+  of the core or more whatever a pass costs, and the finger is read every
+  5 ms. A move that waits for its window (`start()`'s comeBack) is away to
+  3 ms before the window opens, and no longer than a still pass
+  (`comeBackAt()`: a finger that speeds up has a longer step by then,
+  whose window opens sooner). A list just caught is still read every pass,
+  for its first move is the turn: for 50 ms from its last frame
+  (`kTurnUs`, `stillAway()`); rested on longer, its passes are away like
+  any other's. In the model, for a pass of 0.9 to 2.4 ms and a decoder of
+  9.4 or 14 ms: the scripted long drag stretches the decoder's pass to
+  21-34 ms (the ring 1,379 ms or over); a finger 0.6 s at rest on a list
+  it caught never brings the ring to its guard (1,313 ms or over), and the
+  swipe after it is drawn 2 to 3 ms after its first move (9 at the most);
+  the turn is as it was built (12.8 ms, 18.6 at the most).
+  MEASURED on the Core2 (the fifth session, 2026-11-28: the fourth's
+  script on that build, two rounds each way; its `[ui] catch:` line times
+  the first move read after a landing and that move's hold, and a
+  `[ui] keep:` line would say the ring's guard had taken the rule away):
+
+  | An MP3 decoding | as before (`uik0`) | the whole gesture, a still pass away (`uik1`) |
+  |---|---|---|
+  | Eight flings: frames a second; begun late; a refresh and a half apart | 54.7; 432 of 1,226 (35 in a hundred); 249 of 819 (30) | 65.2; 115 of 1,493 (8); 8 of 1,009 (under 1) |
+  | Ten swipes back: the first move's hold begins, from the landing (median; most) | 45.1 ms; 49.7 ms | 35.8 ms; 43.0 ms |
+  | ... that move read, from the landing (median; most) | 32.9 ms; 43.0 ms | 33.2 ms; 35.2 ms |
+  | ... from the read to the hold (median; most) | 4.9 ms; 17.3 ms | 2.1 ms; 8.4 ms |
+  | ... the frames of those ten turns: begun late; a refresh and a half apart | 311 of 652 (48 in a hundred); 183 of 480 (38) | 155 of 721 (21); 17 of 554 (3) |
+  | Ten lists pulled back slowly: the first move's hold begins (median; most) | 47.2 ms; 55.0 ms | 45.3 ms; 52.7 ms |
+  | Twenty catches: the pass the finger lands in ends after (median; most) | 2.3 ms; 15.5 ms (6 of the 20 over 5 ms) | 5.5 ms; 6.3 ms |
+  | Eight drags of 100 px in 0.7 s, from rest: frames a drag; begun late | 37-42; 147 of 315 (47 in a hundred) | 49-52; 29 of 411 (7) |
+  | Four drags of 120 px in 1.5 s, from rest: frames a drag; begun late | 71-78; 132 of 297 (44 in a hundred) | 99-101; 15 of 401 (4) |
+  | ... the ring at its lowest in the drags; the decoder's longest pass there | 1,416 ms; 30 ms | 1,393-1,416 ms; 37-45 ms |
+  | The ring at its lowest, any gesture | 1,416 ms | 1,213 ms (a swipe back) |
+  | The decoder's longest pass, any gesture | 30 ms | 123 ms (a swipe back) |
+  | Underruns; the governor; the guard taking the rule away | none; normal; no rule | none; normal; never |
+
+  (The scripted finger is past the smear 31.4 ms after it lands for a
+  swipe, 41.3 ms pulled slowly: that much of each "from the landing" is
+  its own.) So a finger at rest no longer holds the decoder off: a drag
+  from rest leaves the ring full (1,393 ms or over, where it was 1,277 to
+  1,346) and stretches a decoder's pass to 37-45 ms (57-106), with a frame
+  at every refresh as before. And the turn itself, timed at last: the
+  swipe back is drawn 9 ms sooner than with no rule (7 at the worst), its
+  move read within 4 ms where a decoder's pass kept it 10 ms three times
+  in ten. Twelve flings 1.6 s apart: 66.5 frames a second, 7 of 1,261 a
+  refresh and a half apart, the ring 1,277 ms at its lowest.
+  **What still takes from the decoder is the chase.** A list catching up
+  with a fast swipe moves in steps of two rows, frames back to back with
+  rows to render in them and no time to be away: 66 to 86 ms without the
+  decoder at a fling's start (the fourth and fifth sessions), and up to
+  123 ms at a swipe back, where the rows the other way were not rendered
+  ahead. A fling and a swipe back 0.35 s into it are two chases: the ring
+  was at 1,213 to 1,358 ms at its lowest in those turns (1,259 to 1,364 in
+  the fourth session), lowest where the fling back ran on (1,213 to 1,323
+  in the seven such turns of the two sessions): one turn of twenty came
+  within 13 ms of the guard. NOT MEASURED: two swipes back one after
+  another, which by these figures would reach the guard; and what the
+  guard's taking the rule away in the middle of a gesture does to its
+  frames in this build (the decoder is then owed some 220 ms of audio, 80
+  ms of the core: with the boost given back at a catch, and 35 to 150 ms
+  owed, the pass it fell in took 39 to 104 ms). Left to the owner then:
+  the guard at 1.2 s (`kKeepRingMs`) was about what one quick turn takes.
+  A lower one (the ring is 1.42 s, the governor's first step 900 ms) gives
+  the rule room for two; or the rule could give way by halves below it
+  (a frame every other refresh, the decoder paid between) and not at
+  once.
+  MEASURED on the Core2 (the sixth session, 2026-11-28, the same build:
+  eight double turns, three flings 0.35 s apart each the other way, and
+  six triple turns, four flings 0.25 s apart, a setting; the guard set
+  from the console, `uikr<ms>` on the measuring build):
+
+  | An MP3 decoding | as before (`uik0`) | the rule, the guard 1,200 ms | the rule, the guard 1,050 ms |
+  |---|---|---|---|
+  | Double turns: frames a second; begun late; a refresh and a half apart | 51.7; 641 of 1,482 (43 in a hundred); 368 of 1,015 (36) | 60.9; 263 of 1,779 (15); 29 of 1,231 (2) | 61.4; 261 of 1,825 (14); 32 of 1,262 (3) |
+  | ... the longest wait between two of a fling's frames | 38-49 ms a gesture | 23-28 ms, and 114 ms once | 22-28 ms |
+  | ... the first move's hold after a landing (16 of them: median; most) | 37.2 ms; 67.2 ms | 34.8 ms; 101.4 ms | 34.4 ms; 40.7 ms |
+  | ... the ring at its lowest; the guard taking the rule away | 1,416 ms; no rule | 1,178-1,288 ms; 3 times in the 8 | 1,166-1,277 ms; never |
+  | Triple turns: frames a second; begun late; a refresh and a half apart | 50.9; 471 of 1,066 (44 in a hundred); 244 of 685 (36) | 59.7; 233 of 1,343 (17); 28 of 898 (3) | 59.2; 262 of 1,351 (19); 39 of 897 (4) |
+  | ... the first move's hold after a landing (18: median; most) | 42.0 ms; 48.7 ms | 34.4 ms; 38.7 ms | 36.5 ms; 40.9 ms |
+  | ... the ring at its lowest; the guard taking the rule away | 1,416 ms; no rule | 1,230-1,294 ms; never | 1,166-1,300 ms; never |
+  | Underruns; the governor | none; normal | none; normal | none; normal |
+  | The decoder's longest pass | 30-31 ms | 108-136 ms | 95-161 ms |
+
+  So two swipes back do reach the guard at 1.2 s, three times in eight,
+  and what its taking the rule away costs is a stall: a turn's first move
+  drawn 101 ms after its landing where it takes 34 (read 30 ms late, held
+  40 ms after that), a pass of 78 ms that drew nothing, two of a fling's
+  frames 114 ms apart. That is twice the longest wait the list has with no
+  rule (51 ms; 67 for a turn), at the moment a quick scroll back and forth
+  is at its busiest. With the guard at 1,050 ms the same gestures never
+  reached it: the ring was 1,166 ms at its lowest (twice in the fourteen),
+  the frames those of a single turn, no wait over 28 ms. NOT MEASURED: a
+  longer run of swipes back and forth than four; and none of the six
+  sessions played over Bluetooth (the speaker's path, in silent test
+  mode).
+  **So the guard is 1,050 ms** (`kKeepRingMs`; the owner's call,
+  2026-11-28: it is the floor of the audio's ring while a list is flung
+  about, 150 ms above the governor's first step). What reaches it still
+  stalls as measured at 1.2 s: giving way by halves below it, a frame
+  every other refresh and the decoder paid between, is not built. The
+  measuring code (`uikr<ms>`, the `[ui] catch:` and `[ui] keep:` lines)
+  is not in the tree.
+  RUN on the Core2 so (the seventh session, 2026-11-28: that build, the
+  guard its constant, the rule on by itself against `uik0`, an MP3
+  decoding in silent test mode):
+
+  | An MP3 decoding | as before (`uik0`) | the rule as built |
+  |---|---|---|
+  | Four flings: frames a second; begun late; a refresh and a half apart | 55.5; 180 of 518 (35 in a hundred); 96 of 353 (27) | 65.2; 50 of 705 (7); 4 of 471 (under 1) |
+  | Double turns (four; eight): frames a second; begun late; apart | 52.6; 308 of 755 (41 in a hundred); 159 of 512 (31) | 62.1; 252 of 1,845 (14); 26 of 1,289 (2) |
+  | ... the longest wait between two of a fling's frames | 35-43 ms a gesture | 21-28 ms |
+  | ... the ring at its lowest | 1,416 ms | 1,201-1,271 ms: the guard never reached |
+  | Four drags of 100 px in 0.7 s: frames a drag; begun late | 39-43; 64 of 165 (39 in a hundred) | 49-51; 18 of 202 (9) |
+  | Two drags of 120 px in 1.5 s: frames a drag; begun late | 75-81; 59 of 156 (38 in a hundred) | 100-101; 7 of 201 (3) |
+  | ... the ring at its lowest in the drags | 1,416 ms | 1,387-1,410 ms |
+  | The decoder's longest pass: flings; turns; drags | 30 ms | 41; 118; 46-48 ms |
+  | Underruns; the governor | none; normal | none; normal |
+  **What a finger does to a list** is `lib/core/ListTouch`'s since
+  2026-11-28 (the third step of moving the list's decisions where a host
+  test can hold them; nothing of what it does changed). `ListView` holds a
+  `listtouch::State` (what is drawn pressed and its button, the item under
+  a Down on a still list, where the finger is, whether it moved the list
+  or caught it moving) and `onEvent()` hands each of the glass's events to
+  `listtouch::onEvent()` with the layout, the scroll and a `Host` of the
+  list's own (`ListView::TouchHost`): what the list and its source say (the
+  item under the finger, whether a row can be pressed, is inert or has a
+  hold, a bar's buttons, the empty state's), what the list draws (an item
+  forgotten and pushed where it shows, the empty state, the rail up and at
+  rest) and what the source does (a tap, a bar's action, a hold). The
+  rules are the ones `onEvent()`, `setPressed()`, `tapItem()` and
+  `buttonAt()` had, in their order: a Down on the A-Z rail scrubs, and its
+  tap opens the jump grid; one that stops a moving list takes hold of it
+  and is on nothing; one on a list standing still presses what is under it
+  (a row whole, a bar's button, the source's own row), unless that is a
+  divider or an inert row; a drag lifts the press and moves the list; a
+  tap acts on what was pressed, the lead row's press lifted unpushed; a
+  hold acts on a row that has one; a list with nothing in it has its empty
+  state's buttons. A recount's rule for a press under it went with them
+  (`pressKept()`, `recounted()`).
+  test_list_touch (16 cases) has each rule on a list of the test's own (the
+  real layout and scroll, a source that says what each row is, a record of
+  what the rules had it do), and then the rules against the code as it was
+  in ListView, line for line: 120,000 events on 400 lists of every shape,
+  the glass's events in orders a finger gives and orders it never does,
+  the list flung, its frame behind, its page changing under a tap; the
+  same 30,320 things done in the same order, the same touch and the same
+  scroll after every event. (Nine mistakes planted in the rules one at a
+  time were each caught.) No state added: the touch's eight fields are the
+  State's (24 bytes; with the three bools beside it the 28 they took),
+  ListView 432 B and ui::Ui 9,520 B as before, IRAM, .data and .bss
+  main's; the image is 1.5 KB larger (the host's table of calls).
+  On the Core2 (2026-11-28): the code before it and this, one scripted
+  session each in silent test mode, no row tapped, nothing in it moving
+  the player's place: four flings on Artists, the A-Z rail down Albums in
+  3 s, four flings caught and pulled back, the bench, the flings and the
+  catches again with an MP3 decoding, the stats' hub and two of its pages
+  landing, the Queue's flings. The two came to the same, as near as two
+  runs of one build do: the flings at 67.8-68.5 and 67.5-68.3 frames a
+  second (none of their 563 and 582 frames a refresh and a half apart),
+  the rail's scrub 48 bands in 3.18 s both times (the thumb drawn 116 and
+  121 times), the flings pulled back at 51.0-53.3 and 51.3-53.9; with the
+  MP3 65.6 and 65.4 a second (1 of 500 and 4 of 502 apart), pulled back
+  48.0 and 48.3; the Queue's fling 70.0 and 69.7. And the pictures put in
+  place, which is where a press shows and lifts (`uiw`'s count after each
+  phase): 8 for the four flings on Artists both times (four presses, each
+  lifted at once as its drag began), 7 in the scrub, 24 in the catches, 8
+  in the stats' pages, 4 in the Queue's two flings, the same; with the MP3
+  15 and 16, then 22 and 23: the lifts the same four, the one more a
+  cover's (with a decoder running the lists come to rest elsewhere: 64
+  covers stored over the session for 68). main was put back after it, the
+  queue and the resume point as found; no one pressed anything on the
+  device in either session. Not sent to the owner's device: a tap and a
+  hold on a row (they act). Those rules are the host tests' word, and a
+  hand's.
+  **A band's rows, and what a recount owes the glass**, are lib/core's
+  since 2026-11-28 as well (`lib/core/ListBand` and `ListStage`: the
+  fourth step, and the last of the list's own decisions; nothing of what it
+  does changed). `ListView::startBand()` hands the scroll map's plan to
+  `listband::begin()`, and `bandStep()` draws what `piece()` says (from the
+  band's line to the end of that line's row, or of the span: the band's
+  foot, or the GRAM's wrap) and asks `drawn()` whether it was the last;
+  `thumbFirst()` is the rule for the thumb before a row. The rail's letter
+  is one rule where the list read it two ways (`railRow()`: the row at the
+  band's top, a lead item or a top bar reading the first row's;
+  `letterTicks()`: a tick at each new letter, not at the first).
+  `recountStaged()` has what it owes from `liststage::recount()` (what a
+  recount before it still owed stays owed where it is still on screen,
+  joined to what this one makes stale; a band owed and not begun owes
+  every position on screen; a list the source's empty state covers owes no
+  position) and `stageStep()` its order from `take()`: the lead item, the
+  positions top first, the empty line. The staging's five fields stay
+  where ListView had room for them (its size is pinned): `owed()` hands
+  them to the rules and `setOwed()` takes them back.
+  test_list_band (9 cases): a band a row a pass and across the wrap, over
+  the real scroll map; the thumb's rule; the letter; the order a recount
+  is paid in; a recount over one unpaid; the lead item's sprite; then the
+  rules against the code as it was in ListView: 20,000 bands at every
+  address the panel can stand at (115,125 pieces, 19,888 of the bands in
+  two spans), piece for piece, and 200,000 recounts over whatever the ones
+  before left owed, each paid off for a few passes (147,683 items), the
+  fields the same after every step. (Twelve mistakes planted in the rules
+  one at a time were each caught.) ListView 432 B and ui::Ui 9,520 B as
+  before, IRAM, .data and .bss main's; the image is no larger.
+  On the Core2 (2026-11-28): the code before it and this, the touch's
+  comparison's session on each. The two came to the same. The rail's
+  scrub, which is the band a row a pass and the letter: 48 bands in 3.19
+  and 3.18 s (a band 52.7 and 52.8 ms, the thumb drawn 118 and 117 times),
+  7 pictures put in place both times. The stats' hub and a shelf landing,
+  which is the staging: the same items staged in the same order (the hub's
+  four rows; the shelf's tray, its top bar, its rows 1 and 2), 8 pictures
+  both times. The flings and the catches as near as two runs of one build
+  are (68.8 and 68.1 frames a second on Artists; 64.7 and 65.2 with an MP3
+  decoding; the Queue's 69.6 and 68.8). (On Albums the pictures' count
+  moves by one or two from run to run with the covers that arrive: the
+  build before this one gave 24, 16 and 23 in the touch's comparison and
+  23, 13 and 23 here, this one 24, 15 and 22.) main was put back after it,
+  the queue and the resume point as found; no one pressed anything on the
+  device in either session.
   **A row's text goes straight into its sprite** and **the sprites lie in
   the PSRAM's fast half** (below: Text, and "The list's memory"): a row
   renders in 3.0-3.4 ms (5.6 before 0.14.0), and a fling draws in 1-2 ms a
@@ -4009,7 +5430,7 @@ Queue, Dance and Output (with its Pair and About pages).
   (docs/MOOD-FILTERS.md 4.2, 7.2; frames `in-rest`, `inA-*`, `A-*`): on
   the card's library with mood words (`LibraryIndex::hasMoods()`; not
   behind the fence, not `uil<n>`'s), the Albums list's first row is the
-  filters' (`ListView::Source::topBarIsRow()`: an item in the top bar's
+  filters' (`ListView::HeadRows::topBarIsRow()`: an item in the top bar's
   place that scrolls with the list, so the A-Z rows stay sorted). At rest
   a funnel, "Filters" and "1,741 albums"; a tap opens the editor
   (Overlays, above). With a filter on: the funnel in the accent on its
@@ -4030,7 +5451,45 @@ Queue, Dance and Output (with its Pair and About pages).
   worked out again when Albums next shows (the same pass as `gm<hex>`'s
   albums, 14-31 ms idle at 1,707 albums: MOOD-FILTERS.md 9.6). A card
   with no mood data drops it; no memory for the albums keeps the old
-  filter, with `toast.no_memory`.
+  filter, with `toast.no_memory`. **Listening stats** (docs/LISTENING-STATS.md
+  7; S3b, host-tested, not yet on a device): on the card's library with
+  the stats on and the card in (not behind the fence, not `uil<n>`'s,
+  with artists), the Artists list's first row is the way in, a top row
+  that scrolls as the Filters row does: the fixed bars, "Listening
+  stats" and the lifetime, "74 h 10 min since 1 Sep" (Small in 204 px,
+  else the time alone: the owner's "Time alone", 2026-11-22), "Counting
+  plays…" while the boot's fold runs (drawn again at its end), "Plays
+  show up as you listen" with nothing played. It is decided at
+  `enter()`, so no artist moves under it; a row latched while folding
+  whose fold ends with the stats off reads "Couldn't read the stats" and
+  opens nothing. It opens the **hub**: the lifetime in its header, then
+  six rows (Last 7 days, Most played, New finds, Old favourites, Not
+  played yet, Recently played), each open with its line from the visit's
+  snapshot (or the phase's, "Counting plays…"), or disabled with its
+  reason ("Opens 6 Dec, after a month of plays" in the first month,
+  "Needs dates" with no clock; its tap the double buzz and a toast), and
+  with no clock row 1 is the status row ("No dates yet: the clock isn't
+  set"). A Try again row follows them when the ask came to nothing, or
+  when the card is back ("The card is back": the owner's call,
+  2026-11-22); with nothing played the hub is the empty state with
+  Shuffle all, and with the card out its No card line alone. The rows
+  open the **shelves**: Most played, with its tray of windows (7 days,
+  30 days, All time, as the days counted allow) as a lead item; New
+  finds; Old favourites; Recently played, under its days' headings, or
+  with no clock this session's plays first and then Earlier's (the
+  owner's "Yes, fix the order", 2026-11-24): each a ranked list of tracks
+  with a top bar, a row's tap its bar, a hold its sheet, acting through
+  the queue's id view over the snapshot; Not played yet, its albums A-Z
+  with their covers, the rail and the jump grid. And **Last 7 days**: no
+  items, its picture (the week's time and plays, seven bars, the big day
+  and Auto DJ's rate) drawn whole in three strips through the list's
+  body hook (`drawBody()`). A stats page holds its counting days from one
+  `enter()` to the next, so a new UTC day (or the clock set back) never
+  moves the hub's rows 3-5 or the tray under the finger: they follow at
+  the next `enter()` or the wake, or at the lifetime's first whole
+  reading (the boot fold's end, a re-read's end, the clock set).
+  The lists are the visit's snapshot, asked as the pages come up and
+  released as they go (Library and queue's Listening stats bullet).
 - **The Queue** (spec §6.4, mockups 16-18, with the grafts): opened on the
   playing track (tinted, on top; there again with no row open when the
   queue changed while you were away); the header's summary "4 of 16 · 12
@@ -4230,7 +5689,7 @@ Queue, Dance and Output (with its Pair and About pages).
     `Ui::autoDjNews()` and `Ui::queueUndoDropped()` after Auto DJ's step
     (the loop's pass, above).
 - **Device info** (Output > About > Device info, `PageKind::DeviceInfo`,
-  OutputPage's fourth kind of page): what the boot screen used to list,
+  `DeviceInfoPage`): what the boot screen used to list,
   and a little more, one row each, a label (Small) over its value (Body,
   or Small when Body doesn't fit), no icons: Board, Power chip, IMU, Chip
   (model and revision), CPU (the clock now), Flash, PSRAM (its size and
@@ -4308,7 +5767,36 @@ Queue, Dance and Output (with its Pair and About pages).
   output. A Library Play or a Queue Play now that waits says so in its
   note ("Waiting for SPYDRONE: One More Time"). Now Playing with nothing
   queued: "Nothing playing", Open Library, Shuffle all (or Auto DJ in its
-  place while the card has a usable Auto DJ index: above). With nothing
+  place while the card has a usable Auto DJ index: above). It is drawn
+  when it or the card changes, not on every pass: `update()` keeps in
+  `drawn_` what it drew (no card, the card's kind, the Auto DJ button,
+  the mood fit) and compares this pass's with it. In 0.14.0 a second
+  `noCard`, `emptyState()`'s result, always true, hid the card's: with a
+  card in, every lit pass redrew the whole state (about 130 KB over the
+  bus the card shares, about 38 ms), so the loop ran about 16 passes a
+  second there instead of 120 to 140 (touches read about 8 times less
+  often) and the boot's Auto DJ join took 5 to 6 s instead of under 2 s.
+  `emptyState()` returns nothing now, and
+  `-Werror=shadow=local` stops the slip itself ([Build
+  notes](#build-notes)). Owed to the 0.15.0 release notes (feature
+  branches never edit `.github/release-notes.md`), a line in their
+  style: **An empty Now Playing no longer redraws itself all the
+  time.** Since 0.14.0, Now Playing with nothing queued and a card in
+  drew its whole "Nothing playing" screen again on every pass while the
+  screen was lit: touches on that screen were read about 8 times less
+  often, and Auto DJ's join at a start took 5 to 6 s instead of under
+  2 s. It is drawn once again, and again only when it changes. (MEASURED
+  on the Core2 on 2026-11-20, the spare card, an empty queue, Auto DJ
+  on, nothing playing, the same console script on both builds: #61's
+  merge without the fix (985f4a9) logged 261 slow passes of about 39 ms
+  between `[ui] up` and `[ui] dark`, its loop ran 16 passes a second
+  while the join ran, and the boot's join took 5,332 ms; the fix
+  (4b1b602) logged 2, one at each of the script's faked state changes
+  (uiFn, uiF0: the redraw a change owes), ran 123 to 140 passes a
+  second, and joined in 1,642 ms. Main's idle boots before #61 (89188f4,
+  987216f) joined in 6,230 to 6,367 ms. The glance, a touch on the dark
+  screen, wasn't brought up on the device: the host harness covers it.)
+  With nothing
   queued the A/B/C clicks are inert, Auto DJ on or not: a short double
   buzz instead of the tap tick (`ButtonPolicy::Transport::idle()`; the input layer plays the
   buttons' feedback once the policy has acted).
@@ -4330,10 +5818,33 @@ Queue, Dance and Output (with its Pair and About pages).
   (TJpgDec reads baseline only; one of six covers on the test card) or a
   damaged one keeps the placeholder, is logged once, and gets a
   header-only file so the next boot doesn't try it again. Requests are
-  served newest first (the rows on screen when a list stops come before the
-  ones it passed; only the last 24 are kept). When one arrives, the Ui has
-  the page redraw what shows that album: a row (`refreshRow`), or Now
-  Playing's cover. **Why a worker task, not work in the loop's idle time**
+  served newest first, and only the last 24 are kept. **When a list comes to
+  rest, the requests of the rows it passed go** (2026-11-27:
+  `Thumbs::dropUnshown()` at a motion's end, `ThumbCache::keepWanted()`).
+  Kept: the albums of the rows that hold a sprite, on screen or beside the
+  band (`Page::showsCover()`), and the cover of what plays. Each of the
+  others was a card read after the list had stopped, of a cover nobody was
+  looking at, and it took one of the 64 slots from a cover somebody had
+  looked at. **When one arrives it is painted where it shows**: Now
+  Playing's cover; on a list, into each row sprite that holds the album,
+  and where the row is on screen its 40 x 40 is pushed alone
+  (`LibraryTabPage::thumbReady()`, `ListView::patchRow()`). Before, the row was
+  rendered and pushed whole, and the rows kept beside the band were
+  forgotten at every arrival (they held the placeholder), to be rendered
+  again: by the first frame of a swipe that came before they were. On the
+  owner's Core2 (the Albums list of its 19,671-track card, one scripted
+  session on both builds, a fresh boot each): after the rail's scrub from
+  top to bottom 24 covers were loaded before and 4 after (20 requests
+  dropped); over five flings caught and pulled back 59 and 30, with 23
+  covers pushed out of the cache before and none after; over the whole
+  session 170 and 77 (105 and 12 pushed out). The loop's covers step took
+  9.3 ms at most before and 1.7 after (25.3 and 8.2 with an MP3 decoding).
+  The rail's scrub itself is as it was (48 bands in 3.18 s, a band 52.4 ms
+  and 52.5), and a fling at the cap (67.9 and 68.0 frames a second).
+  Screenshots read back from the panel showed a cover patched in its place
+  on a scrolled list, and one painted into a row kept off screen there when
+  the row was dragged on, the same to the pixel as the band drawn again
+  whole. **Why a worker task, not work in the loop's idle time**
   (the card worker since METADATA.md's N10, shared with the card's walk and
   scan, its covers handed first: above):
   a decode takes 125-300 ms, and TJpgDec can't stop part-way and carry on
@@ -4362,7 +5873,8 @@ Queue, Dance and Output (with its Pair and About pages).
   offsets by `jpeg::parseFile()`, TJpgDec fed from a 16 KB buffer: it was
   read whole, up to 2 MB, before METADATA.md's N10), and the scaler's sums
   (~170 KB while decoding) and the job are in PSRAM. `ui` prints the
-  cache, the decodes (mean and max ms), failures, the worker's stack
+  cache (with the requests waiting, and those dropped at a list's rest),
+  the decodes (mean and max ms), failures, the worker's stack
   high-water mark and the lowest internal RAM free during its jobs; each
   decode logs `[thumb] <path>: WxH at 1/n, 40 + 96 px in N ms (read R,
   decode D, card copy W)`; console `uiT` decodes every cover again this
@@ -4394,6 +5906,14 @@ Queue, Dance and Output (with its Pair and About pages).
     with the text row due too, one push of 11,840 px in one hold. A scrub's
     readout is 8,640 where it was 10,560 (SEEK-BAR.md 4.5).
   - **IRAM and static DRAM:** none.
+  - **No line before the bars** (2026-11-27, SEEK-BAR.md 4.1): while a
+    track's shape is read (`WaveState::coming()`, 500 ms at most) bars up
+    stay as drawn and a strip drawn from nothing (a wake, the page entered)
+    is its background alone; and a length the backend only estimates can't
+    take bars down (`AppState::durationKnown`). Their bytes sit in padding:
+    `WaveState`'s 4 before `jobMsSum_`, `AppState`'s 2 after `seekable`.
+    `ui::Ui` was still 9,416 B with them, and IRAM, `.data` and `.bss` main's to
+    the byte (125,915 / 25,112 / 36,392 B, both built here the same day).
 - **The length of a track** for the progress: the decoders don't expose it,
   so the backend reads it when the track opens (`TrackProgress`, host-tested):
   a FLAC file's from its STREAMINFO, a VBR MP3's from the Xing/Info or VBRI
@@ -4423,6 +5943,13 @@ Queue, Dance and Output (with its Pair and About pages).
   frames go (the panel's scan as timed, the list's reserved memory, what a
   pushed line and a row cost now; `uiv0` / `uiv1` take the frames off the
   scan and back, to compare by eye, `uiv!` times the panel again),
+  `uiw` counts the pictures put in place since the last `uiw` (how many
+  went at once under a moving list, how many of the others the scan came
+  on the written line of, how many something cut into; `uiw0` / `uiw1`
+  puts them as they were before / whole, to compare the two),
+  `uik0` / `uik1` puts a list that moves by itself, or under a finger, as
+  it was before / away between two holds and above the decoder to the next
+  (`uik` says which),
   `uif<ms>` sets the frame clock's period, `uiB` times the list shown (a
   row sprite's fill, a row's render, the band in place, a move), `uiBv`
   checks the sprites' fast text against M5GFX's and `uiBf0` / `uiBf1`
@@ -4444,7 +5971,33 @@ Queue, Dance and Output (with its Pair and About pages).
   tracks), to see the lists, the rail and the jump grid at the scale of
   thousands (the card has 6 artists); look only (its ids aren't the
   player's: its actions are refused, and it has no covers); `uil0` the
-  card's again (`g0` or a new `g<n>` re-points it). The screenshot (`X`) reads the list band back through the scroll
+  card's again (`g0` or a new `g<n>` re-points it). **`uiS`**: the
+  listening stats as the UI reads them (the lifetime and its counting
+  days, the held condition and its edge, the phase, the snapshot served;
+  then the page shown: Artists' first row, the hub's rows, a shelf's
+  window, tray and rows, Last 7 days' look, and the counting days the
+  page latched), a dark screen left dark; `uiSh`, `uiSw` and
+  `uiS<shelf>[w]` open the hub, Last 7 days or a shelf over the hub, as
+  their rows' taps do (shelf 0 Most played at window w: 0 the last 7
+  days, 1 the last 30, 2 All time, else the snapshot's; 1 New finds, 2
+  Old favourites, 3 Not played yet, 4 Recently played; with no clock
+  `uiSw` shows Week shut on "Needs dates"): they wake the screen, print
+  the push's ms, and are refused while the hub can't be reached (the
+  stats off, the library updating, `uil<n>`'s library). `uiSx1`-`uiSx9`
+  put on a made-up stats view (1 a full card, 2 nothing played, 3 no
+  clock, 4 day 5 of counting, 5 folding, 6 no card, 7 waiting, 8 no
+  room, 9 unread), look only: its selector a byte of the `Ui`, RAM only;
+  nothing asks, and every act is refused with a toast (the tray still
+  works); 1, 3 and 4 write their snapshot into the Dance tab's block
+  (refused while that tab is up), and 1-9 are refused under `uil<n>`;
+  `uiSx0` the card's own again, `uiSx` the list (LISTENING-STATS.md
+  9.3). `uiO<p|j|l|a|d>` shows a page of the Output tab over its root, as
+  a tap on its row opens it (p Pair, whose search starts as a tap's does
+  and stops on the way out; j Auto DJ, l Language, a About, d About's
+  Device info over About), so a session has no need of a finger on a list
+  of settings. A stats page logs a `[ui] stats` line for each item it stages
+  in place and for each act or tap it refuses, and `[ui] slow pass`'s
+  snapshot part counts the stats' news pass. The screenshot (`X`) reads the list band back through the scroll
   offset, as before. For tests without a hand on the device there is a
   **scripted finger** (`Input::simulate`, replacing the panel until it
   lifts; a real touch cancels it; it does all a finger does but hold the
@@ -4457,12 +6010,32 @@ Queue, Dance and Output (with its Pair and About pages).
   finger: `uit160,260` clicks B, `uis160,200,160,264,80` is a swipe that
   ends there and presses nothing, and `uis160,265,160,100,120` is a swipe
   up from the strip that flings the list (`uid...` the same as a drag).
+  The scripted finger acts as a hand does: a drag that hasn't left the
+  tap's 12 px within half a second is a long press on what it landed on (a
+  row's sheet comes up, and the next touch lands on the sheet: on
+  2026-11-27 a 6 s drag of 160 px did that on the owner's Core2, and the
+  touch after it lifted on the sheet's Play). So on a list a session
+  flings (`uis`), holds a finger only where nothing acts (the Library's
+  own selected segment), reads `ui`'s overlays before each touch, and
+  starts with `z`. It also reads the log after every command for a press
+  on the device itself (a `[button]` line, a `[touch]` line that isn't
+  `scripted`) and sends nothing more after one: the same day someone
+  pressed B on the Core2 in the middle of a session (play, then pause, in
+  silent mode), and three more flings went out before the session's own
+  check of the queue stopped it. What a session needs of Now Playing it
+  can have without moving the player's place: `uiFw` / `uiF0` (the waiting
+  panel, shown only: its buttons would act) and a finger along the seek
+  bar that leaves it before the lift (`uid40,150,280,96,3000`: `no seek
+  (slid off the bar)`). `uiF...` and `Rf...` don't count as input: the
+  screen goes dark 15 s into a run of them, and a dark screen draws
+  nothing (`Ps1` between them).
   Every list motion logs `[ui] scroll: <ms>, <frames> (<fps>), draw mean/max
   (n over 35 ms), ring min, underruns +n, governor` when it settles, and
   under it its moves against the panel's scan: `[ui] scroll moves: N in
   their window on the panel's scan (n of them with a strip row early), N
   late, N without the scan; the address a-b lines past the band (in the
-  band for n); the fling's frames N ms apart at most, n of m late` (a scrub
+  band for n); the fling's frames N ms apart at most, n of m late; its
+  frames rendered n of their rows themselves` (a scrub
   of Now Playing's seek bar the same as `[ui] scrub: ...`; a finger on the
   A-Z rail, from its landing to the band's last catch-up, as `[ui] rail
   scrub: <ms>, <band frames> (<a second>; a band mean/max), the loop held
@@ -4786,6 +6359,45 @@ their own (the player stopped first, so nothing follows them).
   after every 8- and 16-bit store; the link keeps it, so the prebuilt
   libs and the IRAM layout don't move. It needs a rev-3 chip, so
   `setup()` halts first on an older one (docs/ENERGY.md section 5, P3a).
+- **`tools/shadow_guard.py`** (a pre-script, in core2 and the envs that
+  extend it, and in native) compiles our own code, src/, lib/core and
+  test/, with `-Werror=shadow=local`: a local, a parameter or a lambda's
+  parameter that hides a local or a parameter of an enclosing scope
+  fails the build (both of GCC's classes: `local` and
+  `compatible-local`). The framework, `.pio/libdeps` and lib/SD (the
+  Arduino core's SD library, copied) keep their flags; their headers
+  don't escape it where our files include them (with `-I`, not
+  `-isystem`: an inline function or a template in M5GFX's, M5Unified's
+  or the IDF's is compiled with the flag). None trips it today; one an
+  upgrade brings goes between `#pragma GCC diagnostic push`, `ignored
+  "-Wshadow=local"` and `ignored "-Wshadow=compatible-local"` (both:
+  ignoring `-Wshadow` leaves them on) and `pop` around its include.
+  0.14.0's empty Now Playing redrew itself on every lit pass because of
+  such a slip ([UI](#ui), Now Playing with nothing queued). It is a
+  build middleware, as no_psram_fix's, that adds the flag in place to
+  each environment collecting one of those files (the project's,
+  lib/core's): `build_src_flags` reaches src/ and test/ only, and a
+  `library.json` for lib/core would change the builder PlatformIO picks
+  for it. Being an environment's, the flag reaches what else that
+  environment compiles: in native, PlatformIO's generated
+  `unity_config.c`, and FatFs (test/support/fatfs, in each suite's
+  `fatfs_unit.c`), which `FatFsBuild.c` takes out with those pragmas. On
+  every build (and before an upload) it prints what it reached, as
+  core2's `shadow_guard: -Werror=shadow=local on 219 of our files (src/
+  70, lib/core 149)` with main 4454316 merged in (each new file of src/
+  or lib/core adds one), and reaching nothing fails the build; lib/core
+  is the `core` folder of the project's `lib_dir`. When it came in
+  (2026-11-19) it found 8: the noCard, five in the firmware
+  (Core2AudioBackend's FLAC metadata walk, the sleep line's x, CardTags'
+  section stride, LibraryBuilder's seen record, TagStore's sort
+  comparator) and two in the tests (test_hold_button, test_ogg_opus);
+  merging main 4454316 (#61, the listening stats' S1) in brought two
+  more, in test_autodj_join's model of the stats' boot scan (a `file`
+  and a loop's `n`); each inner one renamed (no change in behaviour).
+  The full `-Wshadow` stays off: on src/ and lib/core it gave 28
+  warnings then, 17 a parameter or local named as a member (a
+  constructor's `alloc` and `release`, say), 5 as a global and the 6 of
+  this class (test/ not counted), the first 22 not read one by one.
 - **Flash: QIO at 80 MHz** from 0.6.0 (`[env:core2]`; docs/ENERGY.md
   section 5, P2; measured: list scrolling with an MP3 +65 % at 240, MP3
   decode -9 %). The QIO bootloader (`bootloader_qio_80m.elf`) switches
@@ -4901,3 +6513,31 @@ their own (the player stopped first, so nothing follows them).
    long as a 44.1 kHz one's, a refill-pacing question:
    [RESAMPLER.md](RESAMPLER.md) section 10), the RCA/3.5 mm module
    (`cfg.external_speaker.module_rca`), SD card verification, power management.
+6. **Listening stats** ([LISTENING-STATS.md](LISTENING-STATS.md)): its S1,
+   the store, is built and host-tested (the plays counted from the play log
+   into `/.player/stats.bin`, the console's `H`; Storage above), reworked
+   since its device rounds 1 and 2 (2026-11-12 UTC) to a fixed resident set
+   (the plan's 5.14, R1-R7, 2026-11-16), moved to internal RAM after its
+   device re-run (2026-11-17: at most 2,048 B, 40 records); that move is
+   host-gated and device-checked (2026-11-17, main's firmware beside it:
+   PSRAM main's to the byte at every `D` and join line on the speaker;
+   with the headphones linked first and a real stream G5's floors held
+   with about 6 KB to spare).
+   B1 then found the boot's hold splitting PSRAM's largest free block
+   where the first frame or a queue came inside it, and the plan's fix
+   A + G (caps over the hold's top blocks, one overflow arena, MARK's
+   block by plain `psramAlloc`) and the room's trigger make it main's to
+   the byte, device-checked 2026-11-18 on the spare card. Main's #62 is
+   taken in (2ff47e0; its test fixed at 9a0532c) and ran with S1 on
+   2026-11-19 (E, K, and `D` equal to main 89188f4's); main 987216f
+   (#63's hole hint, #64's waits and 4,095 B malloc limit) is merged in
+   at 985f4a9 and was device-checked the same day: PSRAM main 987216f's
+   to the byte, a failed save on a nearly full card 98-191 ms a try (about
+   5.3 s before #63), and in G5's play-before-link order 50,764 B on a
+   real stream (the session floor's figure, the owner's call) and
+   42,808 B, 200 B under, in silent mode (main 89188f4 alone: 35,916 B).
+   The
+   lists (S2) and the pages' asks (S3a) are in main; the Library's
+   screens (S3b) are built and host-tested, not yet on a device; Now
+   Playing's row (S4), the owner's card (S5a, S5b) and the time zone (S6)
+   come after them.

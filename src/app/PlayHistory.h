@@ -7,6 +7,7 @@
 #include "PlayLog.h"
 #include "PlaybackController.h"
 #include "app/Library.h"
+#include "app/ListeningStats.h"
 
 class AutoDj;
 
@@ -45,6 +46,17 @@ class AutoDj;
 //   - deviceId: the eFuse MAC (esp_efuse_mac_get_default()); a new epoch:
 //     the hardware RNG (esp_random()); ACKS: the root the boot read
 //     (Library::root()).
+//   - The listening stats (app/ListeningStats, docs/LISTENING-STATS.md
+//     5.14): stats.bin read before the journal's begin(), the journal's
+//     Folds (the boot's fold and save before its trim, a rotation's save
+//     first), the live fold of each play written, the ending flag around the
+//     end's flush, the records' save and the boot overflow's tries at a pass
+//     the gate lets through (before that pass's slot), and the console's H
+//     (Hs runs at a pass the gate lets through with no play waiting for its
+//     slot: those written first, so its save holds them). While the boot's
+//     scan holds blocks across passes the update step and Auto DJ's join
+//     wait (statsScanHolds()), and while it holds overflow chunks a track's
+//     start waits (overflowHeld()).
 // Only on the card with its records (Library::records()); never on the
 // flash. Loop task only.
 class PlayHistory final : private playlog::Tracker::Env, private playlog::Outbox::Env {
@@ -69,8 +81,21 @@ public:
     uint32_t positionMs = 0;
     bool positionKnown = true;
     uint32_t durationMs = 0;
+    // A restart asked (the update step's safe point says no to it too: the
+    // stats' compaction keeps out of it the same way).
+    bool restartAsked = false;
+    // The UI up and lit (CardTasks' covers): the stats pages' asks' lines
+    // (lit at the take).
+    bool lit = false;
+    // Input this pass (main.cpp's anyInput: a touch, a console line): the
+    // stats pages' asks take no turn in it (StatsLists::Gates::input; the
+    // Rank lane's Input wait reaches StatsLists only after this pass's turn).
+    bool input = false;
   };
-  void loop(const Look& look, const playlog::WriteGate::In& gate, bool cardHeld);
+  // `gate`, `wait`: the loop's rule for its own card writes as this pass
+  // has it (one gate for all of them: main.cpp's loopWrites()), and what it
+  // says.
+  void loop(const Look& look, const playlog::WriteGate::In& gate, playlog::WriteGate::Wait wait, bool cardHeld);
 
   // Before an orderly power-off or restart (`why`: its log's words): the
   // open play ended (Stopped), the boot's scan finished, every play
@@ -86,6 +111,75 @@ public:
   // boot's scan again from its start (Journal::remounted()); a play the
   // card failed is tried again at once.
   void remounted();
+  // The console's H (app/ListeningStats): the text after the H.
+  void statsCommand(const char* arg) { stats_.command(arg); }
+  // The listening stats' boot scan holds blocks across passes (its ranges'
+  // block, its overflow's chunks until its save lands: docs/LISTENING-
+  // STATS.md 5.14): the update step waits in Asked (LibraryUpdate::In::
+  // statsWait: Wait::Stats) and Auto DJ's join doesn't begin (main.cpp).
+  // The scan doesn't wait for an update once its fold has begun (before it,
+  // it does: never both waiting).
+  bool statsScanHolds() const { return active_ && stats_.scanHolds(); }
+  // ... overflow chunks among them (a boot's fold past the 40 records: a
+  // full log's, once a card): a track's start waits (main.cpp's hold,
+  // PlayState::Waiting; PlayGate's statsHold), about 1.4 s and the boot's
+  // save for a full log. A card that goes away mid-scan gives them back
+  // (ListeningStats::scanAway()).
+  bool overflowHeld() const { return active_ && stats_.overflowHeld(); }
+  // S2's asks (app/StatsLists: Hr, Hl, Hw, Hp): nullptr without a play log.
+  // Their gates this pass (the walk's own, uiStarted and listMoving, are
+  // main.cpp's to add).
+  StatsLists* statsLists() { return active_ ? &stats_.lists() : nullptr; }
+  StatsLists::Gates listsGates(uint32_t nowMs, bool cardHeld);
+  // An ask holds its block: the update step waits in Asked (as for
+  // statsScanHolds()), and Auto DJ's join doesn't begin. The ask's block
+  // alone: the stats pages' held snapshot holds neither (S3a).
+  bool listsHold() const { return active_ && stats_.lists().holds(); }
+  // S3a: the stats pages' asks (app/StatsLists' API, docs/LISTENING-STATS.md
+  // 9.7), for S3b's UiHost: a visit's or Not played yet's ask (`cardHeld`:
+  // main.cpp's; dropped at once with the card away or held), cancel, release
+  // (the snapshot released, `why` its [listen] line's), and what the pages read.
+  bool statsAsk(StatsLists::UiAsk a, bool cardHeld);
+  void statsCancel() {
+    if (active_) stats_.lists().cancel();
+  }
+  void statsRelease(const char* why) {
+    if (active_) stats_.lists().release(why);
+  }
+  const statsvisit::Snapshot* statsSnapshot() const { return active_ ? stats_.lists().snapshot() : nullptr; }
+  statsvisit::Phase statsPhase() const { return active_ ? stats_.lists().phase() : statsvisit::Phase::Idle; }
+  uint16_t statsVersion() const { return active_ ? stats_.lists().version() : 0; }
+  bool statsNews() { return active_ && stats_.lists().news(); }
+  void statsSetWindow(uint8_t w) {
+    if (active_) stats_.lists().setWindow(w);
+  }
+  // S3b's, for UiHost (docs/LISTENING-STATS.md 7.11; RAM, us):
+  //   - the phase, why, outcome and version at once (no play log: Idle, as
+  //     statsPhase());
+  //   - the lifetime (ListeningStats::lifetime(): HEAD, the clock), the card
+  //     in when neither held (`cardHeld`: main.cpp's) nor away (cardAway(),
+  //     as statsAsk() and the lists' gates read it: the page's No card line,
+  //     and its Try again once the card is back). No play log: the stats off;
+  //   - a made-up view (9.3's uiSx<n>, look only: StatsLists::madeUp() over
+  //     the library's index, `n` 0 its end). No play log: statsview::
+  //     madeUpNoLog() (true for 0, 2 and 5-9; false for 1, 3, 4 and past 9,
+  //     said). False otherwise: past 9, or for 1, 3 and 4 its snapshot not
+  //     written, nothing held (StatsLists' line says why).
+  void statsPhase(statsview::PhaseInfo& out) const;
+  void statsLifetime(statsview::Lifetime& out, bool cardHeld) const;
+  bool statsMadeUp(uint8_t n);
+  // The card isn't one to ask now (docs/METADATA.md 3.8): the mount's card
+  // is out of the slot, none answering or another in it (sectordisk::
+  // cardOut(), what the player's card hold goes by), or it refuses every
+  // write until a restart (the guard's writes off). Each ask of a card that
+  // is out is a mount tried, a second or two of the SD driver's tries with
+  // the loop held, and a slot's would only fail again. (Public since S3b:
+  // the stats pages' card in, statsLifetime().)
+  static bool cardAway();
+  // The held snapshot's heap bytes, for the update's memory check's
+  // alsoFreed (main.cpp; the fence releases it): none, as it sits in the
+  // Dance tab's block, lent (StatsLists::snapshotHeapBytes()).
+  size_t statsHeldBytes() const { return active_ ? stats_.lists().snapshotHeapBytes() : 0; }
 
   // The boot's scan: slots a pass (four reads: about 10 KB).
   static constexpr uint32_t kScanSlotsPerPass = 4 * playlog::kReadBytes / playlog::kSlot;
@@ -108,7 +202,14 @@ private:
   uint64_t startedAt(uint64_t startMono, uint8_t* clock) override;
   // A try's line.
   void tried(const playlog::Outbox::Tried& t, const playlog::Played& p) override;
+  // A play's slot written: the listening stats' live fold.
+  void written(const playlog::Slot& s, const playlog::Played& p) override;
   static void onOp(void* ctx, playlog::Journal::Op op, const char* a, const char* b, uint64_t n);
+  // The plays waiting for their slots that the card may take now (0:
+  // none): the journal ready, the card not away, and the Outbox's head due
+  // (no try the card failed still waiting out its 5 s). They come before
+  // Hs and the console's looks (statsglue::turnOf()).
+  uint32_t slotsDue();
 
   Library& library_;
   PlaybackController& player_;
@@ -120,6 +221,7 @@ private:
   playlog::Tracker* tracker_ = nullptr;
   playlog::Journal* journal_ = nullptr;
   playlog::Outbox* outbox_ = nullptr;
-  playlog::WriteGate gate_;
   int64_t tryT0_ = 0;  // when the try under way began (esp_timer's us: its line's ms)
+  ListeningStats stats_;
+  int64_t scanUs_ = 0;  // the boot's scan's pieces on the loop
 };

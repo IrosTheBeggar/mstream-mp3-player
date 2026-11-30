@@ -32,16 +32,41 @@ namespace ui {
 
 using uistr::S;
 
-namespace {
+// The UI's object, byte-exact: every byte it gains is the owner's call.
+// For S3b that call was "no growth" (2026-11-22; docs/LISTENING-STATS.md
+// section 1): main's 9,416 B to the byte, the stats pages' few new bytes in
+// its padding holes (Ui's after railHold_, ListView's before lastHoldUs_,
+// LibraryPage's, ListLayout's after topBar_). For the pages' untangling
+// (2026-11-27) the owner let it go one TLSF block up. main.cpp carves it in
+// PSRAM (psramNew: the size and 12 B, rounded to its class's 256 B step):
+// 9,472 B until then, 9,728 B now, so up to 9,716 B here, and the size is
+// pinned again as each part of that work lands. The Output tab's six pages
+// as six objects made it 9,520 B (+104: each of the five new ones has its
+// own 20 B of bases and touch state, and Pair its own spinner). The
+// listening stats' pages as an object of their own made it 9,584 B (+64:
+// StatsPage is 68 B, the 60 that a page of the Library tab is and 6 of
+// state; LibraryPage went from 836 B to 608, and its header texts are the
+// tab's now, LibraryTexts' 224 B). The list's row source in parts (ListView's
+// HeadRows, Rail and Selection: interfaces of their own, for the lists that
+// have them) made it 9,608 B (+24: a pointer for each part a page has, two
+// in LibraryPage and in StatsPage, one in QueuePage, and 4 B of the Ui's
+// 8-byte alignment). A byte that isn't accounted for fails here: it goes to
+// the owner with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what grew)");
+static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
+// lib/core's statsview names the stats pages' kinds (its pure rules over a
+// nav stack: onStatsPages()) as these.
+static_assert(static_cast<uint8_t>(PageKind::StatsHub) == statsview::kKindHub &&
+                  static_cast<uint8_t>(PageKind::StatsShelf) == statsview::kKindShelf &&
+                  static_cast<uint8_t>(PageKind::StatsWeek) == statsview::kKindWeek,
+              "statsview's kinds are ui::PageKind's");
 
-NavModel::PageRef ref(PageKind kind, uint32_t id = NavModel::kNone) {
+NavModel::PageRef Ui::ref(PageKind kind, uint32_t id) {
   NavModel::PageRef p;
   p.kind = static_cast<uint8_t>(kind);
   p.id = id;
   return p;
 }
-
-}  // namespace
 
 const char* pageKindName(uint8_t kind) {
   switch (static_cast<PageKind>(kind)) {
@@ -59,6 +84,9 @@ const char* pageKindName(uint8_t kind) {
     case PageKind::DeviceInfo: return "DeviceInfo";
     case PageKind::Language: return "Language";
     case PageKind::AutoDj: return "AutoDj";
+    case PageKind::StatsHub: return "StatsHub";
+    case PageKind::StatsShelf: return "StatsShelf";
+    case PageKind::StatsWeek: return "StatsWeek";
     default: return "-";
   }
 }
@@ -93,10 +121,16 @@ Ui::Ui(UiHost& host, Input& input, PlaybackController& player, QueueModel& queue
       library_(library),
       dance_(dance),
       nowPlaying_(*this),
-      libraryPage_(*this),
+      libraryPage_(*this, libraryTexts_),
+      statsPage_(*this, libraryTexts_),
       queuePage_(*this),
       dancePage_(*this),
       outputPage_(*this),
+      pairPage_(*this),
+      autoDjPage_(*this),
+      languagePage_(*this),
+      aboutPage_(*this),
+      deviceInfoPage_(*this),
       glance_(*this, NowPlayingPage::Mode::Glance),
       thumbs_(library),
       waves_(library) {
@@ -172,6 +206,7 @@ void Ui::start(uint32_t nowMs) {
   // The panel's scan (awake since the boot screen): timed once, ~60 ms.
   scan_.calibrate();
   scan_.print();
+  gfx::setScan(&scan_);  // a picture put in place goes by it too (gfx::pushWhole())
   if (pickerDue_) {
     Serial.println("[ui] up: the first boot's language picker (then the touch check and the tips; console ui: the "
                    "navigation state)");
@@ -272,14 +307,21 @@ Page* Ui::pageFor(uint8_t kind) {
     case PageKind::Album:
     case PageKind::ArtistTracks:
     case PageKind::Folder: return &libraryPage_;
+    // (The stats pages are lists of the Library tab, an object of their
+    // own: the status band as on any of its lists, 7.1; Week drawn through
+    // the list's body hook, never under the status band, 7.7:
+    // statusLineFor(); no tracks shown, shownTracks().)
+    case PageKind::StatsHub:
+    case PageKind::StatsShelf:
+    case PageKind::StatsWeek: return &statsPage_;
     case PageKind::Queue: return &queuePage_;
     case PageKind::Dance: return &dancePage_;
-    case PageKind::Output:
-    case PageKind::Pair:
-    case PageKind::About:
-    case PageKind::DeviceInfo:
-    case PageKind::Language:
-    case PageKind::AutoDj: return &outputPage_;
+    case PageKind::Output: return &outputPage_;
+    case PageKind::Pair: return &pairPage_;
+    case PageKind::About: return &aboutPage_;
+    case PageKind::DeviceInfo: return &deviceInfoPage_;
+    case PageKind::Language: return &languagePage_;
+    case PageKind::AutoDj: return &autoDjPage_;
     default: return &nowPlaying_;
   }
 }
@@ -497,7 +539,7 @@ void Ui::autoDjStart() {
   if (!player_.catalog().title(queue_.currentTrack(), title, sizeof(title))) {
     snprintf(title, sizeof(title), "%s", tr(S::queue_it));
   }
-  if (player_.state() == PlayState::Waiting) {
+  if (state_.headphonesWait(player_.state())) {
     // The headphones aren't connected: it plays once they are (as the
     // Library's Play says it).
     if (state_.btName[0]) {
@@ -569,14 +611,21 @@ void Ui::showTop() {
   }
   Page* next = pageFor(nav_.top().kind);
   if (page_) page_->leave();
+  // The stats pages' held condition after the navigation (D1): its fall
+  // releases the snapshot now that the page left has saved its place; its
+  // rise asks the visit before the page's first draw, so that frame reads
+  // the ask's phase ("Counting plays…"), never Idle's. (A tab tap at its
+  // root comes nowhere near: the stack is as it was.)
+  statsEdge(nav_.tab() == NavModel::Tab::Library ? "leaving the stats pages" : "another tab");
   // A page that shortened the list band (the Queue's selection mode) has
   // let it go in leave(); be sure. The Library's status line (updateStatus())
   // gets its shorter band here, before the page's first frame: it used to
   // get it a pass later, a second full band draw and a flash on every
   // Library page open while the card worker had something to say (the
-  // whole boot's walk on a big card: 34 + 45 ms more, MEASURED).
+  // whole boot's walk on a big card: 34 + 45 ms more, MEASURED). Never on
+  // Last 7 days (statusLineFor()): its body takes the band whole.
   char status[64] = "";
-  if (next == &libraryPage_ && !browse_) librarytext::statusText(state_.libraryStatus, status, sizeof(status));
+  if (statusLineFor(next)) librarytext::statusText(state_.libraryStatus, status, sizeof(status));
   const int band = status[0] ? ListView::kHeight - kStatusH : ListView::kHeight;
   if (list_.height() != band) setListBand(band);
   statusBand_ = status[0] != 0;
@@ -731,8 +780,10 @@ void Ui::resetLibraryTab() {
 void Ui::libraryChanged() {
   // Every index id changed: the covers made so far are other albums' now,
   // the Albums list's filtered ids too (its filter stays: MOOD-FILTERS.md
-  // 4.2), and the Library's pages start over at the root.
+  // 4.2), and the Library's pages start over at the root. The stats pages'
+  // snapshot holds the old index's ids: released (9.7), whoever holds it.
   libraryPage_.dropFilteredAlbums();
+  host_.statsRelease("the library's index changed (a Live or a rebuild)");
   thumbs_.libraryChanged();
   resetLibraryTab();
   if (started_ && !suspended_ && list_.attached()) list_.reload();  // (the Queue's rows: new keys)
@@ -748,8 +799,11 @@ void Ui::libraryChanged() {
 void Ui::libraryUpdating() {
   // The snapshot says so from now (the pages' lines): taken again, so the
   // pages drawn below see it. The index goes behind the fence: the Albums
-  // list's filtered ids are dropped first (its filter stays: 4.2).
+  // list's filtered ids are dropped first (its filter stays: 4.2). So is
+  // the stats pages' snapshot (S3a's StatsLists::drop() at the fence has
+  // released it already: this finds nothing, and says nothing).
   libraryPage_.dropFilteredAlbums();
+  host_.statsRelease("the library update's fence");
   host_.snapshot(state_);
   resetLibraryTab();
   if (started_ && !suspended_ && list_.attached()) list_.reload();
@@ -760,6 +814,7 @@ void Ui::libraryUpdating() {
 
 void Ui::browse(LibraryIndex* index) {
   libraryPage_.dropFilteredAlbums();  // (another index's ids)
+  host_.statsRelease("uil: the Library browses another library");
   browse_ = index && index->ready() ? index : nullptr;
   Serial.printf("[ui] the Library shows %s\n", browse_ ? "a SYNTHETIC library (look only; uil0: the card's)"
                                                        : "the card's library");
@@ -809,7 +864,7 @@ bool Ui::closeModal(bool notify) {
   }
   if (jumpGrid_.up()) {
     jumpGrid_.close();
-    jumpSource_ = nullptr;
+    jumpRail_ = nullptr;
     closed = true;
   }
   if (filters_.up()) {
@@ -1099,16 +1154,17 @@ void Ui::openVolume(int output) {
 // ---- the jump grid (the A-Z rail's tap) ----
 
 namespace {
-const char* railNameOf(void* ctx, uint32_t row) { return static_cast<ListView::Source*>(ctx)->railName(row); }
+const char* railNameOf(void* ctx, uint32_t row) { return static_cast<ListView::Rail*>(ctx)->railName(row); }
 }  // namespace
 
 void Ui::onRailTap() {
   ListView::Source* src = list_.source();
-  if (!src || !page_) return;
+  ListView::Rail* const rail = src ? src->rail() : nullptr;  // (a list with the rail has the part)
+  if (!rail || !page_) return;
   endPageTouch();
   closeModal(true);
-  jumpSource_ = src;
-  jump::letters(src->railRows(), railNameOf, src, jumpFirst_, jumpEnd_);
+  jumpRail_ = rail;
+  jump::letters(rail->railRows(), railNameOf, rail, jumpFirst_, jumpEnd_);
   openJumpLetters();
 }
 
@@ -1123,16 +1179,16 @@ void Ui::openJumpLetters() {
   // The letter the list is at now, outlined.
   int current = -1;
   uint32_t first, last;
-  if (list_.visibleRows(&first, &last) && first < jumpSource_->railRows()) {
-    current = textfold::bucketOf(textfold::railKey(jumpSource_->railName(first)));
+  if (list_.visibleRows(&first, &last) && first < jumpRail_->railRows()) {
+    current = textfold::bucketOf(textfold::railKey(jumpRail_->railName(first)));
   }
-  jumpGrid_.open(jumpSource_->jumpTitle(), labels, enabled, current, accent());
+  jumpGrid_.open(jumpRail_->jumpTitle(), labels, enabled, current, accent());
   applyCover();
-  Serial.printf("[ui] jump grid: %s, %lu rows\n", jumpSource_->jumpTitle(), (unsigned long)jumpSource_->railRows());
+  Serial.printf("[ui] jump grid: %s, %lu rows\n", jumpRail_->jumpTitle(), (unsigned long)jumpRail_->railRows());
 }
 
 void Ui::onJumpCell(int cell) {
-  if (!jumpSource_) return;
+  if (!jumpRail_) return;
   int32_t row = -1;
   if (jumpLevel_ == 1) {
     if (cell < 0 || cell >= jump::kCells || jumpFirst_[cell] < 0) return;
@@ -1143,7 +1199,7 @@ void Ui::onJumpCell(int cell) {
       // A big letter: its two-letter starts ("Ka", "Ke"...), the letter
       // itself first, and a way back to the letters last.
       jump::seconds(static_cast<uint32_t>(jumpFirst_[cell]), static_cast<uint32_t>(jumpEnd_[cell]), railNameOf,
-                    jumpSource_, jumpSecond_);
+                    jumpRail_, jumpSecond_);
       const char letter = cell == 0 ? '#' : static_cast<char>('A' + cell - 1);
       char labels[jump::kGridCells][4] = {};
       bool enabled[jump::kGridCells] = {};
@@ -1158,7 +1214,7 @@ void Ui::onJumpCell(int cell) {
       enabled[JumpGrid::kBack] = true;
       char title[64];
       const char key[2] = {letter, 0};
-      trf(title, sizeof(title), S::jump_second_title, jumpSource_->jumpTitle(), key, rows);
+      trf(title, sizeof(title), S::jump_second_title, jumpRail_->jumpTitle(), key, rows);
       jumpLevel_ = 2;
       jumpGrid_.open(title, labels, enabled, -1, accent());
       return;
@@ -1173,7 +1229,7 @@ void Ui::onJumpCell(int cell) {
   }
   // The row at the top; the grid goes and the list draws there.
   jumpGrid_.close();
-  jumpSource_ = nullptr;
+  jumpRail_ = nullptr;
   applyCover();
   list_.collapse();
   list_.scrollToRow(static_cast<uint32_t>(row));
@@ -1536,6 +1592,14 @@ static constexpr uint32_t kSlowPassUs = 35000;
 
 void Ui::loop(uint32_t nowMs) {
   nowMs_ = nowMs;
+  // A list that moves by itself, or under a finger on its rows, keeps the
+  // loop above the decoder from a hold to the next (ui/PanelScan: keep()):
+  // given back at the end of the first pass that keeps it no more,
+  // whichever way that pass ends.
+  struct PassEnd {
+    PanelScan& scan;
+    ~PassEnd() { scan.passEnded(); }
+  } passEnd{scan_};
   if (!started_ || suspended_) return;
   const uint32_t passT0 = micros();
   uint32_t snapshotUs = 0, tabUs = 0, pageUs = 0, statusUs = 0, thumbsUs = 0;
@@ -1571,6 +1635,16 @@ void Ui::loop(uint32_t nowMs) {
     }
   } timed{*this, passT0, snapshotUs, tabUs, pageUs, statusUs, thumbsUs, frame};
   host_.snapshot(state_);
+  // The stats' news (D4), once a pass, before the dark's return and the
+  // modal's check: a release S3a made (the card away, the stats off, a
+  // remount's key) reaches a stats page in this pass, dark or under a
+  // modal too, so it never draws rows of a block given back. (Counted in
+  // the snapshot's part of a slow pass's line: a re-attach's enter(), its
+  // header and attach, would otherwise be in no part.) First, the pages'
+  // own release: a snapshot asked with no clock, the clock set since
+  // (statsUndated()), its news in this pass, before a page reads it.
+  const bool clockSet = statsHeld_ && statsUndated();
+  if (host_.statsNews()) statsNewsPass(clockSet ? "the clock set since its ask" : "the stats' news");
   snapshotUs = micros() - passT0;
   // The first boot, its language picked (or its picker left), and the
   // touch check main.cpp opened then closed (it suspended the UI until
@@ -1750,6 +1824,9 @@ void Ui::loop(uint32_t nowMs) {
 
   // The page: redraws what changed, and animation frames on the cadence.
   budget_ = governor_.update(nowMs, state_.ringMs, state_.underruns, state_.ringMatters);
+  // (... only while a track plays, the governor has nothing to say and the
+  // ring holds its guard or more: listframes::keepAllowed().)
+  scan_.allowKeep(listframes::keepAllowed(budget_.level == ScrollGovernor::Level::Normal, state_.ringMatters, state_.ringMs));
   // (A list's frames have their own period; another page's animation, Now
   // Playing's scrub, keeps the governor's 30 a second.)
   clock_.setPeriod(budget_.level == ScrollGovernor::Level::Normal && list_.attached() ? listFrameMs() : budget_.frameMs);
@@ -1792,6 +1869,7 @@ void Ui::loop(uint32_t nowMs) {
         motion_.sumUs += us;
         if (us > motion_.maxUs) motion_.maxUs = us;
         if (us > kSlowFrameUs) ++motion_.slow;
+        if (cost) motion_.rowsOwn = static_cast<uint8_t>(std::min<uint32_t>(255, motion_.rowsOwn + cost->renders));
         // A fling's cadence: the time between its frames while every
         // refresh moves it (over ~150 px/s: 2 px a frame).
         const uint32_t at = micros();
@@ -1831,7 +1909,8 @@ void Ui::loop(uint32_t nowMs) {
   const uint32_t t1 = micros();
   const uint32_t arrived = thumbs_.loop(nowMs);
   if (arrived != Thumbs::kNone) {
-    if (list_.attached()) list_.forgetHidden();  // (a row rendered ahead holds the placeholder)
+    // (The page paints it into the rows that show it, the ones kept beside
+    // the band too: nothing rendered ahead is forgotten for a cover.)
     if (page_ && !modalUp()) {
       page_->thumbReady(arrived);
     } else {
@@ -1865,7 +1944,10 @@ void Ui::trackMotion(uint32_t nowMs) {
   // fling stopped by a finger on the rail that then opened the jump grid
   // logged 46 s of "rail scrub" on the device, the grid's whole stay.)
   const bool rail = list_.attached() && list_.railTouch();
-  const bool moving = page_ && !modalUp() && (page_->animating() || rail);
+  // (A recount's stale items pushed in place one a pass, the list still,
+  // aren't a motion, LISTENING-STATS.md 7.2: no "[ui] scroll" line reads
+  // as the list moving.)
+  const bool moving = page_ && !modalUp() && ((page_->animating() && !list_.stagingOnly()) || rail);
   if (moving && !motion_.on) {
     motion_ = Motion{};
     list_.takeScanStats();  // (counted from here)
@@ -1880,6 +1962,16 @@ void Ui::trackMotion(uint32_t nowMs) {
   if (state_.ringMatters && state_.ringMs < motion_.ringMin) motion_.ringMin = state_.ringMs;
   if (moving) return;
   motion_.on = false;
+  // The list rests (or a modal took it): the covers its rows asked for on
+  // the way are wanted no more, but the ones the page still shows, and the
+  // cover of what plays (Now Playing asked for it, and is where every page
+  // goes back to: it is there when it comes up).
+  thumbs_.dropUnshown(
+      [](uint32_t album, void* ui) {
+        const Ui& u = *static_cast<const Ui*>(ui);
+        return (u.page_ && u.page_->showsCover(album)) || u.nowPlaying_.showsCover(album);
+      },
+      this);
   const uint32_t ms = nowMs - motion_.startMs;
   if (motion_.frames + motion_.railFrames < 2) return;  // a tap's highlight, not a scroll
   char ring[24] = "n/a (not playing)";
@@ -1909,8 +2001,10 @@ void Ui::trackMotion(uint32_t nowMs) {
                 ms ? motion_.frames * 1000.0f / ms : 0.0f, meanMs, motion_.maxUs / 1000.0f, (unsigned long)motion_.slow, ring,
                 (unsigned long)(state_.underruns - motion_.underruns), ScrollGovernor::name(budget_.level));
   if (!motion_.list) return;
-  // Its moves against the panel's scan, and a fling's cadence.
+  // Its moves against the panel's scan, a fling's cadence, and the rows its
+  // frames had to render themselves.
   const ListView::ScanStats st = list_.takeScanStats();
+  const uint8_t rowsOwn = motion_.rowsOwn;
   if (st.frames + st.late + st.unsynced == 0) return;
   char gaps[72] = "";
   if (motion_.gaps) {
@@ -1918,13 +2012,17 @@ void Ui::trackMotion(uint32_t nowMs) {
              (unsigned long)motion_.gapsLate, (unsigned long)motion_.gaps);
   }
   Serial.printf("[ui] scroll moves: %lu in their window on the panel's scan (%lu of them with a strip row early), %lu "
-                "late, %lu without the scan; the address %d-%d lines past the band (in the band for %lu)%s\n",
+                "late, %lu without the scan; the address %d-%d lines past the band (in the band for %lu)%s; its frames "
+                "rendered %u%s of their rows themselves\n",
                 (unsigned long)st.frames, (unsigned long)st.early, (unsigned long)st.late, (unsigned long)st.unsynced,
-                st.phaseMax >= 0 ? st.phaseMin : 0, st.phaseMax >= 0 ? st.phaseMax : 0, (unsigned long)st.inBand, gaps);
+                st.phaseMax >= 0 ? st.phaseMin : 0, st.phaseMax >= 0 ? st.phaseMax : 0, (unsigned long)st.inBand, gaps,
+                static_cast<unsigned>(rowsOwn), rowsOwn == 255 ? " or more" : "");
 }
 
 LibraryIndex::Span Ui::shownTracks() const {
   if (!started_ || suspended_ || page_ != &libraryPage_ || browse_) return {};
+  // (The stats pages give none, Last 7 days among them: a hub, a shelf and
+  // Week have no tracks of their own, 7.1.)
   return libraryPage_.shownTracks();
 }
 
@@ -1933,8 +2031,7 @@ LibraryIndex::Span Ui::shownTracks() const {
 // the card worker has something to say; the list's band ends above it.
 void Ui::updateStatus(uint32_t nowMs) {
   char text[64] = "";
-  const bool library = page_ == &libraryPage_ && !browse_;
-  if (library) librarytext::statusText(state_.libraryStatus, text, sizeof(text));
+  if (statusLineFor(page_)) librarytext::statusText(state_.libraryStatus, text, sizeof(text));
   // The band changes only while the list stands still (a fling isn't cut).
   if (list_.attached() && list_.animating()) return;
   // Under a modal the band stays as it is, even when the line ends: changing
@@ -1978,7 +2075,9 @@ uint32_t Ui::idleMs(uint32_t nowMs) const {
   // Nothing to draw (or the glance's seconds): touches read every 20 ms.
   if (dark_ && started_ && !suspended_) return 20;
   if (!started_ || suspended_ || !page_ || !page_->animating()) return 5;
-  if (list_.bandUnderWay() && !modalUp()) return 1;  // a scrub's band: its next row at once
+  // A scrub's band: its next row at once. A scrub's letter: the thumb as
+  // the finger moves, the rows as soon as they may come.
+  if ((list_.bandUnderWay() || list_.letterUp()) && !modalUp()) return 1;
   return std::max<uint32_t>(1, std::min<uint32_t>(5, clock_.msUntilDue(nowMs)));
 }
 
@@ -2319,6 +2418,10 @@ void Ui::suspend() {
   toast_.hide();
   hud_.hide();
   if (page_) page_->leave();
+  // The stats pages left with the UI (D2: the held condition needs it up),
+  // their place saved by leave(): the snapshot released. resume() comes
+  // back through showTop(), whose edge asks again.
+  statsEdge("another screen took the display");
   page_ = nullptr;
   applyCover();
   endScroller();
@@ -2360,6 +2463,12 @@ void Ui::setDark(bool on) {
     // A fling stops where it is (not carried on, or caught up, on the wake).
     if (list_.attached() && list_.animating()) list_.scrollTo(list_.offset());
     motion_.on = false;  // (not logged: its time would count the whole dark)
+    // The dark releases the stats pages' snapshot (9.7), and a stats page
+    // shown is attached again at 0 rows (7.2: a bar folds into its ref, the
+    // sheet over it closes), so the wake, which draws the attached page as
+    // it is (redrawAll(): no enter()), never draws rows of a block given
+    // back. Nothing reaches the panel meanwhile (gfx is dark).
+    statsReattach("the dark");
     if (page_) page_->screenOff();
     if (dance_.active()) {
       dance_.setActive(false);
@@ -2375,6 +2484,16 @@ void Ui::setDark(bool on) {
   glancing_ = false;
   glanceWanted_ = false;
   if (!started_ || suspended_) return;
+  // A wake on the stats pages asks the visit again (the held condition's
+  // rise, D1), before the page is drawn: it reads the ask's phase. A stats
+  // page shown follows its look before the draw, so what moved in the dark
+  // with no news (a play counted on the empty hub, the card back, that ask)
+  // is the layout drawn whole (the dark's attach owes the band: its recount
+  // is a reload()), not a blank band then rows staged a pass each. The page
+  // takes its counting days again (7.10: a new visit's, drawn whole), so a
+  // UTC day passed in the dark brings its tray and the hub's rows 3-5.
+  statsEdge("the wake");
+  statsNewsPass("the wake", true);
   redrawAll();
 }
 
@@ -2412,7 +2531,7 @@ void Ui::redrawAll() {
       if (list_.update(nowMs_, true, false)) clock_.drawn(nowMs_);
       if (statusBand_) {
         char text[64] = "";
-        if (page_ == &libraryPage_ && !browse_) librarytext::statusText(state_.libraryStatus, text, sizeof(text));
+        if (statusLineFor(page_)) librarytext::statusText(state_.libraryStatus, text, sizeof(text));
         drawStatusLine(text);
       }
     }
@@ -2636,400 +2755,174 @@ void Ui::drawHeader(const Header& h) {
 }
 
 // ---- console ----
+//
+// (printState(), command() and the commands it hands on, the listening
+// stats' uiS among them: ui/UiConsole.cpp.)
 
-void Ui::printState() const {
-  Serial.printf("[ui] %s; tab %s, page %s (depth %d)%s\n",
-                !started_             ? "not started"
-                : suspended_          ? "SUSPENDED (another screen has the display)"
-                : dark_ && glancing_  ? "up, GLANCE (the track over the dark UI: nothing on it acts)"
-                : dark_               ? "up, DARK (the screen is off: nothing drawn)"
-                                      : "up",
-                NavModel::name(nav_.tab()), pageKindName(nav_.top().kind), nav_.depth(),
-                vscroll_.active() ? ", hardware scroll on" : "");
-  for (int t = 0; t < NavModel::kTabs; ++t) {
-    const auto tab = static_cast<NavModel::Tab>(t);
-    char line[240];
-    int n = snprintf(line, sizeof(line), "[ui]   %s%s:", tab == nav_.tab() ? "*" : " ", NavModel::name(tab));
-    for (int l = 0; l < nav_.depth(tab) && n < static_cast<int>(sizeof(line)) - 48; ++l) {
-      const NavModel::PageRef& p = nav_.at(tab, l);
-      n += snprintf(line + n, sizeof(line) - n, "%s %s", l ? " >" : "", pageKindName(p.kind));
-      if (p.id != NavModel::kNone) n += snprintf(line + n, sizeof(line) - n, "(%lu)", (unsigned long)p.id);
-      if (p.scrollPx >= 0) n += snprintf(line + n, sizeof(line) - n, " @%ldpx", (long)p.scrollPx);
-      if (p.expanded >= 0) n += snprintf(line + n, sizeof(line) - n, " open:%ld", (long)p.expanded);
-    }
-    Serial.println(line);
-  }
-  if (page_) {
-    char desc[256];  // (Now Playing's with its seek bar: up to ~180)
-    page_->describe(desc, sizeof(desc));
-    Serial.printf("[ui] page: %s\n", desc);
-  }
-  if (glancing_) {
-    char desc[320];  // (the glance's line too)
-    glance_.describe(desc, sizeof(desc));
-    Serial.printf("[ui] glance: %s\n", desc);
-  }
-  if (list_.attached()) {
-    Serial.printf("[ui] list: %lu rows, %lu items, offset %ld px, open row %ld, %s, %lu frames, %lu rows rendered ahead\n",
-                  (unsigned long)list_.layout().rows(), (unsigned long)list_.layout().itemCount(),
-                  (long)list_.offset(), (long)list_.expanded(), KineticScroll::name(list_.scroll().phase()),
-                  (unsigned long)list_.framesDrawn(), (unsigned long)list_.aheadRenders());
-  }
-  const SpiHoldStats& h = gfx::holds();
-  Serial.printf("[ui] frames %lu (last busy second %.1f fps), cap %lu ms on deadlines, governor %s; bus holds %lu, "
-                "mean %.2f ms, max %.2f ms\n",
-                (unsigned long)frames_, fps_, (unsigned long)clock_.period(), ScrollGovernor::name(budget_.level),
-                (unsigned long)h.count, h.meanUs() / 1000.0f, h.maxUs / 1000.0f);
-  Serial.printf("[ui] overlays: toast %s%s%s, HUD %s, sheet %s, sleep timer sheet %s, filters %s, volume %s, "
-                "jump grid %s, dialog %s, coach %s\n",
-                toast_.up() ? "\"" : "none", toast_.up() ? toast_.text() : "", toast_.up() ? "\"" : "",
-                hud_.up() ? "up" : "no", sheet_.up() ? "open" : "no", sleepSheet_.up() ? "open" : "no",
-                !filters_.up()                                                  ? "no"
-                : filters_.owner()->filterScope() == filtergrid::Scope::Tracks ? "open (Auto DJ's)"
-                                                                                 : "open (the albums')",
-                volumeSheet_.up() ? (volumeSheetBt_ ? "open (headphones)" : "open (speaker)") : "no",
-                jumpGrid_.up() ? "open" : "no", dialog_.up() ? "open" : "no",
-                coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no");
-  Serial.printf("[ui] bluetooth: link %s (try %u of %u, %s), session%s%s%s, play gate %s (%lu failed); queue marks: "
-                "added since key %ld, %d failed\n",
-                btPhaseName(state_.btLink.phase), (unsigned)state_.btLink.attempt, (unsigned)state_.btLink.attempts,
-                state_.btLink.remembered ? "remembered" : "none remembered",
-                state_.btSession.wanted() ? " wanted" : "", state_.btSession.failed() ? " failed" : "",
-                state_.btSession.pairing() ? " pairing" : "", PlayGate::stateName(state_.gate),
-                (unsigned long)state_.gateFailures,
-                added_.pending() ? (long)added_.since() : -1L, failedKeys_.count());
-  Serial.printf("[ui] language: %s (%s)%s%s\n", uistr::tag(uistr::lang()), uistr::autonym(uistr::lang()),
-                uistr::hasCatalogue(uistr::lang()) ? "" : ", no catalogue yet: English's texts",
-                pickerDue_ ? "; the first boot's picker is up" : "");
-  if (browse_) {
-    Serial.printf("[ui] the Library browses a SYNTHETIC library: %lu tracks, %lu artists, %lu albums (uil0: the card's)\n",
-                  (unsigned long)browse_->trackCount(), (unsigned long)browse_->artistCount(),
-                  (unsigned long)browse_->albumCount());
-  }
-  thumbs_.printState();
-  // This runs on the loop task (the console): its stack's low-water mark
-  // since the boot (the console paints the stack again before each command,
-  // so FreeRTOS's own mark is the command's: app/LoopStack).
-  Serial.printf("[ui] loop: %lu passes, mean %.2f ms, longest %.1f ms (snapshot %.1f, tab bar %.1f, page %.1f, "
-                "status %.1f, covers %.1f at most); the longest event %s %.1f ms; counted again from now\n",
-                (unsigned long)cost_.passes, cost_.passes ? cost_.passSumUs / 1000.0f / cost_.passes : 0.0f,
-                cost_.passMaxUs / 1000.0f, cost_.snapshotMaxUs / 1000.0f, cost_.tabMaxUs / 1000.0f,
-                cost_.pageMaxUs / 1000.0f, cost_.statusMaxUs / 1000.0f, cost_.thumbsMaxUs / 1000.0f,
-                InputEvent::name(cost_.eventMaxType), cost_.eventMaxUs / 1000.0f);
-  cost_ = PassCost{};
-  Serial.printf("[ui] loop task stack: %lu B never used since the boot (of 8 KB)\n",
-                static_cast<unsigned long>(loopstack::lowestLeft()));
+// ---- the listening stats' pages (docs/LISTENING-STATS.md 7.1, 7.2, 9.7) ----
+
+void Ui::statsLifetime(statsview::Lifetime& out) {
+  // (A made-up view's, its madeUp set: nothing asks, D16.)
+  if (statsView_ && statsview::madeUpState(statsView_, &out, nullptr)) return;
+  host_.statsLifetime(out);
 }
 
-// uiL: the languages; uiL<tag> one of them (as a tap on its row); uiL-
-// the language and the tips forgotten (English now; the next boot is a
-// fresh unit's: its picker, the touch check if due, the tips).
-void Ui::languageCommand(const char* a) {
-  if (a[0] == '-') {
-    uilang::forget();
-    coachSeen_ = false;
-    languageChanged();
-    return;
-  }
-  if (a[0]) {
-    uistr::Lang l = uistr::Lang::En;
-    if (!uistr::langOf(a, &l)) {
-      Serial.printf("[ui] uiL%s: not one of the languages (uiL: the list)\n", a);
-      return;
-    }
-    chooseLanguage(l);
-    return;
-  }
-  for (unsigned i = 0; i < uistr::kLangs; ++i) {
-    const auto l = static_cast<uistr::Lang>(i);
-    Serial.printf("[ui] %s %-3s %s%s\n", l == uistr::lang() ? "*" : " ", uistr::tag(l), uistr::autonym(l),
-                  uistr::hasCatalogue(l) ? "" : " (no catalogue yet: English)");
-  }
+void Ui::statsPhase(statsview::PhaseInfo& out) {
+  if (statsView_ && statsview::madeUpState(statsView_, nullptr, &out)) return;
+  host_.statsPhase(out);
+  // (The held condition's rise with the card out: Idle reads No card, so
+  // the card back offers Try again and nothing asks by itself. 4.4 (A).)
+  out = statsview::phaseSeen(out, statsCardOut_);
 }
 
-// uiM: the Albums list's mood filter (what is set, what it holds, the last
-// pass's time, the carve) and the editor; uiMa<hex> sets it (bare hex, as
-// gm<hex>: an invalid q refused), uiMa0 clears it, its pass logged with its
-// time as every pass is; uiMe opens the editor over the page shown, its
-// taps then the scripted finger's (docs/MOOD-FILTERS.md 9.3): the Albums
-// list's, or over Output > Auto DJ, Auto DJ's (as Smart filters' tap: on
-// a card with no mood data, its note instead). Behind the
-// library update's fence the index is the build's: uiMa and uiMe say so
-// and do nothing.
-void Ui::filtersCommand(const char* a) {
-  if ((a[0] == 'a' || a[0] == 'e') && state_.libraryFenced) {
-    Serial.printf("[ui] filters: the library is updating: uiM%c does nothing (again once it's done)\n", a[0]);
-    return;
-  }
-  if (a[0] == 'e' && !a[1]) {
-    if (page_ == &outputPage_ && outputPage_.onAutoDj()) {
-      // Over Output > Auto DJ: its editor, as Smart filters' tap opens it
-      // (or its note: no mood data).
-      outputPage_.editMoods();
-      return;
-    }
-    libraryPage_.refreshFilter();  // (its albums, if the fence or a rebuild dropped them)
-    openFilters(&libraryPage_);
-    return;
-  }
-  if (a[0] == 'a') {
-    // gm<hex>'s rules (tagtext::parse()): 1-4 hex digits, moodfilter::valid().
-    tagtext::Parsed p;
-    if (strlen(a + 1) <= 4) {
-      char arg[8];
-      snprintf(arg, sizeof(arg), "m%s", a + 1);
-      p = tagtext::parse(arg);
-    }
-    if (p.command != tagtext::Command::Moods || p.n == tagtext::kMoodsReport) {
-      Serial.printf("[ui] uiMa%s: not a filter (bare hex, the 11 bits of MOOD-FILTERS.md 5.4: uiMa127; uiMa0 "
-                    "clears it)\n",
-                    a + 1);
-      return;
-    }
-    const uint16_t q = static_cast<uint16_t>(p.n);
-    const bool changed = q != libraryPage_.filterWord();
-    if (!libraryPage_.setFilterWord(q)) return;  // (no memory: said, and the filter as it was)
-    if (filters_.up() && filters_.owner() == &libraryPage_) {
-      filters_.sync();  // the editor shows it (its close reloads the list)
-    } else {
-      libraryPage_.onFiltersClosed(changed);  // as the editor's close: the list from its top
-    }
-    return;
-  }
-  if (a[0]) {
-    Serial.println("[ui] uiM the Albums list's mood filter; uiMa<hex> set it (uiMa127), uiMa0 clear it; uiMe the "
-                   "editor");
-    return;
-  }
-  libraryPage_.printFilter();
-  if (!filters_.up()) {
-    Serial.println("[ui] filters: the editor is closed");
-    return;
-  }
-  Serial.printf("[ui] filters: the editor is open (%s), filter 0x%03X%s\n",
-                filters_.owner() == &libraryPage_ ? "the albums'" : "Auto DJ's",
-                static_cast<unsigned>(filters_.word()), filters_.changed() ? ", changed since it opened" : "");
+const statsvisit::Snapshot* Ui::statsSnapshot() const {
+  const statsvisit::Snapshot* s = host_.statsSnapshot();
+  if (!s) return nullptr;
+  // (D6: StatsLists' own key check releases one over another index at its
+  // next loop(); until then a page never reads it. A made-up snapshot only
+  // under its view, a real one never under one: statsview::viewServes().)
+  const LibraryIndex* i = library_.index();
+  return i && i->ready() && s->matches(i->buildStamp(), i->trackCount()) && statsview::viewServes(*s, statsView_ != 0)
+             ? s
+             : nullptr;
 }
 
-// uiBv: the sprites' fast text path (Fonts::drawFast()) against M5GFX's
-// drawString(): lines drawn both ways into two sprites whose memory is then
-// compared, byte for byte. The library's names (every `step`-th artist,
-// album and track title; 0: every artist and album, every 8th track), each
-// in a variant picked by its number (font, alignment, place, room,
-// colours), and a few made-up lines in every font and alignment.
-void Ui::verifyText(int step) {
-  M5Canvas a, b;
-  constexpr int kTw = 320, kTh = 40;
-  a.setPsram(true);
-  b.setPsram(true);
-  a.setColorDepth(16);
-  b.setColorDepth(16);
-  if (!a.createSprite(kTw, kTh) || !b.createSprite(kTw, kTh)) {
-    Serial.println("[ui] text check: no memory for two sprites");
+bool Ui::statsAsk(statsview::UiAsk a) {
+  statsCardOut_ = false;  // (a page's ask: its phase is the host's from now)
+  if (statsLookOnly(statsview::Act::Ask, "Try again")) return false;
+  return host_.statsAsk(a);
+}
+
+bool Ui::statsLookOnly(statsview::Act a, const char* what) {
+  if (!statsview::actRefused(a, statsView_ != 0)) return false;
+  Serial.printf("[ui] stats: %s refused: made-up view %u (%s) is on, look only (uiSx0 ends it)\n", what,
+                static_cast<unsigned>(statsView_), statsview::madeUpName(statsView_));
+  toast(tr(S::stats_made_up), false);
+  return true;
+}
+
+void Ui::statsEdge(const char* why) {
+  const bool held = statsview::onStatsPages(nav_, dark_, suspended_, browse_ != nullptr);
+  if (held == statsHeld_) return;
+  statsHeld_ = held;
+  statsCardOut_ = false;
+  if (!held) {
+    host_.statsRelease(why);  // (a [listen] line when something was held or asked)
     return;
   }
-  const bool was = Fonts::fast();
-  Fonts::setFast(true);
-  Fonts& f = Fonts::instance();
-  constexpr uint16_t kCanvas = 0x780F;
-  a.fillSprite(kCanvas);
-  b.fillSprite(kCanvas);
-  struct Pair {
-    uint16_t fg, bg;
-  };
-  static const Pair kPairs[] = {{col::TXT, col::BG},        {col::DIM, col::ROW_SEL},       {col::DARK, accent::Library},
-                                {accent::Queue, col::CARD}, {col::FAINT, col::SELECTED},    {col::TXT, kCanvas}};
-  static const Font kFonts[] = {Font::Body, Font::Small, Font::Bold, Font::Title};
-  static const Fonts::Align kAligns[] = {Fonts::Align::Left, Fonts::Align::Centre, Fonts::Align::Right};
-  // x, y, maxW: in a row; cut short; at the edges and past them.
-  struct Place {
-    int16_t x, y, maxW;
-  };
-  static const Place kPlaces[] = {{50, 13, 234},  {50, 31, 234}, {160, 20, 120}, {8, 20, 60},   {300, 20, 1000},
-                                  {-9, 20, 400},  {160, 2, 300}, {160, 38, 300}, {318, 20, 90}, {1, 20, 319}};
-  uint32_t lines = 0, bad = 0, fastUs = 0, slowUs = 0, notFast = 0;
-  auto one = [&](const char* text, size_t len, unsigned variant, bool all) {
-    const int nf = all ? 4 : 1, na = all ? 3 : 1;
-    for (int fi = 0; fi < nf; ++fi) {
-      for (int ai = 0; ai < na; ++ai) {
-        const Font font = all ? kFonts[fi] : kFonts[variant % 4];
-        const Fonts::Align align = all ? kAligns[ai] : kAligns[(variant / 4) % 3];
-        const Place& pl = kPlaces[(variant / 12 + fi + ai) % (sizeof(kPlaces) / sizeof(kPlaces[0]))];
-        const Pair& pr = kPairs[(variant / 5 + fi) % (sizeof(kPairs) / sizeof(kPairs[0]))];
-        // A clip rectangle now and then, as nothing in the UI sets one today.
-        const bool clip = variant % 7 == 3;
-        if (clip) {
-          a.setClipRect(40, 6, 200, 26);
-          b.setClipRect(40, 6, 200, 26);
-        }
-        uint32_t t = micros();
-        const int wa = f.draw(static_cast<lgfx::LovyanGFX&>(a), font, text, len, pl.x, pl.y, pl.maxW, pr.fg, pr.bg, align);
-        slowUs += micros() - t;
-        const uint32_t before = Fonts::fastLines();
-        t = micros();
-        const int wb = f.draw(b, font, text, len, pl.x, pl.y, pl.maxW, pr.fg, pr.bg, align);
-        fastUs += micros() - t;
-        if (Fonts::fastLines() == before) ++notFast;
-        if (clip) {
-          a.clearClipRect();
-          b.clearClipRect();
-        }
-        ++lines;
-        const auto* pa = static_cast<const uint16_t*>(a.getBuffer());
-        const auto* pb = static_cast<const uint16_t*>(b.getBuffer());
-        if (wa == wb && memcmp(pa, pb, kTw * kTh * 2) == 0) continue;
-        ++bad;
-        int at = 0;
-        while (at < kTw * kTh && pa[at] == pb[at]) ++at;
-        if (bad <= 12) {
-          Serial.printf("[ui] text check: DIFFERENT: \"%.*s\" font %d align %d at %d,%d room %d%s: widths %d / %d, first "
-                        "pixel %d,%d: %04X / %04X\n",
-                        static_cast<int>(len), text, static_cast<int>(font), static_cast<int>(align), pl.x, pl.y,
-                        pl.maxW, clip ? " clipped" : "", wa, wb, at % kTw, at / kTw, at < kTw * kTh ? pa[at] : 0,
-                        at < kTw * kTh ? pb[at] : 0);
-        }
-        memcpy(b.getBuffer(), a.getBuffer(), kTw * kTh * 2);  // level again
+  statsview::Lifetime l;
+  statsLifetime(l);
+  // Every rise folds the Library stack's shelf bars first, its place kept
+  // (7.2: statsview::foldShelfBars()): a bar the fall's leave() saved by
+  // its index would be put back by enter()'s attach() on whatever is served
+  // then, a made-up view's snapshot written below, or one the rise's ask
+  // takes over (a console Hu's, kept while nothing held it, served until
+  // the ask's write): a Play acting on a track the listener never picked.
+  // (A rise with nothing served comes up at 0 rows, and the landing folds
+  // it anyway: listlayout::arrival(), sameVisit false. S3b's review,
+  // finding 1.)
+  const int folded = statsview::foldShelfBars(nav_);
+  switch (statsview::riseOf(l, statsView_)) {
+    case statsview::Rise::MadeUp: {
+      // A made-up view on (D16): its snapshot written again (whatever freed
+      // it since: the fall, the card, the stats off), never an ask; before
+      // the page's first draw, as the rise's ask is (D1).
+      const bool ok = host_.statsMadeUp(statsView_);
+      Serial.printf("[ui] stats: on the stats pages under made-up view %u (%s), no ask (look only): %s%s\n",
+                    static_cast<unsigned>(statsView_), statsview::madeUpName(statsView_),
+                    !statsview::madeUpWrites(statsView_) ? "its lifetime and phase alone (no snapshot)"
+                    : ok ? "its snapshot written again"
+                         : "its snapshot NOT written (the [listen] line says why): Pending, nothing due",
+                    folded ? "; a shelf's open bar folded (7.2)" : "");
+      return;
+    }
+    case statsview::Rise::Ask:
+      // (A snapshot served at the rise is a console ask's: its rows show
+      // until the visit's lands, with no bar reopened on them.)
+      if (folded && statsSnapshot()) {
+        Serial.println("[ui] stats: the rise over a snapshot served (a console ask's): a shelf's open bar folded "
+                       "(7.2)");
       }
-    }
-  };
-  static const char* const kMade[] = {
-      "jam jar",          "The quick brown fox jumps over the lazy dog",
-      "!\"#$%&'()*+,-./0123456789:;<=>?@",                 "ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`",
-      "abcdefghijklmnopqrstuvwxyz{|}~",                    "  two  spaces  ",
-      "\xC3\x89milie Simon, V\xC3\xA9g\xC3\xA9tal",        "T\xE2\x80\x90Pain \xE2\x80\x99 \xE2\x80\xA6",
-      "\xC3\x85\xC3\x84\xC3\x96\xC3\x9C\xC3\x91\xC3\x87 \xC3\xA5\xC3\xA4\xC3\xB6\xC3\xBC\xC3\xB1\xC3\xA7",
-      "\xD0\x9C\xD1\x83\xD0\xB7\xD1\x8B\xD0\xBA\xD0\xB0",                                  // Cyrillic
-      "\xCE\x91\xCE\xB8\xCE\xAE\xCE\xBD\xCE\xB1",                                           // Greek
-      "f",                "W",              " ",              "06",          "3 albums \xC2\xB7 41 tracks",
-      "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj",
-      "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E mixed",                                          // the store's (never fast)
-  };
-  unsigned v = 0;
-  for (const char* m : kMade) {
-    for (unsigned k = 0; k < 10; ++k) one(m, strlen(m), v++ * 12 + k * 12, true);
+      statsAsk(statsview::UiAsk::Visit);  // (queued: its turn after the Rank lane's waits, input among them)
+      return;
+    default: break;
   }
-  const uint32_t made = lines;
-  if (const LibraryIndex* i = browseIndex(); i && i->ready()) {
-    const uint32_t st = step > 0 ? static_cast<uint32_t>(step) : 1;
-    for (uint32_t k = 0; k < i->artistCount(); k += st) {
-      const char* n = i->artistName(k);
-      one(n, strlen(n), v++, false);
-      if ((k & 63) == 0) delay(1);
-    }
-    for (uint32_t k = 0; k < i->albumCount(); k += st) {
-      const char* n = i->albumName(k);
-      one(n, strlen(n), v++, false);
-      if ((k & 63) == 0) delay(1);
-    }
-    for (uint32_t k = 0; k < i->trackCount(); k += step > 0 ? st : 8) {
-      uint8_t len = 0;
-      const char* n = i->trackTitle(k, &len);
-      one(n, len, v++, false);
-      if ((k & 63) == 0) delay(1);
-    }
-  }
-  Fonts::setFast(was);
-  Serial.printf("[ui] text check: %lu lines drawn both ways (%lu made up, the rest the library's names), %lu "
-                "DIFFERENT; %lu not the fast path's (a glyph from the store); M5GFX %lu us a line, the fast path %lu "
-                "us\n",
-                (unsigned long)lines, (unsigned long)made, (unsigned long)bad, (unsigned long)notFast,
-                lines ? (unsigned long)(slowUs / lines) : 0UL, lines ? (unsigned long)(fastUs / lines) : 0UL);
+  // With the card out (D3: no ask) the phase reads No card from here, as an
+  // ask dropped at once would leave it: the card's return offers Try again
+  // with "The card is back", never an ask by itself (statsview::
+  // risesCardOut(), phaseSeen()).
+  statsCardOut_ = statsview::risesCardOut(l);
+  Serial.printf("[ui] stats: on the stats pages, no ask (%s)%s\n", statsview::stateName(statsview::stateOf(l)),
+                statsCardOut_ ? ": read as No card, Try again once the card is back" : "");
 }
 
-void Ui::command(const char* a) {
-  if (!a || !a[0]) {
-    printState();
-    return;
+bool Ui::statsCloseReaders() {
+  // (The page statsLeave() found shown: a stats page, or the Artists root.)
+  LibraryTabPage* const p = page_ == &statsPage_ ? static_cast<LibraryTabPage*>(&statsPage_) : &libraryPage_;
+  bool closed = false;
+  if (sheet_.up() && sheetOwner_ == p) {
+    sheet_.close();
+    closed = true;
+    p->onSheet(-1);  // (its held row forgotten, as closeModal(true) tells it)
   }
-  if (!started_ || suspended_) {
-    Serial.println("[ui] not on screen now");
-    return;
+  if (jumpGrid_.up() && jumpRail_ == p) {
+    jumpGrid_.close();
+    jumpRail_ = nullptr;
+    closed = true;
   }
-  if (dark_) host_.wakeScreen("console ui");  // drawn again on the wake
-  if (a[0] >= '0' && a[0] <= '4' && !a[1]) {
-    tapTab(static_cast<NavModel::Tab>(a[0] - '0'));  // as a tap on that tab (again: to its root)
-  } else if (a[0] == 'r') {
-    // uir0 / uir1: the rail scrub as before 0.12.0 (every position a band
-    // draw at once, the card worker not held) / paced; uir: which.
-    if (a[1] == '0' || a[1] == '1') {
-      railHold_ = a[1] == '1';
-      list_.setScrubPacing(railHold_);
-    }
-    Serial.printf("[ui] rail scrub: %s\n",
-                  railHold_ ? "paced (the rail follows the finger on every frame, the band at ScrubPacer's cadence; "
-                              "the card worker is held while a finger is on the rail)"
-                            : "every position a band draw at once, the card worker not held (as before 0.12.0)");
-    return;
-  } else if (a[0] == 'B') {
-    // uiB: the list's bench (what a frame is made of); uiBv[step]: the
-    // sprites' fast text against M5GFX's, pixel for pixel; uiBf0 / uiBf1:
-    // that fast path off / on (uiB's rows and uiBv's times then compare).
-    if (a[1] == 'f') {
-      if (a[2] == '0' || a[2] == '1') Fonts::setFast(a[2] == '1');
-      Serial.printf("[ui] sprites' text: %s\n", Fonts::fast() ? "straight into their memory (the fast path)"
-                                                               : "by M5GFX (uiBf0: until uiBf1 or a restart)");
-      list_.refreshAll();
-    } else if (a[1] == 'v') {
-      verifyText(atoi(a + 2));
-    } else if (list_.attached()) {
-      list_.bench();
-    } else {
-      Serial.println("[ui] bench: no list page up (ui1, ui2 or ui4 first)");
-    }
-    return;
-  } else if (a[0] == 'v') {
-    // uiv: the panel's scan; uiv0 / uiv1: a moving list's frames ignore /
-    // follow it (to compare by eye); uiv!: timed again.
-    if (a[1] == '0' || a[1] == '1') list_.setScanSync(a[1] == '1');
-    if (a[1] == '!') scan_.calibrate();
-    scan_.print();
-    hotmem::print();
-    Serial.printf("[ui] list frames: %s; a pushed line %lu us, a row %lu us (as the last ones took)\n",
-                  !scan_.ok()          ? "on the frame clock (the scan can't be read)"
-                  : list_.scanSync()   ? "on the panel's scan"
-                                       : "on the frame clock (uiv0)",
-                  (unsigned long)list_.lineUs(), (unsigned long)list_.rowUs());
-    return;
-  } else if (a[0] == 'f') {
-    // uif<ms>: the frame clock's period for a moving list (uif: as it is by itself).
-    forcedFrameMs_ = static_cast<uint32_t>(atoi(a + 1));
-    Serial.printf("[ui] frame clock: %lu ms a frame while a list moves%s\n", (unsigned long)listFrameMs(),
-                  forcedFrameMs_ ? " (uif: as it is by itself)" : "");
-    return;
-  } else if (a[0] == 'b') {
-    back();
-  } else if (a[0] == 'c') {
-    showCoach();
-  } else if (a[0] == 'L') {
-    languageCommand(a + 1);
-    return;
-  } else if (a[0] == 'P') {
-    // The first boot's picker, now (no touch check or tips after it).
-    closeModal(true);
-    if (coach_.up()) coach_.close();
-    if (page_) page_->leave();
-    page_ = nullptr;
-    pickerDue_ = true;
-    pickerNav();
-    showTop();
-  } else if (a[0] == 'T') {
-    thumbs_.redecode();
-    list_.refreshAll();  // the rows on screen ask again
-  } else if (a[0] == 'M') {
-    filtersCommand(a + 1);
-    return;
-  } else {
-    Serial.println("[ui] ui: the navigation state; ui0-ui4 tap a tab (0 Now Playing, 1 Library, 2 Queue, 3 Dance, "
-                   "4 Output); uib back; uic the coach cards; uiL<tag> the language (uiL the list, uiL- forget it and "
-                   "the tips: the next boot is a fresh unit's); uiP the first boot's language picker; uiT the covers "
-                   "decoded again (timings); uil<n> the Library browses a synthetic library of n tracks (uil0: the "
-                   "card's); uit/uih/uis/uid/uip a scripted finger; uiM the Albums list's mood filter (uiMa<hex> set "
-                   "it, uiMa0 clear it, uiMe the editor); uiv the panel's scan and the list's frames (uiv0 / uiv1 "
-                   "ignore / follow it, uiv! time it again), uif<ms> the frame clock's period; uiB the list's bench, "
-                   "uiBv the sprites' text checked against M5GFX's, uiBf0 / uiBf1 their fast text off / on");
-    return;
+  if (closed) applyCover();
+  return closed;
+}
+
+bool Ui::statsLeave(bool entryToo) {
+  // A stats page, or (`entryToo`) the Artists root, whose first row reads the
+  // lifetime.
+  const bool shown = started_ && !suspended_ &&
+                     (page_ == &statsPage_ || (entryToo && page_ == &libraryPage_ && libraryPage_.statsReads()));
+  if (!shown) return false;
+  if (statsCloseReaders()) statusHash_ = 0;  // (the status line under the sheet: drawn again)
+  page_->leave();  // (its place into its ref while its rows are there)
+  return true;
+}
+
+void Ui::statsEnter() {
+  // Under what stays up (a dialog: the headphones lost, a play that failed;
+  // the coach cards) nothing is drawn, as under any modal: repaintUnder()
+  // draws the page whole when it goes. (In the dark gfx drops it anyway.)
+  const bool was = gfx::dark();
+  if (modalUp()) gfx::setDark(true);
+  page_->enter(nav_.top());
+  gfx::setDark(was);
+}
+
+void Ui::statsReattach(const char* why) {
+  const bool shown = statsLeave(false);
+  if (why) statsEdge(why);
+  if (shown) statsEnter();
+}
+
+// (Its own frame, kept off loop()'s: the lifetime is read only past the
+// pass's usual answers, nothing served or a dated snapshot.)
+__attribute__((noinline)) bool Ui::statsUndated() {
+  const statsvisit::Snapshot* s = statsSnapshot();
+  if (!s || s->dated()) return false;
+  statsview::Lifetime l;
+  statsLifetime(l);
+  if (!statsview::undatedStale(l, s)) return false;
+  // (A [listen] line; the version moves, so the pass's news follows. The
+  // page shown reads Idle's Working line and makes its one ask: D9 as
+  // replaced. Under a modal or with another page over the stats page, as
+  // for any release: statsNewsPass(), the next enter().)
+  host_.statsRelease("the clock set since its ask: an undated snapshot (no week, no dated lists)");
+  return true;
+}
+
+void Ui::statsNewsPass(const char* why, bool wake) {
+  if (!started_ || suspended_ || page_ != &statsPage_) return;
+  if (statsPage_.statsNews(why, wake)) {
+    Serial.println("[ui] stats: the snapshot released under the page: attached again at 0 rows");
+    statsReattach(nullptr);
   }
-  printState();
 }
 
 }  // namespace ui

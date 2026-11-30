@@ -156,11 +156,11 @@ public:
   // the glance, not the page).
   bool setGlance(bool on);
   bool glancing() const { return glancing_; }
-  // The Pair screen's search runs (its 2 minutes at most; OutputPage):
+  // The Pair screen's search runs (its 2 minutes at most; PairPage):
   // main.cpp holds a lit screen lit for it (ScreenControl::Hold), so the
   // listener's taps on the list act instead of only waking a dim screen,
   // and the screen doesn't go off and stop the search.
-  bool pairSearching() const { return started_ && !suspended_ && outputPage_.pairSearching(); }
+  bool pairSearching() const { return started_ && !suspended_ && pairPage_.searching(); }
 
   // ---- events from the rest of the firmware ----
   void libraryChanged();       // the index was rebuilt (g0): the Library's ids are stale
@@ -180,11 +180,23 @@ public:
   // a fling a dialog that opened by itself caught: the headphones lost, a
   // play that failed), and on 2026-10-14 that held the library update's
   // save 260 s with the screen off. (ScanScheduler::listHolds() holds
-  // nothing for one in the dark either.)
+  // nothing for one in the dark either.) A still list pushing a recount's
+  // stale items alone (ListView::stagingOnly(): the stats pages' rows staged
+  // in place, one a pass) isn't moving: those are in-place pushes, as
+  // refreshRow()'s, which hold nothing. (Held, the hub's restage at a
+  // visit's take, Waiting's line to Working's, gave the Rank lane a list
+  // wait and the take put back its block: S9's review.)
   bool listMoving() const {
     return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp() && page_ &&
-           (page_->animating() || (railHold_ && list_.attached() && list_.railTouch()));
+           ((page_->animating() && !list_.stagingOnly()) || (railHold_ && list_.attached() && list_.railTouch()));
   }
+  // The card worker's word of it (lib/core ScanScheduler, through
+  // app/CardTasks): the same, but for a list whose scrub's letter waits for
+  // its rows' covers, after the lift or under a finger that rests on the
+  // rail (ListView::letterWaits()): the worker is what loads them. (The
+  // loop's own card writes and the rest go by listMoving(): they wait the
+  // letter out.)
+  bool listHoldsCard() const { return listMoving() && !list_.letterWaits(); }
   // A cover may be made now: the UI is up and lit, the whole UI or the
   // glance (which shows the cover and the waveform: app/CardTasks gates
   // both lanes on this, and its scan takes its lit slices for the glance's
@@ -238,7 +250,9 @@ public:
   uint32_t listFrameMs() const;
   void printState() const;     // ui
   // ui<n>: tab n; uib back; uic the coach cards; uiL<tag> the language
-  // (uiL the list, uiL- forget it and the tips); uiP the first boot's picker.
+  // (uiL the list, uiL- forget it and the tips); uiP the first boot's picker;
+  // uiS the stats pages' state (a dark screen left dark), uiSh their hub,
+  // uiS<shelf>[w] a shelf, uiSw Last 7 days, uiSx<n> a made-up view.
   void command(const char* a);
 
   // ---- the language ----
@@ -332,6 +346,10 @@ public:
   // goes, its Undo with it (its title row is under the toast's rows); a
   // touch that starts within Sheet::kSettleMs goes nowhere, as a sheet's.
   void openFilters(FilterOwner* owner);
+  // A stats page comes up (StatsPage::enter()): what every page of the Library
+  // tab does on its way in, the albums' filter on a card it can't filter
+  // goes (docs/MOOD-FILTERS.md 4.2).
+  void libraryEntering() { libraryPage_.dropUnfilterable(); }
   // `danger`: the primary button is red (Clear queue).
   void openDialog(OverlayOwner* owner, const char* title, const char* body, const char* const* buttons, int n,
                   bool danger = false);
@@ -424,10 +442,53 @@ public:
   bool toastUp() const { return toast_.up(); }
   void drawHeader(const Header& h);
 
+  // ---- the listening stats' pages (docs/LISTENING-STATS.md 7.1, 7.11, 9.7) ----
+  // What the pages read, each through one accessor (a made-up view's
+  // lifetime and phase stand in for the host's here while one is on:
+  // statsview::madeUpState(), S12): RAM, us.
+  void statsLifetime(statsview::Lifetime& out);
+  void statsPhase(statsview::PhaseInfo& out);
+  // The visit's snapshot once landed (UiHost::statsSnapshot()), only over
+  // the index it was made of (D6: its key, buildStamp and trackCount,
+  // the live index's), and only a made-up view's own while one is on, only
+  // a real one while none is (statsview::viewServes()); else null. Read at
+  // each draw and act, never kept.
+  const statsvisit::Snapshot* statsSnapshot() const;
+  // A page's ask (a Try again, an ask due: D9 as replaced): none under a
+  // made-up view (look only, D16: only a Try again's tap comes here then,
+  // every automatic ask being off under its lifetime; refused with the
+  // look-only toast). True: queued.
+  bool statsAsk(statsview::UiAsk a);
+  // A listener's act on a stats page under a made-up view (uiSx<n>, look
+  // only, as uil<n>'s library: statsview::actRefused()): refused, a [ui]
+  // line naming `what` and the look-only toast (stats.made_up). False: no
+  // view on (or the tray's window): the act goes on.
+  bool statsLookOnly(statsview::Act a, const char* what);
+  // Most played's window into the held snapshot's header byte (UiHost::
+  // statsSetWindow(): the UI's one write to it, D7), only while the pages
+  // are served one (statsSnapshot(): under a made-up view the view's own,
+  // never a real one held under it; with none, a real one over the live
+  // index). Else nothing: a look-only tray tap never reaches the card's
+  // (S3b's review, finding 5). The tap's window stays the shelf's, so a
+  // Most played shown over the card's after the view's end writes it then
+  // (D7, statsEntering()'s or shelfFollow()'s windowOwed()).
+  void statsSetWindow(uint8_t window) {
+    if (statsSnapshot()) host_.statsSetWindow(window);
+  }
+  // The held condition as last evaluated (statsview::onStatsPages()): the
+  // snapshot is held exactly while it is true.
+  bool statsHeld() const { return statsHeld_; }
+  // The page's own pixels reach the panel now: lit, no modal over it, no
+  // banner (a stats page's header drawn again outside enter(); else the
+  // modal's end, repaintUnder(), or the wake's redrawAll() draws it whole).
+  bool pageShowing() const { return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp(); }
+
 private:
   enum class TouchOn : uint8_t { None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters };
 
   Page* pageFor(uint8_t kind);
+  // A place for push() (its entry: the kind, and the id it shows).
+  static NavModel::PageRef ref(PageKind kind, uint32_t id = NavModel::kNone);
   void showTop();
   void clearContent();
   // The list band's hardware scroll: begun for a page that scrolls, kept
@@ -479,6 +540,16 @@ private:
   void sleepTitle(char* buf, size_t size) const;
   // The Library's status line: the band shortened under it while it shows.
   void updateStatus(uint32_t nowMs);
+  // It belongs on `p`, the page shown (or showTop()'s next: nav_.top() is
+  // its entry either way): the Library's (not the synthetic library's) on
+  // any of its lists, the stats hub and shelves among them, never Last 7
+  // days, a page of its own (statsview::statusLineOn(): 4.4, 7.7). The one
+  // rule for showTop(), updateStatus() and redrawAll(), so the band is
+  // never shortened by one and given back by another (no flash on a push
+  // or a Back between Week and the hub).
+  bool statusLineFor(const Page* p) const {
+    return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind);
+  }
   // The line itself, `text` in it (empty: the line's background alone).
   void drawStatusLine(const char* text);
   static constexpr int kStatusH = 20;
@@ -512,6 +583,63 @@ private:
   // uiM: the Albums filter; uiMa<hex> / uiMa0 sets or clears it; uiMe the
   // editor (docs/MOOD-FILTERS.md 9.3).
   void filtersCommand(const char* a);
+  // ---- the listening stats' pages ----
+  // The held condition (statsview::onStatsPages(): the Library tab shown, a
+  // stats page in its stack, lit, not suspended, not uil's synthetic
+  // library) after a navigation, a tab, the dark or a suspend. Its rising
+  // edge asks the visit (D1: before the page's first draw; D3: none for the
+  // stats off, the card out, nothing played), or with a made-up view on
+  // writes the view's snapshot again (D16: never an ask; statsview::
+  // riseOf()), the shelves' bars folded first (7.2: statsview::
+  // foldShelfBars()); its falling edge releases the snapshot (D1: after the
+  // stats page's leave(), so its place is saved first; `why`, its [listen]
+  // words).
+  void statsEdge(const char* why);
+  // Closes what reads the snapshot (D4): the Library's sheet and the jump
+  // grid over its list; never a dialog or another's sheet. True: one went.
+  bool statsCloseReaders();
+  // A stats page shown attached again at 0 rows around a release (7.2, D4):
+  // what reads the snapshot closed, leave() (its place saved), the held
+  // condition's edge (`why`: the dark; nullptr: S3a released it already),
+  // enter(). Under a modal that stays (a dialog) nothing is drawn: the page
+  // is drawn whole when it goes.
+  void statsReattach(const char* why);
+  // Its two halves: the page shown that reads the stats left (what reads
+  // the snapshot closed, its place saved; `entryToo`: the Artists root too,
+  // its entry row decided again at its enter(), for a made-up view put on
+  // or ended: uiSx<n>), true if it shows; then entered again.
+  bool statsLeave(bool entryToo);
+  void statsEnter();
+  // The stats' news (UiHost::statsNews(), consumed here once a pass): the
+  // stats page shown follows it. Also at the wake (`why` "the wake"),
+  // before redrawAll(): a look that moved in the dark with no news (a play
+  // counted on the empty hub, the card back, the wake's own ask) is the
+  // layout the wake's whole draw uses (7.10: "as the free left it").
+  // `wake`: that one; the page takes its counting days again then, as at an
+  // enter() (7.10's "A new UTC day": a new visit, drawn whole).
+  void statsNewsPass(const char* why, bool wake = false);
+  // A served snapshot asked with no clock while the clock is set now
+  // (statsview::undatedStale(): its week and dated lists aren't the pages'
+  // figures): released. Once a pass while the held condition is up, before
+  // the news, which then takes it to the page shown. True: released.
+  bool statsUndated();
+  // uiS (no wake: the dark's state can be read), uiSh (the hub, as the
+  // entry row's tap; its push's ms) and uiS<shelf>[w] (a shelf over the
+  // hub: statsview::shelfArg(); its push's ms).
+  void statsPrint();
+  void statsCommand(const char* a);
+  // The console's uiO<p|j|l|a|d>: a page of the Output tab pushed over its root.
+  void outputCommand(char which);
+  // uiSx<n> (9.3, look only: S12): made-up view n on (1-9) or off (0).
+  // Refused for the synthetic library (uil0 first) and, for a view that
+  // writes a snapshot (1, 3, 4), with the Dance tab up (its block can't be
+  // lent). While the held condition is up, the view written now (UiHost::
+  // statsMadeUp(): whatever was held released first; 0 a made-up snapshot
+  // released) with the shelves' bars folded (7.2: foldShelfBars()), else at
+  // its next rise; the page that reads the stats (a stats page, the Artists
+  // root's entry row) entered again in it. Ending one while held: the page's
+  // one ask (D9 as replaced) or the rise's card mark, as a rise would.
+  void statsMadeUpCommand(uint8_t n);
 
   UiHost& host_;
   Input& input_;
@@ -545,7 +673,7 @@ private:
   bool volumeSheetBt_ = false;      // the volume sheet's output
   // The jump grid: its list, level (1 letters, 2 a letter's two-letter
   // starts) and each cell's first row.
-  ListView::Source* jumpSource_ = nullptr;
+  ListView::Rail* jumpRail_ = nullptr;
   int jumpLevel_ = 1;
   int32_t jumpFirst_[jump::kCells] = {};
   int32_t jumpEnd_[jump::kCells] = {};
@@ -588,10 +716,20 @@ private:
   uint32_t cardHoldsSeen_ = 0;
 
   NowPlayingPage nowPlaying_;
+  // The Library tab's two pages (its own lists; the listening stats'), and
+  // the header texts they share.
+  LibraryTexts libraryTexts_;
   LibraryPage libraryPage_;
+  StatsPage statsPage_;
   QueuePage queuePage_;
   DancePage dancePage_;
+  // The Output tab's six pages: its root, and what its rows open.
   OutputPage outputPage_;
+  PairPage pairPage_;
+  AutoDjPage autoDjPage_;
+  LanguagePage languagePage_;
+  AboutPage aboutPage_;
+  DeviceInfoPage deviceInfoPage_;
   NowPlayingPage glance_;  // the glance's (Mode::Glance): never page_, never given an event
   Page* page_ = nullptr;
 
@@ -683,6 +821,19 @@ private:
   // A finger on the A-Z rail holds the card worker (listMoving()); off with
   // the scrub's pacing (console uir0: as before 0.12.0, to compare by hand).
   bool railHold_ = true;
+  // The stats pages' held condition as last evaluated (statsEdge()), in the
+  // padding after railHold_ (ui::Ui stays main's 9,416 B: S3b's call 2).
+  bool statsHeld_ = false;
+  // Its rise came with the card out, nothing asked since (statsview::
+  // risesCardOut(): statsPhase() reads Idle as No card, phaseSeen()), until
+  // a page's ask or the fall. In the same hole.
+  bool statsCardOut_ = false;
+  // The made-up view on (console uiSx<n>: 1-9; 0 none), RAM only (no NVS),
+  // in the same hole (S3b's S12: not a byte of internal .bss, G5's): the
+  // pages' lifetime and phase are its, their snapshot only its own, nothing
+  // asks, every act is refused (look only), and each rise writes its
+  // snapshot again (statsEdge()). The usual releases free it as any other.
+  uint8_t statsView_ = 0;
   // The list's current motion, for its "[ui] scroll:" line (a page without
   // a list, Now Playing's seek bar: "[ui] scrub:"; a finger on the A-Z
   // rail: "[ui] rail scrub:", its band frames and its rail-only frames
@@ -691,6 +842,11 @@ private:
     bool on = false;
     bool list = false;  // a list moved (else a page's own animation: a scrub)
     bool rail = false;  // a finger was on the list's A-Z rail
+    // The rows a list's frames rendered themselves (ListView::FrameCost):
+    // a move's rows are rendered between frames while there is time, so the
+    // frame that brings them on only pushes; these weren't (255: or more).
+    // In the padding here: ui::Ui keeps its size.
+    uint8_t rowsOwn = 0;
     uint32_t startMs = 0;
     uint32_t frames = 0;    // band frames (every frame of a scroll)
     uint64_t sumUs = 0;

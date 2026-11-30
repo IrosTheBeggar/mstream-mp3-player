@@ -84,6 +84,15 @@ bool ThumbCache::failed(uint32_t id) const {
   return false;
 }
 
+bool ThumbCache::asked(uint32_t id) const {
+  if (id == kNone) return false;
+  if (id == making_) return true;
+  for (uint32_t i = 0; i < wantedN_; ++i) {
+    if (wanted_[i].id == id) return true;
+  }
+  return false;
+}
+
 void ThumbCache::want(uint32_t id, Size s) {
   if (id == kNone || pool(s).n == 0 || has(id, s) || failed(id) || id == making_) return;
   uint8_t sizes = sizeBit(s);
@@ -109,6 +118,16 @@ bool ThumbCache::next(uint32_t* id, uint8_t* sizes) {
   *id = w.id;
   *sizes = w.sizes;
   return true;
+}
+
+uint32_t ThumbCache::keepWanted(bool (*keep)(uint32_t id, void* ctx), void* ctx) {
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < wantedN_; ++i) {
+    if (keep(wanted_[i].id, ctx)) wanted_[n++] = wanted_[i];
+  }
+  const uint32_t gone = wantedN_ - n;
+  wantedN_ = n;
+  return gone;
 }
 
 bool ThumbCache::put(uint32_t id, Size s, const uint16_t* pixels) {

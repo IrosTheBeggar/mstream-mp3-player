@@ -15,7 +15,9 @@
 //     one takes the least recently used slot of its size.
 //   - want(): a row (or Now Playing) drew a placeholder and asks. Requests
 //     are served newest first, so the rows on screen when a list stops come
-//     before the ones it scrolled past; only the last kWanted are kept.
+//     before the ones it scrolled past; only the last kWanted are kept, and
+//     when a list stops the ones it scrolled past go (keepWanted()): each
+//     was a card read, for some a decode, of a cover nobody was looking at.
 //   - A cover that can't be made (progressive, damaged, unreadable) is
 //     remembered as failed and not asked for again (until clear()).
 //
@@ -55,6 +57,10 @@ public:
   const uint16_t* get(uint32_t id, Size s);
   bool has(uint32_t id, Size s) const;
   bool failed(uint32_t id) const;
+  // `id` is on its way: asked for and not made yet, or being made. (Not one
+  // that is here, that failed, or whose request went: nothing comes of
+  // waiting for those.) No hit or miss is counted.
+  bool asked(uint32_t id) const;
 
   // Asks for `id` at `s` (nothing if it's here, failed, or being made).
   void want(uint32_t id, Size s);
@@ -64,6 +70,9 @@ public:
   bool next(uint32_t* id, uint8_t* sizes);
   uint32_t making() const { return making_; }
   uint32_t wanted() const { return wantedN_; }
+  // Only the requests `keep` says yes to stay, in their order (the one
+  // being made isn't a request any more: it goes on). Returns how many went.
+  uint32_t keepWanted(bool (*keep)(uint32_t id, void* ctx), void* ctx);
   // Stores size `s` of `id` (copied in), in the least recently used slot.
   bool put(uint32_t id, Size s, const uint16_t* pixels);
   void markFailed(uint32_t id);

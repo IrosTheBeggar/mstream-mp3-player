@@ -1386,7 +1386,7 @@ void test_stage_a_orders() {
 
 namespace {
 
-// The rail's name of a row, as LibraryPage::railName() gives it: the sort
+// The rail's name of a row, as LibraryTabPage::railName() gives it: the sort
 // name of the entry's sort key.
 struct RailOf {
   const LibraryIndex* idx;

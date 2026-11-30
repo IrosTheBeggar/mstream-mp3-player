@@ -13,6 +13,7 @@
 #include "PlayGate.h"
 #include "PlaybackController.h"
 #include "QueueView.h"
+#include "StatsView.h"
 
 // What the UI reads of the rest of the firmware, and the few things it asks
 // of it. main.cpp implements UiHost; the UI takes one AppState snapshot a
@@ -24,10 +25,16 @@
 namespace ui {
 
 struct AppState {
-  // The player and the queue (Waiting: a play waits for the headphones).
+  // The player and the queue (Waiting: a play waits for the headphones, or
+  // for a moment for the listening stats: headphonesWait()).
   PlayState play = PlayState::Stopped;
   bool failed = false;           // the current track can't be played
   bool seekable = true;          // ... can start part of the way in (PlaybackController::seekable(): the entry's path asked of the backend; the seek bar's knob)
+  // The backend knows the playing file's length (its header's, or its end
+  // reached); false: `durationMs`, while it is the backend's, is an estimate
+  // that moves as the file is read (the waveform's bars: wave::showsBars()).
+  // (In the 2 B after `seekable`: ui::Ui's size is pinned, Ui.cpp.)
+  bool durationKnown = true;
   uint32_t trackId = 0xFFFFFFFFu;  // TrackCatalog id of the current entry
   uint32_t currentKey = 0xFFFFFFFFu;
   int32_t current = -1;          // queue position
@@ -51,6 +58,16 @@ struct AppState {
   uint8_t btVolume = 0;
   bool headphonesSetVolume = false;  // AVRCP absolute volume
   bool silent = false;           // silent test mode (console z)
+  // `p` (the player's state, now or as this snapshot has it) waits for the
+  // headphones: Bluetooth the output and them not connected (main.cpp's
+  // Hold, PlayGate's wait: "Waiting for SPYDRONE...", [Play on speaker] and
+  // [Cancel]). A wait on the speaker, or with them connected, is a start the
+  // listening stats hold a moment (their boot fold's overflow chunks: docs/
+  // LISTENING-STATS.md 5.14): the play button's spinner alone says it.
+  bool headphonesWait(PlayState p) const {
+    return p == PlayState::Waiting && onBluetooth && !btConnected && !silent;
+  }
+  bool headphonesWait() const { return headphonesWait(play); }
   // Bluetooth for the Output card (OutputModel): what the link is doing,
   // and what the listener asked for (btSession.wanted(): the audio moves
   // to the headphones once they are linked; until then it stays put).
@@ -314,6 +331,50 @@ public:
   // nobody had looked at yet (maybe a pocket's second contact): the fade
   // toast's +10 min and Turn off don't act on it (they raise the level).
   virtual bool touchLandedUnattended() const = 0;
+
+  // ---- the listening stats' pages (docs/LISTENING-STATS.md 7.11, 9.7) ----
+  // app/StatsLists' asks and the lifetime, through app/PlayHistory: RAM, us
+  // each, no card I/O, and no AppState field (its 496 B stay main's). Each
+  // has a default that reads as a host with no play log (the stats off,
+  // nothing asked or served), so a host without them still builds.
+  // A visit's ask, or Not played yet's lean ask (S3a's ask(): the card held
+  // or away dropped at once, No card). True: queued; false: dropped (the
+  // stats off, the card gone, Not played yet with no landed snapshot).
+  virtual bool statsAsk(statsview::UiAsk a) {
+    (void)a;
+    return false;
+  }
+  // The page's ask cancelled (Asked: dropped; queued: its block back; on the
+  // card worker: its result dropped at its step's end).
+  virtual void statsCancel() {}
+  // ... and the snapshot released (`why`: its [listen] line's words).
+  virtual void statsRelease(const char* why) { (void)why; }
+  // The phase, why, outcome and version (the pages' line, their redraws).
+  virtual void statsPhase(statsview::PhaseInfo& out) { out = statsview::PhaseInfo(); }
+  // True once each time the version moves (StatsLists' one news byte: one
+  // reader, Ui::loop).
+  virtual bool statsNews() { return false; }
+  // The held snapshot once the visit's ask has landed (resolved); else null.
+  // Read at each use: null from a re-ask's write to its landing.
+  virtual const statsvisit::Snapshot* statsSnapshot() const { return nullptr; }
+  // Most played's window into the held snapshot's header (no ask).
+  virtual void statsSetWindow(uint8_t window) { (void)window; }
+  // The lifetime from RAM (HEAD, the clock, the stats on or folding, the
+  // card in: statsview::lifetimeOf()), read at each page's update().
+  virtual void statsLifetime(statsview::Lifetime& out) { out = statsview::Lifetime(); }
+  // A made-up view (9.3's uiSx<n>, look only: 1-9; 0 ends it, a made-up
+  // snapshot released, a real one kept: true). For 1-9 whatever is held is
+  // released first (a page's ask cancelled, a console visit or lean ask
+  // under way ended, the snapshot held released), then for 1, 3 and 4 its
+  // made-up snapshot written into the Dance tab's block, lent, and served.
+  // True: written, or a view with none (2, 5-9). False: past 9 (no such
+  // view: nothing done), or for 1, 3 and 4 not written (no play log, no
+  // index ready, the Dance tab up, the write refused: its [listen] line says
+  // why), with nothing held; the pages then draw the view's look with
+  // nothing served (S12; statsview::pageLook(): Pending, nothing due). So
+  // for 1-9 no view stands on a real snapshot. The default is a host with
+  // no play log's (statsview::madeUpNoLog(), as app/PlayHistory's).
+  virtual bool statsMadeUp(uint8_t n) { return statsview::madeUpNoLog(n); }
 
 protected:
   ~UiHost() = default;

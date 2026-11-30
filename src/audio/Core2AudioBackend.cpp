@@ -529,7 +529,7 @@ uint32_t Core2AudioBackend::outputLatencyUs(Output output, char* how, size_t how
   return queue + speaker_.dmaLatencyUs();
 }
 
-void Core2AudioBackend::loop(uint32_t nowMs) {
+void Core2AudioBackend::loop(uint32_t nowMs, bool cardWritesHeld) {
   // Every pass: the Bluetooth media stream runs while the player plays on it,
   // and is suspended 3 s after that stops.
   bt_.update(nowMs, output_ == Output::Bluetooth && transportPlaying_);
@@ -572,8 +572,12 @@ void Core2AudioBackend::loop(uint32_t nowMs) {
   // after its last change (the decode task's put), so a run of opens (a
   // boot's resume, a seek) saves once, from here (the loop task, as the
   // queue is saved) and never on the decode task's start path; ten
-  // seconds after a write that failed, then at twice the wait.
-  if (nowMs - opusCacheCheckMs_ >= 1000) {
+  // seconds after a write that failed, then at twice the wait. Not in a
+  // pass the loop's rule for its own card writes holds (`cardWritesHeld`:
+  // the whole file is written and swapped in, which holds the loop that
+  // draws a moving list's frames): looked at again at the next pass that
+  // lets it.
+  if (!cardWritesHeld && nowMs - opusCacheCheckMs_ >= 1000) {
     opusCacheCheckMs_ = nowMs;
     bool due = false;
     {
@@ -1175,13 +1179,13 @@ bool Core2AudioBackend::prepare(const std::string& path, const StartAt& at, Prep
   // embedded picture: megabytes) before the first frame, so at a join a big
   // one must fit in what the ring holds (logged; docs/GAPLESS.md section 12).
   if (p->rate) {
-    uint32_t at = tag + 4;
-    for (int i = 0; i < 64 && at + 4 <= size; ++i) {
+    uint32_t blockAt = tag + 4;
+    for (int i = 0; i < 64 && blockAt + 4 <= size; ++i) {
       uint8_t h[4];
-      if (!file_->seek(static_cast<int32_t>(at), SEEK_SET) || file_->read(h, sizeof(h)) != sizeof(h)) break;
+      if (!file_->seek(static_cast<int32_t>(blockAt), SEEK_SET) || file_->read(h, sizeof(h)) != sizeof(h)) break;
       const uint32_t len = (static_cast<uint32_t>(h[1]) << 16) | (static_cast<uint32_t>(h[2]) << 8) | h[3];
       p->metadataBytes += 4 + len;
-      at += 4 + len;
+      blockAt += 4 + len;
       if (h[0] & 0x80) break;  // the last block
     }
   }

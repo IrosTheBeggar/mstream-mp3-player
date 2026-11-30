@@ -9,6 +9,7 @@
 #include "CardContainer.h"
 #include "LibraryIndex.h"
 #include "MoodFilter.h"
+#include "PathHashWalk.h"
 
 // Auto DJ's join (docs/AUTODJ-INDEX.md 11.2; the engine design's 3.3): the
 // card's AutoDJ index, an open mpdj::Table, turned into this library's
@@ -42,6 +43,8 @@
 //             32 bits and its id in parallel u32 and u16 arrays (6 bytes a
 //             track, no padding), in runs of 4,096 (24 KB a block, so no
 //             block grows with the library): hashPerSlice tracks a slice.
+//             Folders and Hash are pathhash::Walk's (PathHashWalk.h), the
+//             listening stats' map's walk too: one hashing rule.
 //   Sort      each run by (prefix, id), one run a slice: sortPairs(), the
 //             bounded introsort of IdSort.h over the two arrays.
 //   Strings   STRS checked by mpdj::Table::check() (8.3; a few hundred
@@ -199,7 +202,8 @@ void sortPairs(uint32_t* keys, uint16_t* ids, uint32_t n);
 // lowercase), any other path its bytes' FNV-1a 64. False: no path (it
 // doesn't fit). Join's default hook; the firmware's Auto DJ button looks a
 // track's row up with it (mpdj::Table::rowOf()) while nothing is joined.
-bool trackPathHash(const LibraryIndex& index, uint32_t track, char* path, size_t size, uint64_t* hash);
+// pathhash::trackPathHash(), PathHashWalk's.
+using pathhash::trackPathHash;
 
 // The spacer that puts `bytes` at the top of the free block that `largest`
 // tells of, under a TLSF heap (ESP-IDF's: a request is rounded up to its size
@@ -235,6 +239,206 @@ struct Spacers {
 bool takeSpacers(size_t bytes, size_t keepFree, size_t (*largest)(), size_t (*freeBytes)(), void* (*alloc)(size_t),
                  void (*release)(void*), Spacers* out);
 void giveSpacers(Spacers* s, void (*release)(void*));
+
+// ---- The listening stats' hold (docs/LISTENING-STATS.md 5.14, fix A) ----
+// A block held across passes at the top of the largest free block (the
+// ranges' block, a full log's overflow) leaves a free block T above it, the
+// room the spacers left over; under TLSF's good fit any long-lived carve
+// made while it is held (a frame's canvas, a queue) goes into T, not where
+// main puts it, and pins the largest free block split for the session once
+// the hold ends (the device's B1, 2026-11-17). So T is closed: caps carved
+// into it, held with the block, given back after it.
+//
+// What a heap walk says of a block in use (by the pointer its alloc gave)
+// and of the block physically right above it. The firmware's hook walks
+// PSRAM's heap (heap_caps_walk(): ESP-IDF 5.5's TLSF, light poisoning); the
+// host's walks its model heap.
+struct Above {
+  bool found = false;      // the walk met the block, in use
+  bool bounded = false;    // the walk gave up at its visit bound before it met the block
+  bool onSpacers = false;  // (asked with a spacer) the free block right under it holds that spacer's address
+  bool free = false;       // the block right above it is free (false: in use, or the heap's end)
+  size_t blockBytes = 0;   // the block's own size as the heap counts it (TLSF's block_size(): poisoning, rounding)
+  size_t bytes = 0;        // the block right above: its size as the heap counts it (0: the heap's end)
+  void* capAt = nullptr;   // (free) the pointer a carve taking its head returns
+  uint32_t visits = 0;     // blocks the walk looked at
+  uint32_t us = 0;         // the walk's time (the firmware's; 0 on the host)
+};
+using AboveFn = void (*)(const void* block, const void* spacer, Above* out);
+
+// One heap walk's state for an AboveFn: the walk hands step() each block in
+// address order, heap by heap, by the walker's pointer (the alloc's pointer
+// less `head`: light poisoning's 8 B under ESP-IDF 5.5; the host model's
+// 4 B header) and size, in use or free; step() fills `out` and says when to
+// stop. The firmware's walkStep() (app/ListeningStats) is a line over it,
+// run inside the heap's lock (heap_caps_walk()): it compares and copies
+// words, nothing else (no allocation, no line, no heap call, no timing).
+// Portable, so the host tests what the device's walk decides: the block met
+// by its pointer and in use, the block right above it in the same heap (its
+// cap's pointer its walker's + `head`), the free block under it holding the
+// spacer's address (onSpacers), the bound before the block (Lost).
+struct WalkAbove {
+  // `spacer` nullptr: not asked. `bound`: the blocks looked at before it
+  // meets the block (past it: out->bounded, found false); 0: none. `out` is
+  // reset here.
+  WalkAbove(const void* block, const void* spacer, size_t head, uint32_t bound, Above* out);
+  // The walk's next block; false: stop (the rest of the walk is ignored).
+  bool step(intptr_t heapStart, uintptr_t ptr, size_t size, bool used);
+
+  uintptr_t block = 0, spacer = 0;  // walker pointers (the alloc's less head); spacer 0: not asked
+  uintptr_t head = 0;
+  uint32_t bound = 0;
+  intptr_t heap = 0, prevHeap = 0;
+  uintptr_t prevAt = 0;
+  bool prevFree = false, seen = false, done = false;
+  Above* out = nullptr;
+};
+
+// The request whose carve takes the head of a free block of `bytes` (a TLSF
+// block size) from that block's own free list and no more than it holds:
+// its size class's floor less `overhead` (the poisoning's 12 B), the whole
+// of it under 128 B (those lists hold one size each); 0 under 16 B with the
+// poisoning, which no request can take. TLSF rounds a request up to its
+// class's next boundary; the floor is one, so the carve is the floor and it
+// maps to the free block's own list, whose head that block is. Three caps
+// at most close any free block up to 4 MB, leaving 0 B or 12 B
+// (docs/LISTENING-STATS.md 5.14, fix A).
+size_t capRequest(size_t bytes, size_t overhead);
+
+enum class Close : uint8_t {  // (Nothing first: a report's default is all zeros, so .bss)
+  Nothing,    // the block above in use, or the heap's end, or a free block no request can take: nothing to close
+  Closed,     // the free block above closed (caps n >= 1; nothing a request can take is left above)
+  NoSpacers,  // takeSpacers() placed none: the block went where the heap put it, nothing closed
+  NotOnTop,   // not on the spacers' top (a smaller free block took it): nothing closed
+  Margin,     // closing it would leave under keepFree + 1 KB free: left open
+  Missed,     // a cap came back elsewhere (another task's carve first): given back at once, the rest left open
+  NoCap,      // no memory for a cap: the rest left open
+  Lost,       // the walk didn't meet the block (or gave up at its visit bound): nothing closed
+  Left,       // Caps::kMax caps and a free block still above (never under ESP-IDF 5.5's TLSF), or the block
+              // above grew between two caps (another task's block freed into it), or another task's block
+              // took the rest's head between a cap and the next walk (the caps short of T): the caps held
+              // kept, the rest left open
+  Full,       // TopHold already holds kMax blocks: carved, not tracked, nothing closed
+  NoBlock,    // no memory for the block itself (no free block takes it: asked of `largest` first, no carve)
+  Plain,      // taken with close false (the overflow's chunks without the arena): under its spacers,
+              // keepFree alone kept, nothing closed by design
+  Room,       // (`room`) with the hold's caps held no free block took a decoder's blocks: every cap the
+              // hold held given back (this block's and the older blocks', at least one), T open again
+  NoRoom,     // (`room`, `yield`) not even with them given back: the block given back too (no block)
+};
+const char* closeName(Close c);  // "closed", "nothing", ...
+
+struct Caps {
+  static constexpr int kMax = 3;
+  void* p[kMax] = {};
+  uint8_t n = 0;
+};
+
+// What a take did (the firmware's [listen] line).
+struct CloseReport {
+  Close why = Close::Nothing;
+  bool bounded = false;       // (Lost) the walk gave up at its visit bound
+  uint8_t caps = 0;           // the caps held (Room, NoRoom: those this take carved, given back since)
+  uint8_t uncapped = 0;       // (Room, NoRoom) the hold's caps given back, this block's and the older blocks'
+  size_t blockBytes = 0;      // the block as the heap counts it
+  size_t aboveBytes = 0;      // the free block found above it (T; 0: none)
+  size_t usedAbove = 0;       // (Nothing) the block in use above it
+  size_t capBytes = 0;        // the caps' footprints (each the heap's size + 4)
+  const void* want = nullptr; // (Missed) where the cap should have come back
+  const void* got = nullptr;  // ... and where it did
+  uint32_t walks = 0;
+  uint32_t us = 0, usMax = 0;  // the walks' time in all, and the longest one's
+  uint32_t visits = 0;         // the most blocks one walk looked at
+};
+
+struct CloseHooks {
+  AboveFn above = nullptr;
+  void* (*alloc)(size_t) = nullptr;
+  void (*release)(void*) = nullptr;
+  size_t (*freeBytes)() = nullptr;  // nullptr: no margin check
+  size_t keepFree = 0;
+  size_t overhead = 0;              // the heap's bytes a request (12: light poisoning)
+};
+// Close the free block above `block`: walk, then caps of capRequest() each
+// at the address the walk gave (anything else freed at once: Missed; no
+// retry, the same request finds the same list head), a walk after each,
+// until the block above is in use or nothing a request can take is left.
+// A block in use above the last cap is Closed only when the caps'
+// footprints are T's (each the heap's size + 4: they sum to T's + 4 when
+// they took it whole); short of that, another task's carve took the rest's
+// head between the cap and its walk, and the rest above that block is
+// open (Left).
+// The margin (keepFree + 1 KB free once closed) is checked against the
+// first walk's free block; each cap after the first only while the block
+// above is what the caps before it left (its size the first's less their
+// footprints) and the margin holds: a larger one means another task freed a
+// block into it, which the caps would otherwise take whole (Left).
+// `spacer`: the last spacer takeSpacers() placed (given back already: its
+// address compared, never read); nullptr: not checked. The caps go to `out`.
+Close closeAbove(const void* block, const void* spacer, const CloseHooks& h, Caps* out, CloseReport* rep);
+
+// The listening stats' hold: blocks held across passes at the top of the
+// largest free block, each carved under takeSpacers()'s spacers (keepFree
+// and the block's own carve kept free while they are held: free never under
+// keepFree once it is carved), the spacers given back, then the free block
+// left above it closed (closeAbove()) when the block sits on the spacers'
+// top (in a hole it moves nothing main would put there). Given back
+// bottom-up: the newest first (each is carved under the ones before it, the
+// top of the largest free block being right under them), and a block given
+// back while a newer one is held waits for it; each block before its caps,
+// the caps in carve order. So no free block ever opens above a held one. Not
+// for a block held for the session (its caps would be). Loop task only. No
+// hooks stored: the caller passes the same Hooks each call.
+class TopHold {
+public:
+  static constexpr int kMax = 2;  // the ranges' block and the overflow's arena
+  struct Hooks {
+    size_t (*largest)() = nullptr;  // nullptr: no spacers (the block where the heap puts it, nothing closed)
+    size_t (*freeBytes)() = nullptr;
+    void* (*alloc)(size_t) = nullptr;
+    void (*release)(void*) = nullptr;
+    AboveFn above = nullptr;  // nullptr: no walk (nothing closed)
+    size_t keepFree = 0;
+    size_t overhead = 0;
+  };
+  // nullptr: no memory (NoBlock: no free block takes `bytes`, asked of
+  // `largest` first, so no carve fails: the firmware's failed carve is a
+  // "[heap] FAILED" line and a count). `close` false (the overflow's chunks
+  // one by one, no room for its arena): carved as before the caps, under
+  // spacers keeping keepFree alone, nothing closed (Plain), still tracked
+  // while there is room.
+  // `room` (0: none): the bytes a decoder carves at its open, asked when
+  // one may open before the block is given back (the firmware's: the
+  // ranges' block at every take, the arena and a chunk while a track
+  // plays, docs/LISTENING-STATS.md 5.14). The caps keep keepFree + 1 KB
+  // free, not a decoder's blocks: with the block and every cap held, the
+  // largest free block must still take them (`largest` at least the room's
+  // carves, a thirty-second and 1 KB over), or the hold's caps are all
+  // given back, the newest block's first (Room: T open again, as before the
+  // caps), and with `yield` (a block that has a way without itself: the
+  // overflow's arena, its chunks one by one), if that isn't enough either,
+  // the block is given back too: nullptr (NoRoom).
+  void* take(const Hooks& h, size_t bytes, CloseReport* rep, bool close = true, size_t room = 0,
+             bool yield = false);
+  // `p` given back: freed with its caps once every block taken after it is
+  // given back (now, or with the newest's give-back). One not taken here
+  // (or taken while Full) is freed at once; nullptr: nothing.
+  void give(const Hooks& h, void* p);
+  // Every held block's caps given back now, the newest block's first (the
+  // blocks stay held, in order): the overflow's fallback, its chunks carved
+  // as before the caps, with the room the caps held. The caps freed.
+  int uncap(const Hooks& h);
+  int held() const { return n_; }
+
+private:
+  struct Entry {
+    void* block = nullptr;
+    Caps caps;
+    bool given = false;
+  };
+  Entry e_[kMax];
+  uint8_t n_ = 0;
+};
 
 class Join {
 public:
@@ -273,7 +477,7 @@ public:
     uint32_t foldersPerSlice = 250;   // Folders: folders hashed a slice
   };
   // The folders' states up to this many folders (an 80 KB block).
-  static constexpr uint32_t kMaxFolders = 8192;
+  static constexpr uint32_t kMaxFolders = pathhash::Walk::kMaxFolders;
 
   // For the console's D, the tests and the one-off measurements.
   struct Stats {
@@ -318,10 +522,7 @@ public:
 
   // Before begin(); the next begin() uses them.
   void setConfig(const Config& c) { cfg_ = c; }
-  void setPathHash(PathHashFn fn, void* ctx) {
-    hash_ = fn;
-    hashCtx_ = ctx;
-  }
+  void setPathHash(PathHashFn fn, void* ctx) { walk_.setHash(fn, ctx); }
   void setPlacement(const Placement& p) { place_ = p; }
 
   // Starts a join of `table` (opened: Table::open() said Ok) and `index`
@@ -353,7 +554,7 @@ public:
   size_t heldBytes() const { return held_; }
   const Stats& stats() const { return stats_; }
 
-  static constexpr size_t kPathBytes = 512;  // the default hash's path buffer
+  static constexpr size_t kPathBytes = pathhash::Walk::kPathBytes;  // the default hash's path buffer
 
 private:
   struct Run {
@@ -382,8 +583,8 @@ private:
   // `bufEnd`): a slice takes records while it needs at most one.
   uint32_t refillsTo(uint32_t recEnd, uint32_t* bufEnd) const;
   void merge(uint64_t hash, uint16_t row);
-  // A track's path hash: from its folder's state (Folders), else the hook.
-  bool trackHash(uint32_t track, uint64_t* hash);
+  // The Hash phase's visitor: a track's hash into the run being filled.
+  static void fillRun(void* ctx, uint32_t track, uint64_t hash);
 
   // begin()'s blocks: the kept ones (the maps), the transient ones (the
   // runs' table, the runs, the buffer, the folders' states). False: one
@@ -392,7 +593,7 @@ private:
   bool takeTransient(uint32_t n);
   // The folders' states in `block` (folderBytes() of it); none wanted: true.
   bool takeFolders(void* block);
-  size_t folderBytes() const { return static_cast<size_t>(folderCount_) * (sizeof(uint64_t) + sizeof(uint16_t)); }
+  size_t folderBytes() const { return pathhash::Walk::bytesFor(walk_.folders()); }
   // Under the placement (setPlacement()): every block where the heap puts
   // it unless that is the largest free block, the rest at its top.
   bool takePlaced(uint32_t n, uint32_t rows);
@@ -406,8 +607,6 @@ private:
 
   AllocFn alloc_;
   FreeFn free_;
-  PathHashFn hash_;
-  void* hashCtx_ = nullptr;
   Placement place_;
   Config cfg_;
 
@@ -423,25 +622,21 @@ private:
 
   Run* runs_ = nullptr;
   uint32_t runCount_ = 0;
-  uint32_t nextTrack_ = 0;  // Hash: the next track
   uint32_t fillRun_ = 0;    // Hash: the run being filled
   uint32_t sortRun_ = 0;    // Sort: the next run
   uint8_t* buf_ = nullptr;  // the stream's buffer
   uint32_t bufBytes_ = 0;
-  // Folders: each folder's path hash so far and its path's length
-  // (kNoPath: it has none: deeper than LibraryIndex::folderPath() goes, or
-  // longer than kPathBytes), in one block; nullptr: the hook's hash.
-  static constexpr uint16_t kNoPath = 0xFFFF;
-  uint64_t* folderHash_ = nullptr;
-  uint16_t* folderLen_ = nullptr;
-  uint32_t folderCount_ = 0;
-  uint32_t nextFolder_ = 0;
+  // Folders and Hash, and the Paths' confirms: each track's path hash; the
+  // folders' states wanted and their block (folderBytes() of it, taken
+  // here), and the hook (setPathHash()). It keeps nothing the join keeps
+  // too: the join's object is the size it was before the walk (it is
+  // Auto DJ's, in PSRAM from setup).
+  pathhash::Walk walk_;
   cardcontract::Stream stream_;
   uint32_t streamEnd_ = 0;  // the section's end
   uint32_t bufEnd_ = 0;     // the end of the stream's buffered bytes (refillsTo())
   uint32_t rec_ = 0;        // the next record of the section
   uint64_t prevHash_ = 0;   // Paths: the last entry's hash
-  char path_[kPathBytes] = {};
 };
 
 }  // namespace autodj
