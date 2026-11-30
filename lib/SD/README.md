@@ -85,10 +85,10 @@ section 7.2.1):
   spec's figures, at the start (else `CRC16()` stays), and
   test_sd_crc16 compiles `sd_diskio_crc.c` in and holds the wrapping to
   it, the ROM's published loop standing in for the ROM.
-- **The gain:** a block from PSRAM in 53.6 µs for 62.8, MEASURED. With
-  the two bytes a step (51.4 µs) writes and reads were 3 % faster in
-  32 KB pieces, MEASURED; with the ROM's routine a little less,
-  ESTIMATED.
+- **The gain:** a block from PSRAM in 53.6 µs for 62.8, and writes and
+  reads about 3 % faster in 32 KB pieces: 1.50 MB/s for 1.45, read back
+  1.33-1.37 for 1.29-1.32 (MEASURED on the Core2, 2026-11-30, the two
+  in one boot). The two bytes a step (51.4 µs) had gained the same.
 - **What is unchanged:** `CRC16()` stays for the bench's A/B (`gxc0`
   puts the driver back on it until a restart), and `CRC7()` for the
   commands; `sd_diskio_crc.c` itself is untouched.

@@ -102,10 +102,10 @@ project's owner, who decides.
   - MEASURED: the radio sent 22.6 Mbit/s at 54 Mbps. The card takes
     1.53 MB/s in 32 KB pieces (1.02 in today's 4 KB pieces) and gives
     1.36-1.39 MB/s back, with the driver's CRC16 two bytes a step, as
-    it was when measured (1.47 and 1.31-1.34 with the stock one before;
-    the ROM's routine, the driver's since 2026-11-30, is 2 µs a block
-    behind the two bytes: under 1 % less, ESTIMATED). 20 MHz is its
-    clock's ceiling.
+    it was when measured (1.47 and 1.31-1.34 with the stock one before).
+    With the ROM's routine, the driver's since 2026-11-30: 1.50 MB/s and
+    1.33-1.37 back that day, beside the stock one's 1.45 and 1.29-1.32
+    in the same boot. 20 MHz is its clock's ceiling.
   - ESTIMATED: the sender's card reads set the pace, at about 1.35 MB/s
     end to end, so a 5 MB MP3 takes about 4 s.
 - **Open:**
@@ -702,11 +702,34 @@ bench writes them. All gave the same CRCs.
 | Read back (32 KB, `f_expand`; raw) | 1.32; 1.35 | 1.36; 1.39 |
 
 Writes and reads both gain about 3 %, and the CRC16's share of a 32 KB
-write fell from 19 % to 16 %. (So with the two bytes a step. The sweep
-hasn't been run again with the ROM's routine: it is 2.2 µs a block
-behind them, of the 335 µs a block takes at 1.53 MB/s, so about
-1.52 MB/s, ESTIMATED. `gxc1` now puts the driver on the ROM's routine
-and `gxc0` on the stock one, so the same A/B measures it.) Why not more:
+write fell from 19 % to 16 %.
+
+**With the ROM's routine (MEASURED, 2026-11-30):** the same card and
+Core2, this work merged with main as of that day; `gx` with the driver
+on the ROM's routine, then `gxc0` and `gx` again, in one boot:
+
+| Setting | Stock CRC16 (MB/s) | The ROM's routine (MB/s) |
+|---|---|---|
+| 4 KB pieces | 0.98 | 1.01 |
+| 16 KB pieces | 1.35 | 1.39 |
+| 32 KB pieces (plain, `f_expand`, a sync every MB, no ACMD23) | 1.45-1.47 | 1.49-1.50 |
+| 32 KB raw CMD25s | 1.46 | 1.52 |
+| Read back (32 KB, `f_expand`; raw) | 1.29; 1.32 | 1.33; 1.37 |
+
+About 3 % again, writes and reads, and the CRC16's share of a 32 KB
+write 16-17 % for the stock one's 20 %. No CRC error and no retry in
+the eighteen runs, every block read back as written; the boot's walk
+before them read the card's 2,554 folders through the ROM's routine,
+and an MP3 decoded for a minute after them with its ring full (1,439 ms
+at each of six readings) and no underrun. Both columns are a little
+under 2026-10-20's, the stock one's with them: the card and the
+firmware around the driver are six weeks on. `gxc` that day, a block
+streamed from PSRAM: 65.2 µs for the stock routine, 53.9 for the ROM's,
+53.8 for the two bytes a step with their tables in the run's 1 KB of
+RAM, 57.7 with them in flash (from internal RAM as in the table above:
+43.8, 35.1, 32.9, 36.1).
+
+Why not more:
 
 1. **About 18 µs of each block's CRC time is PSRAM**, the same for every
    variant: the block's 16 cache lines coming in. Whatever reads the
@@ -724,7 +747,9 @@ and `gxc0` on the stock one, so the same A/B measures it.) Why not more:
    brought up to date: internal RAM's floors had been measured since
    (OPUS.md's G5; about 6 KB to spare on 2026-11-17), nothing in the
    firmware writes in 32 KB pieces yet, and the ROM's routine keeps four
-   fifths of the gain (9.2 of the 11.4 µs a block) for none of the RAM.
+   fifths of the gain a block by 2026-10-20's figures (9.2 of the
+   11.4 µs), and all of it in the sweep run with it (above), for none
+   of the RAM.
    With it this work costs 96 B of static internal RAM, not 1,128.
    `gxc` still times the two bytes a step, their tables in 1 KB of
    internal RAM taken for the run and in flash, so the comparison can
@@ -810,8 +835,8 @@ made.
    (section 8, item 1).
 3. **The CRC16 inside the wire's time** (section 7.2.1): the driver's
    own FIFO loop, working out each 64 bytes' CRC while they go out,
-   measured with `gx`. A faster CRC alone is done: about 3 % with the
-   two bytes a step, a little less with the ROM's routine the driver has.
+   measured with `gx`. A faster CRC alone is done: about 3 %, with the
+   two bytes a step and with the ROM's routine the driver has.
 4. **The build, in order:**
    1. the swap boot: in, out, the flag, no Bluetooth, ESP-NOW up;
    2. the protocol in `lib/core`, host-tested with two players on a
