@@ -21,9 +21,9 @@
 //
 // Here, apart from the chip: that wrapping, with the routine handed in (the
 // ROM's on the device, a copy of its published loop in test_sd_crc16), and
-// the check the driver makes of the routine once, before it trusts a card's
-// blocks to it: the spec's two figures. A routine that fails it isn't used:
-// the driver keeps CRC16().
+// the check the driver makes of the routine at a card's first block, before
+// it trusts the blocks to it: the spec's two figures. A routine that fails
+// it isn't used: the driver keeps CRC16().
 namespace sdcrc {
 
 // esp_rom_crc16_be()'s shape.

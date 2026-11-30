@@ -29,8 +29,9 @@
 // - The data blocks' CRC16 by the chip's ROM routine (esp_rom_crc16_be(),
 //   through lib/core SdCrc16.h: the same result), not CRC16(): 19 % of a
 //   32 KB write before (docs/SWAP-MODE.md section 7.2). The ROM's is used
-//   once it has given the SD spec's figures; CRC16() stays for a ROM that
-//   doesn't and for the bench's A/B (gxc0), and CRC7() for the commands.
+//   once it has given the SD spec's figures, asked at the card's first
+//   block; CRC16() stays for a ROM that doesn't and for the bench's A/B
+//   (gxc0), and CRC7() for the commands.
 
 // Disable the automatic pin remapping of the API calls in this file
 #define ARDUINO_CORE_BUILD
@@ -116,8 +117,20 @@ static constexpr char kSendCidSpi = 10;
 static unsigned short crcRom(const char *data, int length) {
   return sdcrc::crc16(esp_rom_crc16_be, (const uint8_t *)data, (size_t)length);
 }
-static const bool s_romAgrees = sdcrc::agrees(esp_rom_crc16_be);
-static unsigned short (*s_crc16)(const char *, int) = s_romAgrees ? crcRom : CRC16;
+// The routine in use. It starts as crcFirst(): the first block's CRC asks
+// the ROM's routine for the spec's figures (sdcard_set_crc16()), which
+// leaves s_crc16 on the answer, and gives the block's CRC by it. constinit:
+// the pointer's first value is the linker's, not a constructor's, so there
+// is a routine to call whatever order the program's static objects are
+// built in. (At first this file's own start-up code chose the routine, and
+// the pointer was null until that code ran: a card read from another
+// file's constructor would have called it.)
+static unsigned short crcFirst(const char *data, int length);
+static constinit unsigned short (*s_crc16)(const char *, int) = crcFirst;
+static unsigned short crcFirst(const char *data, int length) {
+  sdcard_set_crc16(true);
+  return s_crc16(data, length);
+}
 
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_ERROR
 const char *fferr2str[] = {
@@ -1016,11 +1029,15 @@ void sdcard_set_pre_erase(bool on) {
   s_preErase = on;
 }
 
+// (The ROM's figures asked each time it is wanted: 521 bytes through it.)
 void sdcard_set_crc16(bool rom) {
-  s_crc16 = rom && s_romAgrees ? crcRom : CRC16;
+  s_crc16 = rom && sdcrc::agrees(esp_rom_crc16_be) ? crcRom : CRC16;
 }
 
 bool sdcard_crc16_rom(void) {
+  if (s_crc16 == crcFirst) {
+    sdcard_set_crc16(true);  // asked before the card's first block: chosen now
+  }
   return s_crc16 == crcRom;
 }
 

@@ -964,11 +964,11 @@ void TagConsole::crcBench(uint32_t n) {
   using namespace crcbench;
   if (n <= 1) {
     sdcard_set_crc16(n == 1);
-    // (A ROM that didn't give the SD spec's figures at the start is never
-    // the driver's, whatever is asked: lib/SD's sd_bench.h.)
+    // (A ROM that doesn't give the SD spec's figures, asked again here, is
+    // never the driver's, whatever is asked: lib/SD's sd_bench.h.)
     Serial.printf("[xbench] gxc%lu: the data blocks' CRC16 is now %s, until a restart\n", (unsigned long)n,
                   sdcard_crc16_rom() ? "the ROM's routine (the default)"
-                  : n                ? "the stock one still: the ROM's routine failed its check at the start"
+                  : n                ? "the stock one still: the ROM's routine failed its check"
                                      : "the stock one (the driver's at first)");
     return;
   }
