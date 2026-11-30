@@ -510,13 +510,32 @@ pages do:
   clock, say so and open nothing. The stats are counted from the play log
   on the card ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md)).
   The magnifier at the left of the three lists (or the last key of the
-  **A - Z** button's grid) opens **Search**: a grid of A-Z, a space and
-  delete. The letters find the artists, albums and songs by the starts of
-  their words ("lan cho" finds The Lantern Choir; accents don't matter),
-  and a letter that would find nothing is faint, so a search never comes
-  up empty. The pill at the top right says how many were found: tap it
-  for the list (artists, then albums, then songs, the part found in
-  colour; its "‹" goes back to the keys). Hold delete to clear the search.
+  **A - Z** button's grid) opens **Search**. The letters find the
+  artists, albums and songs by the starts of their words ("lan cho" finds
+  The Lantern Choir; accents don't matter), and a key that would find
+  nothing is faint (on Smart, left out), so a search never comes up
+  empty. The pill at the top right says how many were found: tap it for
+  the list (artists, then albums, then songs, the part found in colour;
+  its "‹" goes back to the keys). Hold delete to clear the search.
+  **Output > Search keys** picks the keys:
+  - **Letters** (the default): a grid of A-Z, a space and delete.
+  - **Phone**: a phone's keypad, 2 ABC to 9 WXYZ; tap each letter's key
+    once (G L A is 4 5 2), and the field shows the letters the best match
+    spells. The best match is above the keys; **Clear** empties the field.
+  - **Smart**: only the keys that still find something (the letters, then
+    the space and delete once something is typed), as large as their
+    number allows; the rows they leave show the first results.
+  - **QWERTY**: touch a key, slide to the one you want (it shows large
+    above your finger), lift to type it. The best match is on the line
+    above the keys. With no touch calibration saved (the touch check's
+    "Touch is accurate" saves none), the keys on the right may read as
+    the one beside them: calibrate in **Output > Touch calibration** and
+    tap **Save**, even where it says there's no need.
+
+  A result above the keys (on QWERTY, the line) opens its artist or
+  album; a song opens the list with its Play, Play next and + Queue
+  showing. A long press there does the same: unlike the list's rows,
+  these offer nothing without opening.
 - **Queue**: the queue, opened on the playing track, with what's left in
   the header ("4 of 16 · 12 up next · 49 min": lengths are learned as
   tracks play, "49+ min" until they all are). Tap a track for Play now /
@@ -559,10 +578,12 @@ pages do:
   Core2": below), **Language** (English, Deutsch, Español, Français,
   Italiano, 日本語, Polski, Português, Русский or 中文, each in its own
   name; a tap changes every text at once and is remembered (the
-  Library's search's own words are English for now:
-  [docs/I18N.md](docs/I18N.md#still-to-do-in-phase-3)); the nine
-  other than English are machine translations, as a toast says when one
-  is picked), **Library** (how many tracks, where their names come
+  Library's search's own words and the Search keys setting's are English
+  for now: [docs/I18N.md](docs/I18N.md#still-to-do-in-phase-3)); the
+  nine other than English are machine translations, as a toast says when
+  one is picked), **Search keys** (Letters, Phone, Smart or QWERTY: the
+  Library's search above; a tap takes the next, and a search left open
+  closes), **Library** (how many tracks, where their names come
   from, and **Rescan** to read the tags again, asked first), and **About**
   (battery, storage, library, headphones, CPU speed and Bluetooth power,
   memory, **Device info**, version, the licence and where the source is,
@@ -858,7 +879,7 @@ The serial console (115200 baud) is there for scripted testing:
 | `s` / `l` | stats / list the queue | `t<bpm>` | tempo prior for the dance (`t` clears) |
 | `f` | forget the paired headphones and restart | `y<ms>` | dance latency offset (not saved) |
 | `z` | silent test mode: speaker at volume 0, Bluetooth doesn't take over (until restart) | `k<n>` | freeze the dance pose, 0-15 (`k` unfreezes) |
-| `d` / `v` | the Dance tab (again: back) / per-beat log | `ui` (`ui0`-`ui4`, `uib`) | the UI's navigation state: each tab's stack, scroll positions, frames, bus holds, the loop's stack; `ui<n>` taps tab n, `uib` goes back; a scripted finger for tests: `uit<x>,<y>` tap, `uih<x>,<y>` long press, `uis<x0>,<y0>,<x1>,<y1>,<ms>` swipe (a fling when fast), `uid...` drag (one that goes nowhere is a hold of that length), `uip<x>,<ms>` a press on the button strip (y >= 240 is the strip in all of them); `uiv` how a moving list's frames go (the panel's scan as timed, the list's reserved memory; `uiv0` / `uiv1` take them off the scan and back, to compare by eye; `uiv!` times the panel again), `uif<ms>` the frame clock's period; `uiB` times the list shown (a row, the band, a move), `uiBv` checks the sprites' fast text against M5GFX's pixel for pixel, `uiBf0` / `uiBf1` turns that text off and on; `uil<n>` the Library shows a made-up library of n tracks (look only, to see the lists at scale), `uil0` the card's again; `uiS` the listening stats' pages as the UI reads them (the state and its counting days, the held condition, the phase, the snapshot served, then the page shown: Artists' first row, the hub's rows, a shelf's window, tray and rows, Last 7 days' look), a dark screen left dark; `uiSh`, `uiSw`, `uiS<shelf>[w]` open the hub, Last 7 days or a shelf over the hub, as their rows' taps do (shelf 0 Most played at window w: 0 the last 7 days, 1 the last 30, 2 All time, else the snapshot's; 1 New finds, 2 Old favourites, 3 Not played yet, 4 Recently played; with no clock `uiSw` shows Week shut on "Needs dates", which no tap reaches): they wake the screen and print the push's ms, and are refused while the hub can't be reached (the stats off, the library updating, `uil<n>`'s library); `uiSx1`-`uiSx9` a made-up stats view, to see the pages in each state (1 a full card, 2 nothing played, 3 no clock, 4 day 5 of counting, 5 folding, 6 no card, 7 waiting, 8 no room, 9 unread; RAM only, nothing ranked or read from the card): the pages ask nothing, and Play, the queue's adds, Auto DJ, Shuffle all and Try again are refused with a toast (the tray still works); `uiSx0` the card's own again, a bare `uiSx` the list; 1-9 are refused under `uil<n>`, and 1, 3 and 4 (their snapshot borrows the Dance tab's block) while the Dance tab is up ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md) 9.3); `uiQ` the Library's search (its state: the query, what it found, the keys live, the last work's time, its memory; no wake), `uiQk<keys>` its keys pressed as taps press them (a-z, `_` the space, `<` delete; each key's work done at once and logged), `uiQr` its results, `uiQ-` the query cleared, `uiQb<query>` the time each prefix's last key takes (5 runs each; no prefix begun once it has held the loop 2 s, counted from the command, the prefix under way and the old query typed back on top); each but `uiQ` first gives back a boost a moving list kept, so its work runs below the decoder; `uiM` the Albums list's mood filter ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md) 9.3: what is set, the albums it holds, the last pass's time, the editor), `uiMa<hex>` set it (bare hex, as `gm<hex>`: `uiMa127`; each pass logs its us), `uiMa0` clear it, `uiMe` open the editor (over Output > Auto DJ, Auto DJ's, as its Smart filters row's tap; its taps then the scripted finger's; while the library updates both say so and do nothing); `uic` the coach cards, `uiL` the languages (`uiL<tag>` uses one, `uiL-` forgets it and the tips, `uiP` the first start's picker), `uiT` decode the covers again (timings), `uiV` the volume HUD, `uiF<c/s/p/r/l/n/f/t/g/u/w>` show a faked Bluetooth (connecting, searching, pairing, resting, lost), no-card, exFAT-card, NTFS-card, GPT-card, can't-read-the-card or waiting-for-the-headphones state for screenshots, `uiF0` the real one; `uk1` the scripted finger on a skewed panel (the measured one's x), `uk2` the same with up to 4 px of jitter, `uk0` off: the touch check and the calibration run end to end without a hand |
+| `d` / `v` | the Dance tab (again: back) / per-beat log | `ui` (`ui0`-`ui4`, `uib`) | the UI's navigation state: each tab's stack, scroll positions, frames, bus holds, the loop's stack; `ui<n>` taps tab n, `uib` goes back; a scripted finger for tests: `uit<x>,<y>` tap, `uih<x>,<y>` long press, `uis<x0>,<y0>,<x1>,<y1>,<ms>` swipe (a fling when fast), `uid...` drag (one that goes nowhere is a hold of that length), `uip<x>,<ms>` a press on the button strip (y >= 240 is the strip in all of them); `uiv` how a moving list's frames go (the panel's scan as timed, the list's reserved memory; `uiv0` / `uiv1` take them off the scan and back, to compare by eye; `uiv!` times the panel again), `uif<ms>` the frame clock's period; `uiB` times the list shown (a row, the band, a move), `uiBv` checks the sprites' fast text against M5GFX's pixel for pixel, `uiBf0` / `uiBf1` turns that text off and on; `uil<n>` the Library shows a made-up library of n tracks (look only, to see the lists at scale), `uil0` the card's again; `uiS` the listening stats' pages as the UI reads them (the state and its counting days, the held condition, the phase, the snapshot served, then the page shown: Artists' first row, the hub's rows, a shelf's window, tray and rows, Last 7 days' look), a dark screen left dark; `uiSh`, `uiSw`, `uiS<shelf>[w]` open the hub, Last 7 days or a shelf over the hub, as their rows' taps do (shelf 0 Most played at window w: 0 the last 7 days, 1 the last 30, 2 All time, else the snapshot's; 1 New finds, 2 Old favourites, 3 Not played yet, 4 Recently played; with no clock `uiSw` shows Week shut on "Needs dates", which no tap reaches): they wake the screen and print the push's ms, and are refused while the hub can't be reached (the stats off, the library updating, `uil<n>`'s library); `uiSx1`-`uiSx9` a made-up stats view, to see the pages in each state (1 a full card, 2 nothing played, 3 no clock, 4 day 5 of counting, 5 folding, 6 no card, 7 waiting, 8 no room, 9 unread; RAM only, nothing ranked or read from the card): the pages ask nothing, and Play, the queue's adds, Auto DJ, Shuffle all and Try again are refused with a toast (the tray still works); `uiSx0` the card's own again, a bare `uiSx` the list; 1-9 are refused under `uil<n>`, and 1, 3 and 4 (their snapshot borrows the Dance tab's block) while the Dance tab is up ([docs/LISTENING-STATS.md](docs/LISTENING-STATS.md) 9.3); `uiQ` the Library's search (its state: the query, what it found, the keys live, the last work's time, its memory, the search keys and, on the phone's keys, what the query spells; no wake), `uiQk<keys>` its keys pressed as taps press them (a-z, `_` the space, `<` delete; on the phone's keys a letter presses its key, and 2-9 too; each key's work done at once and logged), `uiQr` its results, `uiQ-` the query cleared, `uiQb<query>` the time each prefix's last key takes (5 runs each; no prefix begun once it has held the loop 2 s, counted from the command, the prefix under way and the old query typed back on top; on the phone's keys a letter is its key's digit); each of `uiQk`, `uiQr`, `uiQ-` and `uiQb` first gives back a boost a moving list kept, so its work runs below the decoder; `uiQm<n>` the search keys (Output > Search keys, saved: 0 Letters, 1 Phone, 2 Smart, 3 QWERTY; an open search closes), `uiQm` says which; `uiM` the Albums list's mood filter ([docs/MOOD-FILTERS.md](docs/MOOD-FILTERS.md) 9.3: what is set, the albums it holds, the last pass's time, the editor), `uiMa<hex>` set it (bare hex, as `gm<hex>`: `uiMa127`; each pass logs its us), `uiMa0` clear it, `uiMe` open the editor (over Output > Auto DJ, Auto DJ's, as its Smart filters row's tap; its taps then the scripted finger's; while the library updates both say so and do nothing); `uic` the coach cards, `uiL` the languages (`uiL<tag>` uses one, `uiL-` forgets it and the tips, `uiP` the first start's picker), `uiT` decode the covers again (timings), `uiV` the volume HUD, `uiF<c/s/p/r/l/n/f/t/g/u/w>` show a faked Bluetooth (connecting, searching, pairing, resting, lost), no-card, exFAT-card, NTFS-card, GPT-card, can't-read-the-card or waiting-for-the-headphones state for screenshots, `uiF0` the real one; `uk1` the scripted finger on a skewed panel (the measured one's x), `uk2` the same with up to 4 px of jitter, `uk0` off: the touch check and the calibration run end to end without a hand |
 | `m` | next dancer: crab (default) / stick figure | | |
 | `x` / `X` | screenshot of the dancer / whole screen (base64 RGB565) | `q...` | the queue: `q` status, `qa` play everything, `qb` the built-in tracks, `ql` list albums, `qp<n>` / `qn<n>` / `q+<n>` album n: play / play next / add, `qr<n>` remove entry n, `qc` clear up next, `qx` clear, `qu` undo, `qs<sec>` start the current entry that far in, as a resume point would (`qs0` none), `qS` shuffle on/off (`qS0` / `qS1`), `qR` repeat off / all / one in turn (`qR0`-`qR2`) |
 | `L` | the partition table as flashed, the running app slot and the next, NVS use (the boot log has a `[flash]` line too) | `P...` | power measurement ([ARCHITECTURE.md](docs/ARCHITECTURE.md#power-measurement)): `P` a line (5 s of the power chip's readings: USB in, battery, the state), `Pl` one every 5 s, `Pw` to `/.player/power.csv`, `Pm<name>` a marker, `Pq1` the coulomb counter; A/B knobs (`P?`): backlight, screen off (and Touch when off, a finger's landing on it), CPU clock, Bluetooth TX power, 5 V boost, LED, IMU, speaker amp, loop delay, the dance tracker, the background reconnect; `Pz` plays an hour of silence |
@@ -968,8 +989,12 @@ lib/core/             Portable logic, framework-agnostic (also compiled for nati
                       its words, folded as the sort folds), the keys left
                       live, the results' order; one PSRAM block, its work
                       a slice at a time
-  SearchLayout        The search's keys and their hits, its header, and the
-                      Library root's header that leads there
+  SearchLayout        The search's keys and their hits (the letter grid,
+                      the phone's keys, the smart keys, QWERTY's slide and
+                      bubble), its header, and the Library root's header
+                      that leads there
+  SearchBoards        The search keys' boards (Output > Search keys): their
+                      numbers, words and names
   ThumbCache, ThumbScaler, JpegInfo
                       Album covers as thumbnails: the PSRAM LRU and what's
                       asked (only what a list at rest still shows), the
@@ -1184,7 +1209,8 @@ src/                  Core2 firmware
                       LibraryPage, its own lists and the search's results,
                       and StatsPage, the listening stats' hub, shelves and
                       Last 7 days, both over LibraryTabPage, and
-                      SearchPage, the search's letter grid; Queue, Dance;
+                      SearchPage, the search's keys: the letter grid, the
+                      phone's, the smart keys or QWERTY; Queue, Dance;
                       the Output tab's six, an object each: OutputPage its
                       root, PairPage, AutoDjPage, LanguagePage, AboutPage
                       with DeviceInfoPage, over OutputTabPage and
