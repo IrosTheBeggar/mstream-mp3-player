@@ -3678,7 +3678,7 @@ void test_auto_dj_s_cue_only_at_a_finished_queue() {
 // Auto DJ starts a new session whenever the queue is a new one: every
 // entry point the firmware has for a Play or a Clear bumps
 // QueueModel::playEpoch(), so no call site is hooked. From the code
-// (src/): the Library's Play (LibraryPage.cpp: a tapped track, a
+// (src/): the Library's Play (LibraryTabPage.cpp: a tapped track, a
 // container's Play, "Play all N"), Shuffle all (Ui.cpp), the Queue's Clear
 // (QueuePage.cpp), the Undo toast (Ui.cpp), the console's qa, qb, qp, qx
 // and qu (main.cpp), the power lab's silence (PowerLab.cpp); later Auto DJ's

@@ -710,7 +710,7 @@ uint32_t recentListRow(const Snapshot& s, uint32_t snapRow) {
 }
 
 // ---------------------------------------------------------------------------
-// A shelf as LibraryPage draws, touches and acts on it
+// A shelf as ui's StatsPage draws, touches and acts on it
 // ---------------------------------------------------------------------------
 const char* shelfRowName(ShelfRow k) {
   switch (k) {

@@ -66,7 +66,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         ui/HotMem), Overlays, pages,                          |
               |         Fonts (VLW DejaVu + CJK store), Icons, Gfx, Thumbs,   |
               |         EmptyState, FilterSheet (the mood filters' editor)    |
-              |         LibraryStats (the Library's listening stats pages)    |
+              |         StatsPage (the Library tab's listening stats pages)   |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
@@ -2494,7 +2494,7 @@ strings.
     already played folder by folder.
   - **Sort names** (`textfold::sortName()`): the Artists and Albums lists,
     an artist's albums, their A-Z rail buckets and jump grid
-    (`LibraryPage::railName()`) and an artist row's initial go by the name
+    (`LibraryTabPage::railName()`) and an artist row's initial go by the name
     past one leading article: mStream's list (its `orderName`), the, el,
     la, los, las, le, les, not "A"/"An". "The Lantern Choir" is under L, its
     name shown whole; names that sort alike go by their whole names
@@ -3298,7 +3298,10 @@ strings.
   merged, not yet on a device, its runs 3b-1 to 3b-9 owed) puts the
   pages on the screen: the Artists root's entry row, the hub, the five
   shelves and Last 7 days, all `LibraryPage`'s (`src/ui/LibraryStats.cpp`;
-  PageKinds `StatsHub`, `StatsShelf`, `StatsWeek`), their looks and words
+  PageKinds `StatsHub`, `StatsShelf`, `StatsWeek`; since 2026-11-29 the
+  three kinds are a page object of their own, `StatsPage`,
+  `src/ui/StatsPage.cpp`, and the entry row alone is `LibraryPage`'s: the
+  UI section's "The pages' objects"), their looks and words
   lib/core's (`statsview`, `statstext`; test_ui_stats). The `Ui` keeps
   the **held condition**, `statsview::onStatsPages(nav, dark, suspended,
   synthetic)`: the Library tab shown with a stats page in its stack (an
@@ -3336,8 +3339,9 @@ strings.
   held condition, the card-out mark and the made-up view (RAM only), sit
   in its padding. `LibraryPage` stays 836 B (the entry row's latch, the
   minute, the drawn shape and texts and the counting days held are in its
-  holes; gdb), and `ListView` 432 B and `ListLayout` 12 B (each a
-  `static_assert`).
+  holes; gdb; 608 B, and `StatsPage` 68 B with those four, since the
+  stats' pages are their own object), and `ListView` 432 B and
+  `ListLayout` 12 B (each a `static_assert`).
   `.iram0.text`, `.dram0.data` and `.dram0.bss` are main's (`StatsLists`
   44 B); flash grows by 35,888 B of `.flash.text` and 26,376 B of
   `.flash.rodata` over main 37ed055, the strings and their nine
@@ -3911,8 +3915,26 @@ Queue, Dance and Output (with its Pair and About pages).
   `LanguagePage.cpp`, `AboutPage.cpp`). What they share is `OutputTabPage`
   (the header and its touch, the list's, the way in and out, the console's
   line) and `ui/OutputParts.h`'s pieces (the radio, the spinner and its
-  step pushed alone, the signal bars). The Library's eight kinds and its
-  listening stats' pages are still one `LibraryPage`. **`ui::Ui`'s size
+  step pushed alone, the signal bars). The Library tab's pages are two
+  objects since 2026-11-29 (one `LibraryPage` served its eight kinds until
+  then, the stats' three through 25 tests of its kind): `LibraryPage`, the
+  Library's own lists (the root's three segments, an artist, an album, all
+  an artist's tracks, a folder; the Albums list's mood filter; the Artists
+  root's first row, the way in to the stats), and `StatsPage`, the
+  listening stats' hub, shelves and Last 7 days (`src/ui/StatsPage.cpp`,
+  `LibraryStats.cpp` until then). What they share is `LibraryTabPage`
+  (`src/ui/LibraryTabPage.cpp`: the place shown and the way in, what plays
+  and its mark in the rows, a cover arriving, the rail's names, a row's and
+  a container's Play, Play next and + Queue with their toasts, a held
+  row's sheet, "Auto DJ from here"), `ui/LibraryParts.h`'s pieces (the
+  three actions' names, the stats rows' recipe and bars, an album's row)
+  and the tab's header texts (`LibraryTexts`, in the `Ui`: one of the two
+  pages shows at a time, and each writes a text anew before the draw that
+  reads it). A page says what its rows are, which holds what plays and
+  what a row's action does (`rowAt()`, `playingRow()`, `onRowAction()`).
+  The code moved function by function (a script: every line of the two old
+  files carried once, or one of the 25 tests dropped), and an album's row,
+  which both draw, is one inline piece. **`ui::Ui`'s size
   is the owner's call, byte for byte** (a `static_assert`,
   `src/ui/Ui.cpp`): 9,416 B until then (S3b's "Byte-exact", 2026-11-22: its
   new bytes in padding holes), and for the untangling one TLSF block up
@@ -3923,6 +3945,11 @@ Queue, Dance and Output (with its Pair and About pages).
   objects made it **9,520 B** (+104: each of the five new ones has its own
   20 B of bases and touch state). IRAM, `.data` and `.bss` are main's to
   the byte; the image is 3.9 KB larger (six vtables, the console's `uiO`).
+  The stats' pages as their own object made it **9,584 B** (+64:
+  `StatsPage` is 68 B, the 60 that a page of the Library tab is and 6 of
+  state; `LibraryPage` went from 836 B to 608, and its header texts are
+  the tab's now, `LibraryTexts`' 224 B); IRAM, `.data` and `.bss` again
+  main's, the image 2.3 KB larger.
   CHECKED on the owner's Core2 the same day: the code before (with `uiO`
   alone added to it) and after, the same scripted session on each (silent
   test mode; every page opened from the console and moved three rows a
@@ -5589,7 +5616,7 @@ Queue, Dance and Output (with its Pair and About pages).
   looked at. **When one arrives it is painted where it shows**: Now
   Playing's cover; on a list, into each row sprite that holds the album,
   and where the row is on screen its 40 x 40 is pushed alone
-  (`LibraryPage::thumbReady()`, `ListView::patchRow()`). Before, the row was
+  (`LibraryTabPage::thumbReady()`, `ListView::patchRow()`). Before, the row was
   rendered and pushed whole, and the rows kept beside the band were
   forgotten at every arrival (they held the placeholder), to be rendered
   again: by the first frame of a swipe that came before they were. On the

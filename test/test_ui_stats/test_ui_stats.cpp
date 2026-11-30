@@ -70,7 +70,7 @@
 //   and the stat value's segments in English, Polish, Japanese and Chinese
 //   (numbers apart from words), with their width.
 // The texts' widths in every language are test_ui_library's (S6).
-// And the hub as ui's LibraryPage draws and touches it (S3b's S9):
+// And the hub as ui's StatsPage draws and touches it (S3b's S9):
 // - each row kind's touch (pressable, inert, held: ListView::Source's
 //   hooks, a table), the rows' titles, a shelf's title;
 // - the header's lifetime line by state (none while folding or with
@@ -2600,7 +2600,7 @@ void test_the_week_texts() {
   TEST_ASSERT_FALSE(st::fitsBeside(304 - 16 - 8 - 60 + 1, 60));
 }
 
-// Last 7 days as ui's LibraryPage draws it (S3b's S11): each look through
+// Last 7 days as ui's StatsPage draws it (S3b's S11): each look through
 // the body hook or as the empty state (Try again's button with Retry, the
 // card back among it, never with the card out), the band covered whole by
 // one or the other; its header's days (the snapshot's, while its figures
@@ -3464,7 +3464,7 @@ void test_the_entry_row_at_the_fold_s_end() {
 }
 
 // ---------------------------------------------------------------------------
-// A shelf as ui's LibraryPage draws, touches and acts on it (S3b's S10)
+// A shelf as ui's StatsPage draws, touches and acts on it (S3b's S10)
 // ---------------------------------------------------------------------------
 namespace {
 

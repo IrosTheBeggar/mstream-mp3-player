@@ -398,12 +398,282 @@ private:
 // enter(); no memory for its albums: the filter reverts, and a toast says
 // so (none, when the old one's albums can't be held either).
 //
-// The listening stats (docs/LISTENING-STATS.md 7.1-7.7; LibraryStats.cpp,
-// the stats half): the Artists root's first row, the way in (7.3: the
-// fixed bars, "Listening stats" and the lifetime line, "74 h 10 min since 1
-// Sep"; decided at enter(), so the artists never move under it), and the
-// stats pages, PageKinds StatsHub, StatsShelf and StatsWeek, all this
-// page's. The hub (7.4): six rows (Last 7 days, Most played, New finds, Old
+// The listening stats' way in (docs/LISTENING-STATS.md 7.3): the Artists
+// root's first row (the fixed bars, "Listening stats" and the lifetime
+// line, "74 h 10 min since 1 Sep"; decided at enter(), so the artists never
+// move under it). Its tap opens the hub: the stats' pages are StatsPage's,
+// below.
+//
+// The tab's pages are two objects (Ui::pageFor()): LibraryPage, these
+// lists, and StatsPage; what they share is LibraryTabPage and
+// ui/LibraryParts.h's pieces.
+
+// The Library tab's header texts: a line (the title's; on the Artists root,
+// its first row's) and a longer one (a folder's path; a closed shelf's
+// line, the empty hub's two). One set for the tab's two pages: one of them
+// shows at a time, and each writes a text anew before the draw that reads
+// it. Here, in PSRAM with the Ui, not in static RAM.
+struct LibraryTexts {
+  char sub[64] = "";
+  char path[160] = "";
+};
+
+// A page of the Library tab, and what its two have in common
+// (LibraryTabPage.cpp): the place shown (its kind, its id, its nav entry)
+// and the way in; what plays now and its mark in the rows; an album's cover
+// arriving; a row's and a container's Play, Play next and + Queue with
+// their toasts; a held row's sheet. A page says what its rows are
+// (rowAt()), which of them holds what plays (playingRow()) and what a
+// row's action does (onRowAction()).
+class LibraryTabPage : public Page, public ListView::Source {
+public:
+  const char* name() const override { return "Library"; }
+  bool scrolls() const override { return true; }
+  void leave() override;
+  void repaint() override;
+  bool animating() const override;
+  void onSheet(int choice) override;
+  void home() override;
+  void thumbReady(uint32_t album) override;
+  bool showsCover(uint32_t album) const override;
+
+  // ListView::Source
+  uint16_t accent() override;
+  void onAction(int32_t row, int action) override;
+  void onHold(uint32_t row) override;
+  bool alphabetical() override;
+  char railKey(uint32_t row) override;
+  const char* railName(uint32_t row) override;
+  bool tinted(uint32_t row) override;
+
+protected:
+  LibraryTabPage(Ui& ui, LibraryTexts& texts) : Page(ui), texts_(texts) {}
+
+  // Disc: an album's "Disc 2" divider (5.4), not a control. The stats
+  // shelves' (7.6): Ranked, a track of the visit's snapshot (its id, its
+  // row in the snapshot's list); Section, Recently played's heading, drawn
+  // as a Disc; StatsTryAgain, a shelf's one row when its ask came to
+  // nothing or the card is back; Not played yet's albums are Album rows.
+  enum class RowKind : uint8_t { None, Artist, Album, AllTracks, Track, Folder, File, Disc, Ranked, Section,
+                                 StatsTryAgain };
+  struct RowRef {
+    RowKind kind = RowKind::None;
+    uint32_t id = 0;     // the artist, album, folder or track; a divider's disc
+    uint32_t index = 0;  // a track's or a file's place in pageTracks() (a divider: the next track's; a
+                         // ranked row's: its row in the snapshot's list)
+  };
+
+  const LibraryIndex* index() const;
+  // The card's library (not the synthetic one of 'uil<n>'): the queue and
+  // the covers can be used.
+  bool real() const;
+  // The root's segment, its PageRef id. A stats shelf's id_ is shelf * 4 +
+  // window (statsview::shelfId()), so ids 0-2 read as segments too: every
+  // use is behind root() or a PageKind test (docs/LISTENING-STATS.md 7.1).
+  LibrarySegment segment() const { return static_cast<LibrarySegment>(id_ <= 2 ? id_ : 0); }
+  bool root() const { return kind_ == PageKind::Library; }
+  // It shows a stats page (the hub, a shelf, Last 7 days): StatsPage's
+  // kinds.
+  bool statsShown() const { return statsview::statsKind(static_cast<uint8_t>(kind_)); }
+  // Row `row` of the page.
+  virtual RowRef rowAt(uint32_t row) const = 0;
+  // The row that holds what plays now (-1: none), and whether a row does.
+  virtual int32_t playingRow() const = 0;
+  virtual bool playing(const RowRef& r) const;
+  // What plays, in this index's ids, read again (enter(), a track change).
+  virtual void notePlaying();
+  // Play (0) / Play next (1) / + Queue (2): `start` >= 0 plays `ids` from
+  // there. `name`: what the toast calls a whole container. The ids as the
+  // queue's view reads them (IdView.h): a Library list's u32 array
+  // (IdView::of() of a span), or a stats shelf's u16 ids in place in the
+  // visit's snapshot (7.6: nothing copied or carved). By reference: its
+  // arguments then go in registers, as main's span did (a 12-byte view by
+  // value put `name` on the caller's stack, 32 B more under every act).
+  void act(const IdView& ids, int32_t start, int action, const char* name);
+  // What a container row (or, kind None, the page itself) plays, and its name.
+  bool container(const RowRef& r, LibraryIndex::Span* span, const char** name) const;
+  // A row's action (its bar, its sheet), or the top bar's (`topBar`: the
+  // page's own, onAction(-1)'s; a stats shelf's None row is no top bar).
+  virtual void onRowAction(const RowRef& r, int action, bool topBar = false) = 0;
+  // The long-press sheet's "Auto DJ from here" on `track`.
+  void autoDjFromHere(uint32_t track);
+  bool crumb() const;
+  const char* rowName(uint32_t row) const;
+  size_t titleOf(uint32_t track, char* buf, size_t size) const;
+  // enter()'s two ends: the place taken (the last touch forgotten), and,
+  // once the page has read what it shows, the header drawn and the list
+  // attached (from Now Playing: at the row that holds what plays).
+  void enterPlace(NavModel::PageRef& ref);
+  void enterList(NavModel::PageRef& ref);
+  // update()'s first: a track change's marks, the rows on screen whose mark
+  // moved drawn again in place.
+  void marksFollow();
+
+  PageKind kind_ = PageKind::Library;
+  bool touchInList_ = false;
+  bool heldDj_ = false;  // the held row's sheet has "Auto DJ from here" (the first row)
+  uint32_t id_ = 0;
+  NavModel::PageRef* ref_ = nullptr;
+  int headerPressed_ = 0;  // Header::hit() of the finger on the header; the root: 10 + its segment
+  // What plays now, in this index's ids (kNone: none of it).
+  uint32_t drawnTrack_ = 0xFFFFFFFFu;
+  uint32_t playTrack_ = LibraryIndex::kNone, playAlbum_ = LibraryIndex::kNone, playArtist_ = LibraryIndex::kNone;
+  // A long press's row, for its sheet.
+  RowRef held_;
+  LibraryTexts& texts_;
+};
+
+// The Library's own lists (LibraryPage.cpp).
+class LibraryPage final : public LibraryTabPage, public FilterOwner {
+public:
+  LibraryPage(Ui& ui, LibraryTexts& texts);
+  void enter(NavModel::PageRef& ref) override;
+  void leave() override;
+  void repaintHeader() override;
+  bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
+  void onEvent(const InputEvent& e) override;
+  void describe(char* buf, size_t size) const override;
+  // The segment the root shows (for a jump from Now Playing that keeps it).
+  LibrarySegment segmentShown() const { return segment(); }
+  // The page's own tracks (an album's, an artist's, a folder's files): the
+  // scan reads what the listener looks at first (METADATA.md 3.3.3).
+  LibraryIndex::Span shownTracks() const { return real() ? pageTracks() : LibraryIndex::Span{}; }
+
+  // ListView::Source
+  uint32_t rows() override;
+  void drawRow(ListView::Row& r) override;
+  bool topBar() override;
+  // The Albums list's top bar is its first row, the mood filters'; the
+  // Artists list's, the listening stats' row (while latched: topBar()).
+  bool topBarIsRow() override;
+  void drawTopRow(ListView::Row& r) override;
+  void onTopRowTap(int x, bool rightEdge) override;
+  int actions(int32_t row, const char* labels[3]) override;
+  ListView::Tap onTap(uint32_t row) override;
+  bool holds(uint32_t row) override;
+  bool pressable(uint32_t row) override;
+  uint32_t railRows() override;
+  const char* jumpTitle() override;
+  const char* emptyText() override;
+  bool emptyState(EmptyState& e) override;
+  void onEmptyAction(int i) override;
+
+  // FilterOwner: the Albums list's filter, which the editor and uiMa set.
+  // Behind the fence (no index) it is kept and nothing is worked out; no
+  // memory for its albums: the old one stays and a toast says so (4.2).
+  uint16_t filterWord() override { return filter_.pack(); }
+  bool setFilterWord(uint16_t q) override;
+  uint32_t filterFits() override;
+  uint32_t filterTotal() override;
+  filtergrid::Scope filterScope() override { return filtergrid::Scope::Albums; }
+  // A changed filter: the Albums list, if it shows, reloads at its top
+  // once (7.5).
+  void onFiltersClosed(bool changed) override;
+  // The library update's fence went up, or the index was rebuilt
+  // (Ui::libraryUpdating(), libraryChanged()): the albums' ids are stale.
+  void dropFilteredAlbums() { albums_.drop(); }
+  // A filter on with no albums held (dropped as above): worked out again
+  // over the index there is now; no memory for them, the filter goes
+  // (4.2). Nothing behind the fence.
+  void refreshFilter();
+  // uiM: the filter, what it holds, the last pass, the carve.
+  void printFilter() const;
+  // A page of the tab comes up (enter(); a stats page's: Ui::
+  // libraryEntering()): on a card with no mood data, or a synthetic library,
+  // the filter goes (4.2's "No data", "Update ends").
+  void dropUnfilterable();
+
+  // ---- the listening stats' way in (docs/LISTENING-STATS.md 7.3) ----
+  // The Artists root shows: its entry row reads the lifetime, so what a
+  // made-up view put on or ended enters it again (Ui's uiSx<n>).
+  bool statsReads() const { return root() && segment() == LibrarySegment::Artists; }
+  // uiS on a Library list: the entry row as latched.
+  void printStats();
+
+private:
+  bool folderList() const { return kind_ == PageKind::Folder || (root() && segment() == LibrarySegment::Folders); }
+  uint32_t folderId() const { return kind_ == PageKind::Folder ? id_ : LibraryIndex::rootFolder(); }
+  RowRef rowAt(uint32_t row) const override;
+  // The page's own tracks: an album's, an artist's, a folder's files (what
+  // a track's Play plays from it).
+  LibraryIndex::Span pageTracks() const;
+  int32_t playingRow() const override;
+  // (A folder on the playing track's path too.)
+  bool playing(const RowRef& r) const override;
+  void notePlaying() override;
+  void onRowAction(const RowRef& r, int action, bool topBar) override;
+  Header header() const;
+  void drawSegments();
+  void switchSegment(LibrarySegment s);
+  // drawRow()'s for the Library's own rows (an artist, an album, a track...).
+  __attribute__((noinline)) void drawLibraryRow(ListView::Row& r);
+
+  // ---- the listening stats' way in (the end of LibraryPage.cpp) ----
+  // The Artists root's entry row (7.3): none, its line drawn while the
+  // boot's fold runs ("Counting plays…": drawn again at its end, A20),
+  // drawn (the lifetime line, "Plays show up as you listen"), or the fold
+  // ended with the stats off ("Couldn't read the stats": no chevron, and a
+  // tap opens nothing, the hub being unreachable then: 4.4's Off).
+  enum class EntryRow : uint8_t { None, Counting, Shown, Unread };
+  // Decided here (enter(), a segment switched to Artists), never while the
+  // list shows (it would move every artist by 42 px): its line formatted
+  // into the tab's line (LibraryTexts::sub), which the root's header
+  // doesn't use.
+  void latchEntry();
+  void drawEntryRow(ListView::Row& r);
+  // Its tap: the hub, while it can be shown (statsview::hubReachable()).
+  void entryTap();
+  // update()'s: the row's line at the boot fold's end.
+  void entryUpdate();
+
+  int32_t segScroll_[3] = {-1, -1, -1};
+  char playAll_[48] = "";  // the Folders root's "Play all N"
+  // The folders on the playing track's path, innermost first (their rows
+  // are tinted too).
+  uint32_t playFolders_[NavModel::kMaxDepth + 2] = {};
+  int playDepth_ = 0;
+  // The Album page's disc dividers (read at enter()).
+  librarytext::Discs discs_;
+  // The Albums list's mood filter (4.6), the albums that fit it, the last
+  // pass's time.
+  const LibraryIndex* filterIndex() const;
+  // The Albums root with its first row: the card's library (not a
+  // synthetic one), with mood data (4.2).
+  bool moodRow() const;
+  // The Albums list's albums: the filter's when held over this index
+  // (FilteredAlbums::shown()), else albumsAZ().
+  LibraryIndex::Span albumsShown(const LibraryIndex& i) const;
+  // On the way in (enter()): a card with no mood data, or a synthetic
+  // library, drops the filter (4.2's "No data", "Update ends"); the Albums
+  // list then works out its albums again (albumsShowing()).
+  void enterFilter(NavModel::PageRef& ref);
+  // The Albums list about to show (enter(), switchSegment()): its albums
+  // worked out again if the fence or a rebuild dropped them, and its top
+  // once after a filter change it didn't show (7.5).
+  void albumsShowing(NavModel::PageRef& ref);
+  // A changed filter on the Albums list shown: read again, from its top.
+  void reloadAlbums();
+  // The dot on the Albums segment is due (7.2): a filter on, the list
+  // scrolled past its first row.
+  bool dotDue();
+  moodfilter::Filter filter_;
+  FilteredAlbums albums_;
+  uint32_t passUs_ = 0;
+  uint32_t passes_ = 0;
+  bool drawnDot_ = false;   // the dot as drawSegments() last drew it
+  bool albumsTop_ = false;  // the filter changed while the Albums list didn't show
+  // The entry row as latched (above; here, beside the bools: no byte of its
+  // own).
+  EntryRow entry_ = EntryRow::None;
+  int topRight_ = 320;      // the first row's right edge as last drawn (284, 312, 320)
+};
+
+// ---- the listening stats' pages (docs/LISTENING-STATS.md 7.1-7.7; StatsPage.cpp) ----
+//
+// PageKinds StatsHub, StatsShelf and StatsWeek: lists of the Library tab,
+// under its header and (but Last 7 days) its status band, reached from the
+// Artists root's first row (LibraryPage's).
+// The hub (7.4): six rows (Last 7 days, Most played, New finds, Old
 // favourites, Not played yet, Recently played), each open (a tick and its
 // page; the stats gone off while it shows, the tick, then the double buzz
 // and nothing pushed), disabled (the double buzz and a toast), or the
@@ -436,82 +706,15 @@ private:
 // reason, Try again) when the ask came to nothing or the card is back, its
 // reason alone with no clock (Week shut). No targets but that button;
 // never the status band.
-class LibraryPage : public Page, public ListView::Source, public FilterOwner {
+class StatsPage final : public LibraryTabPage {
 public:
-  explicit LibraryPage(Ui& ui);
-  const char* name() const override { return "Library"; }
-  bool scrolls() const override { return true; }
+  StatsPage(Ui& ui, LibraryTexts& texts) : LibraryTabPage(ui, texts) {}
   void enter(NavModel::PageRef& ref) override;
-  void leave() override;
-  void repaint() override;
   void repaintHeader() override;
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
-  bool animating() const override;
   void onEvent(const InputEvent& e) override;
-  void onSheet(int choice) override;
-  void home() override;
-  void thumbReady(uint32_t album) override;
-  bool showsCover(uint32_t album) const override;
   void describe(char* buf, size_t size) const override;
-  // The segment the root shows (for a jump from Now Playing that keeps it).
-  LibrarySegment segmentShown() const { return segment(); }
-  // The page's own tracks (an album's, an artist's, a folder's files): the
-  // scan reads what the listener looks at first (METADATA.md 3.3.3).
-  LibraryIndex::Span shownTracks() const { return real() ? pageTracks() : LibraryIndex::Span{}; }
 
-  // ListView::Source
-  uint32_t rows() override;
-  void drawRow(ListView::Row& r) override;
-  uint16_t accent() override;
-  bool topBar() override;
-  // The Albums list's top bar is its first row, the mood filters'; the
-  // Artists list's, the listening stats' row (while latched: topBar()).
-  bool topBarIsRow() override;
-  void drawTopRow(ListView::Row& r) override;
-  void onTopRowTap(int x, bool rightEdge) override;
-  int actions(int32_t row, const char* labels[3]) override;
-  void onAction(int32_t row, int action) override;
-  ListView::Tap onTap(uint32_t row) override;
-  bool holds(uint32_t row) override;
-  void onHold(uint32_t row) override;
-  bool pressable(uint32_t row) override;
-  bool alphabetical() override;
-  char railKey(uint32_t row) override;
-  uint32_t railRows() override;
-  const char* railName(uint32_t row) override;
-  const char* jumpTitle() override;
-  bool tinted(uint32_t row) override;
-  const char* emptyText() override;
-  bool emptyState(EmptyState& e) override;
-  void onEmptyAction(int i) override;
-
-  // FilterOwner: the Albums list's filter, which the editor and uiMa set.
-  // Behind the fence (no index) it is kept and nothing is worked out; no
-  // memory for its albums: the old one stays and a toast says so (4.2).
-  uint16_t filterWord() override { return filter_.pack(); }
-  bool setFilterWord(uint16_t q) override;
-  uint32_t filterFits() override;
-  uint32_t filterTotal() override;
-  filtergrid::Scope filterScope() override { return filtergrid::Scope::Albums; }
-  // A changed filter: the Albums list, if it shows, reloads at its top
-  // once (7.5).
-  void onFiltersClosed(bool changed) override;
-  // The library update's fence went up, or the index was rebuilt
-  // (Ui::libraryUpdating(), libraryChanged()): the albums' ids are stale.
-  void dropFilteredAlbums() { albums_.drop(); }
-  // A filter on with no albums held (dropped as above): worked out again
-  // over the index there is now; no memory for them, the filter goes
-  // (4.2). Nothing behind the fence.
-  void refreshFilter();
-  // uiM: the filter, what it holds, the last pass, the carve.
-  void printFilter() const;
-
-  // ---- the listening stats (LibraryStats.cpp) ----
-  // It shows a stats page (the hub, a shelf, Last 7 days).
-  bool statsShown() const { return statsview::statsKind(static_cast<uint8_t>(kind_)); }
-  // ... or the Artists root, whose entry row reads the lifetime (7.3): what
-  // a made-up view put on or ended enters again (Ui's uiSx<n>).
-  bool statsReads() const { return statsShown() || (root() && segment() == LibrarySegment::Artists); }
   // The stats' news (StatsLists' version moved: a phase, a landing, a
   // release), once a pass from Ui::loop() while a stats page shows: the hub
   // restages its rows in place (one a pass). True: attach the page again at
@@ -522,96 +725,46 @@ public:
   // next, so the page takes its counting days again (7.10: as at an
   // enter(), statsview::latchDays()).
   bool statsNews(const char* why, bool wake = false);
-  // uiS: the page's part (its kind, look, the rows drawn and their lines;
-  // the Artists root's entry row).
+  // uiS: the page's part (its kind, look, the rows drawn and their lines).
   void printStats();
+
+  // ListView::Source
+  uint32_t rows() override;
+  void drawRow(ListView::Row& r) override;
+  bool topBar() override;
+  int actions(int32_t row, const char* labels[3]) override;
+  ListView::Tap onTap(uint32_t row) override;
+  bool holds(uint32_t row) override;
+  bool pressable(uint32_t row) override;
+  uint32_t railRows() override;
+  const char* jumpTitle() override;
+  const char* emptyText() override;
+  bool emptyState(EmptyState& e) override;
+  void onEmptyAction(int i) override;
   // ListView::Source: a disabled hub row (7.2 item 2).
   bool inert(uint32_t row) override;
   void onInertTap(uint32_t row) override;
   // ListView::Source: Most played's tray, its lead item (7.6: the picked
-  // window, a cell's tap; LibraryStats.cpp), and a shelf's rows pending
+  // window, a cell's tap; StatsPage.cpp), and a shelf's rows pending
   // (7.2: its place kept in its ref until they land).
   bool leadRow() override;
   void drawLeadRow(ListView::Row& r) override;
   void onLeadRowTap(int x, bool rightEdge) override;
   bool pending() override;
   // ListView::Source: Last 7 days' picture, strip by strip, through the
-  // list's body hook (7.2 item 6, 7.7: no items; LibraryStats.cpp). False on
+  // list's body hook (7.2 item 6, 7.7: no items; StatsPage.cpp). False on
   // every other page, and for Week's looks that draw the empty state.
   bool drawBody(M5Canvas& c, int y0, int h) override;
 
 private:
-  // Disc: an album's "Disc 2" divider (5.4), not a control. The stats
-  // shelves' (7.6): Ranked, a track of the visit's snapshot (its id, its
-  // row in the snapshot's list); Section, Recently played's heading, drawn
-  // as a Disc; StatsTryAgain, a shelf's one row when its ask came to
-  // nothing or the card is back; Not played yet's albums are Album rows.
-  enum class RowKind : uint8_t { None, Artist, Album, AllTracks, Track, Folder, File, Disc, Ranked, Section,
-                                 StatsTryAgain };
-  struct RowRef {
-    RowKind kind = RowKind::None;
-    uint32_t id = 0;     // the artist, album, folder or track; a divider's disc
-    uint32_t index = 0;  // a track's or a file's place in pageTracks() (a divider: the next track's; a
-                         // ranked row's: its row in the snapshot's list)
-  };
+  RowRef rowAt(uint32_t row) const override;
+  int32_t playingRow() const override;
+  void onRowAction(const RowRef& r, int action, bool topBar) override;
+  // Not played yet's album, the Library's own row (libraryparts::
+  // albumRow()), in a frame of its own once drawShelfRow() has returned.
+  __attribute__((noinline)) void drawAlbumRow(ListView::Row& r);
 
-  const LibraryIndex* index() const;
-  // The card's library (not the synthetic one of 'uil<n>'): the queue and
-  // the covers can be used.
-  bool real() const;
-  // The root's segment, its PageRef id. A stats shelf's id_ is shelf * 4 +
-  // window (statsview::shelfId()), so ids 0-2 read as segments too: every
-  // use is behind root() or a PageKind test (docs/LISTENING-STATS.md 7.1).
-  LibrarySegment segment() const { return static_cast<LibrarySegment>(id_ <= 2 ? id_ : 0); }
-  bool root() const { return kind_ == PageKind::Library; }
-  bool folderList() const { return kind_ == PageKind::Folder || (root() && segment() == LibrarySegment::Folders); }
-  uint32_t folderId() const { return kind_ == PageKind::Folder ? id_ : LibraryIndex::rootFolder(); }
-  RowRef rowAt(uint32_t row) const;
-  // The page's own tracks: an album's, an artist's, a folder's files (what
-  // a track's Play plays from it).
-  LibraryIndex::Span pageTracks() const;
-  // The row that holds what plays now (-1: none), and whether a row does.
-  int32_t playingRow() const;
-  bool playing(const RowRef& r) const;
-  void notePlaying();
-  // Play (0) / Play next (1) / + Queue (2): `start` >= 0 plays `ids` from
-  // there. `name`: what the toast calls a whole container. The ids as the
-  // queue's view reads them (IdView.h): a Library list's u32 array
-  // (IdView::of() of a span), or a stats shelf's u16 ids in place in the
-  // visit's snapshot (7.6: nothing copied or carved). By reference: its
-  // arguments then go in registers, as main's span did (a 12-byte view by
-  // value put `name` on the caller's stack, 32 B more under every act).
-  void act(const IdView& ids, int32_t start, int action, const char* name);
-  // What a container row (or, kind None, the page itself) plays, and its name.
-  bool container(const RowRef& r, LibraryIndex::Span* span, const char** name) const;
-  // A row's action (its bar, its sheet), or the top bar's (`topBar`: the
-  // page's own, onAction(-1)'s; a stats shelf's None row is no top bar).
-  void onRowAction(const RowRef& r, int action, bool topBar = false);
-  // The long-press sheet's "Auto DJ from here" on `track`.
-  void autoDjFromHere(uint32_t track);
-  Header header() const;
-  void drawSegments();
-  void switchSegment(LibrarySegment s);
-  bool crumb() const;
-  const char* rowName(uint32_t row) const;
-  size_t titleOf(uint32_t track, char* buf, size_t size) const;
-  // drawRow()'s for the Library's own rows (an artist, an album, a track...).
-  __attribute__((noinline)) void drawLibraryRow(ListView::Row& r);
-
-  // ---- the listening stats (LibraryStats.cpp) ----
-  // The Artists root's entry row (7.3): none, its line drawn while the
-  // boot's fold runs ("Counting plays…": drawn again at its end, A20),
-  // drawn (the lifetime line, "Plays show up as you listen"), or the fold
-  // ended with the stats off ("Couldn't read the stats": no chevron, and a
-  // tap opens nothing, the hub being unreachable then: 4.4's Off).
-  enum class EntryRow : uint8_t { None, Counting, Shown, Unread };
-  // Decided here (enter(), a segment switched to Artists), never while the
-  // list shows (it would move every artist by 42 px): its line formatted
-  // into headerSub_, which the root's header doesn't use.
-  void latchEntry();
-  void drawEntryRow(ListView::Row& r);
-  // Its tap: the hub, while it can be shown (statsview::hubReachable()).
-  void entryTap();
+  // ---- a stats page's life ----
   // A stats page entered: its counting days latched (7.10), its shape, the
   // minute, an ask due (D9 as replaced: Idle with nothing served and the
   // stats on).
@@ -657,7 +810,7 @@ private:
   ListView::Tap statsTap(uint32_t row);
   statsview::Control statsControl(uint32_t row);
 
-  // ---- a shelf (7.6; LibraryStats.cpp) ----
+  // ---- a shelf (7.6; StatsPage.cpp) ----
   // Its look as it is now (the lifetime `l`, the phase and the snapshot:
   // Ui's), and row `row` of it (statsview::shelfItem(): read anew at each
   // draw and act, D6). Not inlined: their locals stay out of the frames
@@ -696,7 +849,7 @@ private:
   // A new minute on Recently played: its rows on screen from the first
   // whose "25 min ago" moved, drawn again in place one a pass.
   void recentMinute(const statsview::Lifetime& l, uint32_t was);
-  // ---- Last 7 days (7.7; LibraryStats.cpp, S3b's S11) ----
+  // ---- Last 7 days (7.7; StatsPage.cpp, S3b's S11) ----
   // A page of no items and no top bar, its picture the list's body (A's
   // time and plays, B's seven bars and days, C's big day and Auto DJ's
   // rate, from the snapshot's week), the phase's or the No card line alone
@@ -731,71 +884,18 @@ private:
                    char* out, size_t size);
   static size_t statsTitle(uint16_t id, char* out, size_t size, void* ctx);
 
-  PageKind kind_ = PageKind::Library;
-  // (Here and below, in the padding: ui::Ui keeps main's 9,416 B, S3b's
-  // byte-exact call. LibraryPage stays 836 B.)
-  EntryRow entry_ = EntryRow::None;
   // The minute the hub's row 6, or Recently played's rows, were drawn at,
   // its low 16 bits (statsview::minuteFrom()).
   uint16_t minute_ = 0;
-  uint32_t id_ = 0;
-  NavModel::PageRef* ref_ = nullptr;
-  bool touchInList_ = false;
   // The stats page's shape and texts as drawn (statsview::hubShape(),
   // shelfShape(), lookText(); Week's its look): a change restages it, the
   // news's or one no news brings (the card back: No card's line to Try
   // again).
   uint8_t statsShape_ = 0;
   uint16_t statsText_ = 0;
-  int headerPressed_ = 0;  // Header::hit() of the finger on the header; the root: 10 + its segment
-  int32_t segScroll_[3] = {-1, -1, -1};
-  char playAll_[48] = "";  // the Folders root's "Play all N"
-  // The header's texts (here, in PSRAM with the Ui, not in static RAM).
-  mutable char headerSub_[64] = "";
-  mutable char headerPath_[160] = "";
-  // What plays now, in this index's ids (kNone: none of it).
-  uint32_t drawnTrack_ = 0xFFFFFFFFu;
-  uint32_t playTrack_ = LibraryIndex::kNone, playAlbum_ = LibraryIndex::kNone, playArtist_ = LibraryIndex::kNone;
-  uint32_t playFolders_[NavModel::kMaxDepth + 2] = {};
-  int playDepth_ = 0;
-  // A long press's row, for its sheet.
-  RowRef held_;
-  bool heldDj_ = false;  // its sheet has "Auto DJ from here" (the first row)
-  // A stats page's counting days as latched (statsview::latchDays(), 7.10:
-  // taken at its enter() and the wake, held to the next; in the hole after
-  // heldDj_, so LibraryPage stays 836 B).
+  // The page's counting days as latched (statsview::latchDays(), 7.10:
+  // taken at its enter() and the wake, held to the next).
   uint8_t days_ = 0;
-  // The Album page's disc dividers (read at enter()).
-  librarytext::Discs discs_;
-  // The Albums list's mood filter (4.6), the albums that fit it, the last
-  // pass's time.
-  const LibraryIndex* filterIndex() const;
-  // The Albums root with its first row: the card's library (not a
-  // synthetic one), with mood data (4.2).
-  bool moodRow() const;
-  // The Albums list's albums: the filter's when held over this index
-  // (FilteredAlbums::shown()), else albumsAZ().
-  LibraryIndex::Span albumsShown(const LibraryIndex& i) const;
-  // On the way in (enter()): a card with no mood data, or a synthetic
-  // library, drops the filter (4.2's "No data", "Update ends"); the Albums
-  // list then works out its albums again (albumsShowing()).
-  void enterFilter(NavModel::PageRef& ref);
-  // The Albums list about to show (enter(), switchSegment()): its albums
-  // worked out again if the fence or a rebuild dropped them, and its top
-  // once after a filter change it didn't show (7.5).
-  void albumsShowing(NavModel::PageRef& ref);
-  // A changed filter on the Albums list shown: read again, from its top.
-  void reloadAlbums();
-  // The dot on the Albums segment is due (7.2): a filter on, the list
-  // scrolled past its first row.
-  bool dotDue();
-  moodfilter::Filter filter_;
-  FilteredAlbums albums_;
-  uint32_t passUs_ = 0;
-  uint32_t passes_ = 0;
-  bool drawnDot_ = false;   // the dot as drawSegments() last drew it
-  bool albumsTop_ = false;  // the filter changed while the Albums list didn't show
-  int topRight_ = 320;      // the first row's right edge as last drawn (284, 312, 320)
 };
 
 // ---- Queue (spec §6.4, mockups 16-18, with the review's grafts and the

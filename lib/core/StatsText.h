@@ -180,7 +180,7 @@ S emptyRule(const textfit::Font& f, int maxW);
 
 // A track's title by its id into `out` ("" for none: an id past the index,
 // or statsvisit::kNoRow), cut to `size`: the card's catalog on the device
-// (ui's LibraryPage), a table in the host's tests.
+// (ui's StatsPage), a table in the host's tests.
 using TitleFn = size_t (*)(uint16_t id, char* out, size_t size, void* ctx);
 // A hub row's line (7.4) as StatsView's HubItem says, in `f` (Small):
 //   - Line::None: "";

@@ -9,8 +9,9 @@
 #include "NavModel.h"
 
 // A page of the UI: what a tab shows (its root) or what was pushed on it.
-// One object per page (static, in the Ui, no heap churn; the Library's
-// kinds are still one LibraryPage's: Ui::pageFor()); the
+// One object per page (static, in the Ui, no heap churn; the Library's own
+// lists are one LibraryPage's, the stats' pages one StatsPage's:
+// Ui::pageFor()); the
 // state of each place it is shown at lives in its nav entry (PageRef): the
 // thing it shows (an artist id...), its scroll position, its expanded row.
 namespace ui {
@@ -35,7 +36,7 @@ enum class PageKind : uint8_t {
   Language,    // Output > Language: the ten languages (id kFirstBootPicker: the first boot's)
   AutoDj,      // Output > Auto DJ: its switch, settings and status (the engine design's 5.1)
   // The listening stats' pages (docs/LISTENING-STATS.md 7.1), all three the
-  // LibraryPage's (Ui::pageFor()): the hub (id 0), a shelf (id: shelf * 4 +
+  // StatsPage's (Ui::pageFor()): the hub (id 0), a shelf (id: shelf * 4 +
   // window, statsview::shelfId()), Last 7 days. lib/core's statsview names
   // them 15-17 (Ui.cpp checks it).
   StatsHub,

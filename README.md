@@ -1143,8 +1143,9 @@ src/                  Core2 firmware
                       hardware scroll), Overlays (toast, HUD, sheet, volume
                       sheet, jump grid, dialog, coach cards), FilterSheet
                       (the mood filters' editor), EmptyState,
-                      the pages (NowPlaying, Library with its stats pages
-                      in LibraryStats: the entry row, the hub, the shelves,
+                      the pages (NowPlaying; the Library tab's two over
+                      LibraryTabPage: LibraryPage, its own lists, and
+                      StatsPage, the listening stats' hub, shelves and
                       Last 7 days; Queue, Dance; the Output tab's six, an
                       object each: OutputPage its root, PairPage, AutoDjPage,
                       LanguagePage, AboutPage with DeviceInfoPage, over

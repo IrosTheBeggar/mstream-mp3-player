@@ -15,7 +15,7 @@
 // 4.4, 7.1-7.7, 7.11; S3b's C17a): what each page shows in each state and
 // phase, decided from RAM (the lifetime, the phase) and the visit's
 // snapshot, never from the card. Portable, host-tested (test_ui_stats);
-// src/ui/LibraryStats draws from it, lib/core StatsText (S6) words its
+// src/ui/StatsPage draws from it, lib/core StatsText (S6) words its
 // lines.
 //   - The lifetime and the phase, as the host hands them (UiHost's
 //     statsLifetime(), statsPhase(); the lifetime filled by lifetimeOf()
@@ -157,7 +157,7 @@ constexpr bool notPlayedOpen(uint32_t countingDays, bool dated, uint32_t datedSp
 // cells and with them the window it shows, a shelf the month keeps shut)
 // reads them as the page latched them, so a new UTC day, the clock set
 // back or a fold while a page shows moves nothing on it until the next.
-// The page keeps the latch in a byte (ui's LibraryPage, in its padding): 0
+// The page keeps the latch in a byte (ui's StatsPage::days_): 0
 // none yet; else kDaysHeld with the days (to kDaysMask: the rules' 7 and 30
 // kept apart), and kDaysRetake while they are to be taken again.
 //   - Taken at the page's enter(), each one (a navigation, the console's
@@ -384,7 +384,7 @@ struct Control {
   bool holds = false;
 };
 Control controlOf(RowKind k);
-// What a tap on hub row `row` does (7.4; LibraryPage::statsTap(), after
+// What a tap on hub row `row` does (7.4; StatsPage::statsTap(), after
 // ListView's tick on a pressable row):
 //   - Ask: Try again, the visit's ask;
 //   - Push: an open row, its page (Last 7 days, or its shelf: shelfOfRow());
@@ -447,7 +447,7 @@ constexpr bool hubDrawsWhole(Look drawn, Look now) { return drawn == Look::NoPla
 // rule redraws row 6; the rest moves with the shape or at the next enter().)
 uint16_t lookText(const PageLook& k, const Snapshot* snap);
 // The full minute a row was drawn at from its low 16 bits (a page keeps
-// those: LibraryPage's u16), at or before `nowMin`: exact while under 65,536
+// those: StatsPage's u16), at or before `nowMin`: exact while under 65,536
 // minutes (45 days) have passed, as each pass's look does.
 uint32_t minuteFrom(uint16_t low, uint32_t nowMin);
 
@@ -572,7 +572,7 @@ RecentItem recentAt(const Snapshot& s, uint32_t listRow);  // past the end: a he
 uint32_t recentListRow(const Snapshot& s, uint32_t snapRow);  // the list row of a snapshot row
 
 // ---------------------------------------------------------------------------
-// A shelf as ui's LibraryPage draws, touches and acts on it (7.6, 7.10;
+// A shelf as ui's StatsPage draws, touches and acts on it (7.6, 7.10;
 // S3b's S10). Read anew at each draw and act from the look and the
 // snapshot served (D6: Ui::statsSnapshot() serves only one keyed on the
 // live index), never kept.
@@ -744,7 +744,7 @@ void barHeights(const uint32_t ms[statsrank::kWeekDays], uint16_t firstDay, uint
 // the columns, oldest first, the last today); kUnsetDay for an undated one
 // (its ask made with no clock: no day to name).
 uint16_t weekFirstDay(const Snapshot& s);
-// How Week shows each look (7.7 as decided; S3b's S11), as ui's LibraryPage
+// How Week shows each look (7.7 as decided; S3b's S11), as ui's StatsPage
 // draws it with no items (ListView::drawEmpty()):
 //   - through the list's body hook (7.2 item 6): Served, its figures in A, B
 //     and C; Pending and NoCard, the look's line alone in A (B and C empty:

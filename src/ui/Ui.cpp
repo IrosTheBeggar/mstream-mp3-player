@@ -42,10 +42,13 @@ using uistr::S;
 // 9,472 B until then, 9,728 B now, so up to 9,716 B here, and the size is
 // pinned again as each part of that work lands. The Output tab's six pages
 // as six objects made it 9,520 B (+104: each of the five new ones has its
-// own 20 B of bases and touch state, and Pair its own spinner). A byte
-// that isn't accounted for fails here: it goes to the owner with the
-// figure, not into the carve.
-static_assert(sizeof(Ui) == 9520, "ui::Ui is 9,520 B (every byte of it is the owner's call: say what grew)");
+// own 20 B of bases and touch state, and Pair its own spinner). The
+// listening stats' pages as an object of their own made it 9,584 B (+64:
+// StatsPage is 68 B, the 60 that a page of the Library tab is and 6 of
+// state; LibraryPage went from 836 B to 608, and its header texts are the
+// tab's now, LibraryTexts' 224 B). A byte that isn't accounted for fails
+// here: it goes to the owner with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9584, "ui::Ui is 9,584 B (every byte of it is the owner's call: say what grew)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -118,7 +121,8 @@ Ui::Ui(UiHost& host, Input& input, PlaybackController& player, QueueModel& queue
       library_(library),
       dance_(dance),
       nowPlaying_(*this),
-      libraryPage_(*this),
+      libraryPage_(*this, libraryTexts_),
+      statsPage_(*this, libraryTexts_),
       queuePage_(*this),
       dancePage_(*this),
       outputPage_(*this),
@@ -302,13 +306,14 @@ Page* Ui::pageFor(uint8_t kind) {
     case PageKind::Artist:
     case PageKind::Album:
     case PageKind::ArtistTracks:
-    case PageKind::Folder:
-    // (The stats pages are Library lists: the status band and shownTracks()
-    // as on any, 7.1; Week drawn through the list's body hook, never under
-    // the status band, and no tracks shown, 7.7: statusLineFor().)
+    case PageKind::Folder: return &libraryPage_;
+    // (The stats pages are lists of the Library tab, an object of their
+    // own: the status band as on any of its lists, 7.1; Week drawn through
+    // the list's body hook, never under the status band, 7.7:
+    // statusLineFor(); no tracks shown, shownTracks().)
     case PageKind::StatsHub:
     case PageKind::StatsShelf:
-    case PageKind::StatsWeek: return &libraryPage_;
+    case PageKind::StatsWeek: return &statsPage_;
     case PageKind::Queue: return &queuePage_;
     case PageKind::Dance: return &dancePage_;
     case PageKind::Output: return &outputPage_;
@@ -2015,8 +2020,8 @@ void Ui::trackMotion(uint32_t nowMs) {
 
 LibraryIndex::Span Ui::shownTracks() const {
   if (!started_ || suspended_ || page_ != &libraryPage_ || browse_) return {};
-  // (The stats pages give none, Last 7 days among them: LibraryPage::
-  // pageTracks() has no tracks of a hub, a shelf or Week, 7.1.)
+  // (The stats pages give none, Last 7 days among them: a hub, a shelf and
+  // Week have no tracks of their own, 7.1.)
   return libraryPage_.shownTracks();
 }
 
@@ -3322,13 +3327,15 @@ void Ui::statsEdge(const char* why) {
 }
 
 bool Ui::statsCloseReaders() {
+  // (The page statsLeave() found shown: a stats page, or the Artists root.)
+  LibraryTabPage* const p = page_ == &statsPage_ ? static_cast<LibraryTabPage*>(&statsPage_) : &libraryPage_;
   bool closed = false;
-  if (sheet_.up() && sheetOwner_ == &libraryPage_) {
+  if (sheet_.up() && sheetOwner_ == p) {
     sheet_.close();
     closed = true;
-    libraryPage_.onSheet(-1);  // (its held row forgotten, as closeModal(true) tells it)
+    p->onSheet(-1);  // (its held row forgotten, as closeModal(true) tells it)
   }
-  if (jumpGrid_.up() && jumpSource_ == &libraryPage_) {
+  if (jumpGrid_.up() && jumpSource_ == p) {
     jumpGrid_.close();
     jumpSource_ = nullptr;
     closed = true;
@@ -3338,8 +3345,10 @@ bool Ui::statsCloseReaders() {
 }
 
 bool Ui::statsLeave(bool entryToo) {
-  const bool shown = started_ && !suspended_ && page_ == &libraryPage_ &&
-                     (entryToo ? libraryPage_.statsReads() : libraryPage_.statsShown());
+  // A stats page, or (`entryToo`) the Artists root, whose first row reads the
+  // lifetime.
+  const bool shown = started_ && !suspended_ &&
+                     (page_ == &statsPage_ || (entryToo && page_ == &libraryPage_ && libraryPage_.statsReads()));
   if (!shown) return false;
   if (statsCloseReaders()) statusHash_ = 0;  // (the status line under the sheet: drawn again)
   page_->leave();  // (its place into its ref while its rows are there)
@@ -3379,8 +3388,8 @@ __attribute__((noinline)) bool Ui::statsUndated() {
 }
 
 void Ui::statsNewsPass(const char* why, bool wake) {
-  if (!started_ || suspended_ || page_ != &libraryPage_ || !libraryPage_.statsShown()) return;
-  if (libraryPage_.statsNews(why, wake)) {
+  if (!started_ || suspended_ || page_ != &statsPage_) return;
+  if (statsPage_.statsNews(why, wake)) {
     Serial.println("[ui] stats: the snapshot released under the page: attached again at 0 rows");
     statsReattach(nullptr);
   }
@@ -3421,11 +3430,15 @@ void Ui::statsPrint() {
                   static_cast<unsigned>(hostPhase.version));
   }
   if (!started_ || suspended_) return;
+  if (page_ == &statsPage_) {
+    statsPage_.printStats();
+    return;
+  }
   if (page_ != &libraryPage_) {
     Serial.printf("[ui] stats: the page shown: %s (tab %s)\n", pageKindName(nav_.top().kind), NavModel::name(nav_.tab()));
     return;
   }
-  libraryPage_.printStats();
+  libraryPage_.printStats();  // (the Artists root's entry row, or "not a stats page")
 }
 
 void Ui::statsCommand(const char* a) {

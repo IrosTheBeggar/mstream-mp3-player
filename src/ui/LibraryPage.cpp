@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// The Library (the tab bar spec §6.2, mockups 07-15, with the review's
-// grafts; the page's shape is in Pages.h). Every action shows a toast with
-// Undo (and View after an add: the Queue at the added tracks). Browsing a
-// synthetic library ('uil<n>' on the console, to see the lists at the
-// scale of thousands) is look-only: its ids aren't the player's.
+// The Library's own lists (the tab bar spec §6.2, mockups 07-15, with the
+// review's grafts; the page's shape is in Pages.h): the root's three
+// segments, an artist, an album, all an artist's tracks, a folder; the
+// Albums list's mood filter; and, last in this file, the Artists root's
+// first row, the way in to the listening stats. What it shares with the
+// stats' pages (the place shown, what plays, a row's actions and their
+// toasts, a held row's sheet) is LibraryTabPage.cpp.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "LibraryText.h"
-#include "QueueView.h"
+#include "StatsView.h"
 #include "TagText.h"
 #include "TextFold.h"
 #include "UiStrings.h"
@@ -20,6 +22,7 @@
 #include "ui/Fonts.h"
 #include "ui/Gfx.h"
 #include "ui/Icons.h"
+#include "ui/LibraryParts.h"
 #include "ui/Pages.h"
 #include "ui/Theme.h"
 #include "ui/Thumbs.h"
@@ -27,15 +30,16 @@
 
 namespace ui {
 
+using libraryparts::kActions;
+using libraryparts::kTextX;
+using libraryparts::page;
 using uistr::S;
+namespace sv = statsview;
 
 namespace {
 
 const uint16_t kDiscColours[] = {0xFB49, 0x3EBE, 0xFE07, 0x4ECF, 0xA45F, 0xF396};
-const S kActions[3] = {S::library_action_play, S::library_action_play_next, S::library_action_queue};
 const S kSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
-// The band shows at most 5 rows (4 whole ones and a part): room for them.
-constexpr uint32_t kMaxShownRows = 8;
 // The console's names for them (it speaks English, whatever the UI's language).
 const char* const kSegmentNames[3] = {"Artists", "Albums", "Folders"};
 
@@ -45,37 +49,16 @@ uint16_t discColour(const char* name) {
   return kDiscColours[h % 6];
 }
 
-NavModel::PageRef page(PageKind kind, uint32_t id) {
-  NavModel::PageRef p;
-  p.kind = static_cast<uint8_t>(kind);
-  p.id = id;
-  return p;
-}
+// A text's width in Small (statsview's entry line measures by it).
+int smallWidth(const char* text, void*) { return Fonts::instance().width(Font::Small, text); }
 
 }  // namespace
 
-LibraryPage::LibraryPage(Ui& ui) : Page(ui), albums_(psramAlloc, psramFree) {}
+LibraryPage::LibraryPage(Ui& ui, LibraryTexts& texts) : LibraryTabPage(ui, texts), albums_(psramAlloc, psramFree) {}
 
 // ---- where things are ----
 
-const LibraryIndex* LibraryPage::index() const {
-  const LibraryIndex* i = const_cast<Ui&>(ui_).browseIndex();
-  if (!i || !i->ready()) return nullptr;
-  // An id from before a rebuild is gone (the Ui resets the stacks, but be safe).
-  switch (kind_) {
-    case PageKind::Artist:
-    case PageKind::ArtistTracks: return id_ < i->artistCount() ? i : nullptr;
-    case PageKind::Album: return id_ < i->albumCount() ? i : nullptr;
-    case PageKind::Folder: return id_ < i->folderCount() ? i : nullptr;
-    default: return i;
-  }
-}
-
-bool LibraryPage::real() const { return !ui_.browsingSynthetic(); }
-
 LibraryPage::RowRef LibraryPage::rowAt(uint32_t row) const {
-  // A stats shelf's rows are the visit's snapshot's (LibraryStats.cpp).
-  if (kind_ == PageKind::StatsShelf) return statsRowAt(row);
   RowRef r;
   const LibraryIndex* i = index();
   if (!i) return r;
@@ -173,108 +156,32 @@ LibraryIndex::Span LibraryPage::pageTracks() const {
   }
 }
 
-bool LibraryPage::container(const RowRef& r, LibraryIndex::Span* span, const char** name) const {
-  const LibraryIndex* i = index();
-  if (!i) return false;
-  switch (r.kind) {
-    case RowKind::None:  // the page's own
-      switch (kind_) {
-        case PageKind::Artist:
-        case PageKind::ArtistTracks:
-          *span = i->tracksOfArtist(id_);
-          *name = librarytext::artistShown(*i, id_);
-          return true;
-        case PageKind::Album:
-          *span = i->tracksOfAlbum(id_);
-          *name = librarytext::albumShown(*i, id_);
-          return true;
-        case PageKind::Folder:
-          *span = i->treeTracks(id_);
-          *name = i->folderName(id_);
-          return true;
-        case PageKind::Library:
-          if (segment() != LibrarySegment::Folders) return false;
-          *span = i->treeTracks(LibraryIndex::rootFolder());
-          *name = tr(S::library_everything);
-          return true;
-        default:
-          return false;
-      }
-    case RowKind::Artist:
-    case RowKind::AllTracks:
-      *span = i->tracksOfArtist(r.id);
-      *name = librarytext::artistShown(*i, r.id);
-      return true;
-    case RowKind::Album:
-      *span = i->tracksOfAlbum(r.id);
-      *name = librarytext::albumShown(*i, r.id);
-      return true;
-    case RowKind::Folder:
-      *span = i->treeTracks(r.id);
-      *name = i->folderName(r.id);
-      return true;
-    default:
-      return false;
-  }
-}
-
-// A track's title: the catalog's for the card's library (its tag's, or the
-// playing track's fresher tags: TrackCatalog's overlay), the synthetic
-// index's own otherwise. Cut to `size` at a character boundary.
-size_t LibraryPage::titleOf(uint32_t track, char* buf, size_t size) const {
-  if (size == 0) return 0;
-  buf[0] = 0;
-  if (real()) return ui_.player().catalog().title(track, buf, size);
-  const LibraryIndex* i = index();
-  if (!i || track >= i->trackCount()) return 0;
-  uint8_t len = 0;
-  const char* t = i->trackTitle(track, &len);
-  const int n = snprintf(buf, size, "%.*s", static_cast<int>(len), t);
-  return n < 0 ? 0 : static_cast<size_t>(n) < size ? static_cast<size_t>(n) : size - 1;
-}
-
 // ---- what plays now ----
 
 void LibraryPage::notePlaying() {
-  playTrack_ = playAlbum_ = playArtist_ = LibraryIndex::kNone;
+  LibraryTabPage::notePlaying();
+  // The folders on its path: their rows are tinted too.
   playDepth_ = 0;
   const LibraryIndex* i = index();
-  const AppState& s = ui_.state();
-  if (!i || !real() || s.current < 0 || s.trackId >= i->trackCount()) return;
-  playTrack_ = s.trackId;
-  const LibraryIndex::Track& t = i->track(s.trackId);
-  playAlbum_ = t.album;
-  playArtist_ = t.artist;
-  for (uint32_t f = t.folder; f != LibraryIndex::kNone && playDepth_ < static_cast<int>(sizeof(playFolders_) / 4);
-       f = i->folder(f).parent) {
+  if (!i || playTrack_ == LibraryIndex::kNone) return;
+  for (uint32_t f = i->track(playTrack_).folder;
+       f != LibraryIndex::kNone && playDepth_ < static_cast<int>(sizeof(playFolders_) / 4); f = i->folder(f).parent) {
     playFolders_[playDepth_++] = f;
   }
 }
 
 bool LibraryPage::playing(const RowRef& r) const {
-  if (playTrack_ == LibraryIndex::kNone) return false;
-  switch (r.kind) {
-    case RowKind::Artist: return r.id == playArtist_;
-    case RowKind::Album: return r.id == playAlbum_;
-    case RowKind::Track:
-    case RowKind::File:
-    case RowKind::Ranked: return r.id == playTrack_;
-    case RowKind::Folder:
-      for (int k = 0; k < playDepth_; ++k) {
-        if (playFolders_[k] == r.id) return true;
-      }
-      return false;
-    default: return false;
+  if (r.kind != RowKind::Folder) return LibraryTabPage::playing(r);
+  for (int k = 0; k < playDepth_; ++k) {
+    if (playFolders_[k] == r.id) return true;
   }
+  return false;
 }
 
 // The row that holds what plays now; -1 if none here. A search through
 // the page's rows: at most the list's length, once, when a page opens.
 int32_t LibraryPage::playingRow() const {
   if (playTrack_ == LibraryIndex::kNone) return -1;
-  // A stats page's: a shelf's first ranked row with the track, or its
-  // album's on Not played yet (the snapshot's ids, not a walk of rowAt()).
-  if (statsShown()) return statsPlayingRow();
   const uint32_t n = const_cast<LibraryPage*>(this)->rows();
   for (uint32_t r = 0; r < n; ++r) {
     if (playing(rowAt(r))) return static_cast<int32_t>(r);
@@ -285,13 +192,8 @@ int32_t LibraryPage::playingRow() const {
 // ---- the page ----
 
 void LibraryPage::enter(NavModel::PageRef& ref) {
-  kind_ = static_cast<PageKind>(ref.kind);
-  id_ = ref.id;
+  enterPlace(ref);
   if (kind_ == PageKind::Library && id_ > 2) id_ = ref.id = 0;
-  ref_ = &ref;
-  touchInList_ = false;
-  headerPressed_ = 0;
-  drawnTrack_ = ui_.state().trackId;
   discs_.clear();
   if (kind_ == PageKind::Album && index()) discs_.set(*index(), id_);
   notePlaying();
@@ -300,36 +202,14 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   enterFilter(ref);
-  // The Artists root's entry row, decided now for this visit (7.3); a stats
-  // page's shape and minute as it comes up, and an ask due made (D9).
+  // The Artists root's entry row, decided now for this visit (7.3).
   latchEntry();
-  if (statsShown()) statsEntering();
-  repaintHeader();
-  const bool showPlaying = ref.scrollPx == kShowPlaying;
-  // (A stats shelf whose rows are pending keeps it in its ref, 7.2: its
-  // rows' arrival finds the playing one, statsFollow().)
-  if (showPlaying && !pending()) ref.scrollPx = -1;
-  ListView& list = ui_.list();
-  list.attach(this, &ref, 0);
-  // From Now Playing: the playing track's row (or what holds it) on
-  // screen, with a row of context above it when the list has to move.
-  const int32_t row = showPlaying ? playingRow() : -1;
-  if (row >= 0) {
-    const uint32_t item = list.layout().itemOfRow(static_cast<uint32_t>(row));
-    if (list.layout().reveal(item, 0, ListView::kHeight) != 0) {
-      list.scrollTo((static_cast<int32_t>(item) - 1) * ListLayout::kPitch);
-    }
-  }
+  enterList(ref);
 }
 
 void LibraryPage::leave() {
   ui_.list().detach();
   if (root() && ref_) segScroll_[static_cast<int>(segment())] = ref_->scrollPx;
-}
-
-void LibraryPage::repaint() {
-  repaintHeader();
-  ui_.repaintList();
 }
 
 void LibraryPage::repaintHeader() {
@@ -339,8 +219,6 @@ void LibraryPage::repaintHeader() {
     ui_.drawHeader(header());
   }
 }
-
-void LibraryPage::home() { ui_.list().scrollTo(0); }
 
 // Artists | Albums | Folders, the root's header (mockups 07, 13, 14).
 void LibraryPage::drawSegments() {
@@ -396,14 +274,10 @@ void LibraryPage::switchSegment(LibrarySegment seg) {
   Serial.printf("[ui] library: %s\n", kSegmentNames[static_cast<int>(seg)]);
 }
 
-// Two levels down (the root > an artist > an album), the root crumb.
-bool LibraryPage::crumb() const { return ui_.nav().depth() > 2; }
-
 Header LibraryPage::header() const {
-  if (statsShown()) return statsHeader();
-  char* sub = headerSub_;
-  char* path = headerPath_;
-  const size_t subSize = sizeof(headerSub_), pathSize = sizeof(headerPath_);
+  char* sub = texts_.sub;
+  char* path = texts_.path;
+  const size_t subSize = sizeof(texts_.sub), pathSize = sizeof(texts_.path);
   Header h;
   h.sub = sub;
   sub[0] = 0;
@@ -463,79 +337,14 @@ Header LibraryPage::header() const {
 }
 
 bool LibraryPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
-  // What plays is marked (tinted, the EQ glyph) in every list: at a track
-  // change, the rows on screen whose mark changes are drawn again in
-  // place (the one that played, the one that plays: usually neither is on
-  // screen), not the whole band (50-78 ms, 80-110 with an MP3 playing, at
-  // every track change while the Library was up).
-  const uint32_t t = ui_.state().trackId;
-  if (t != drawnTrack_) {
-    drawnTrack_ = t;
-    ListView& list = ui_.list();
-    uint32_t first = 0, last = 0;
-    const bool shown = list.visibleRows(&first, &last) && last - first < kMaxShownRows;
-    bool before[kMaxShownRows] = {};
-    if (shown) {
-      for (uint32_t r = first; r <= last; ++r) before[r - first] = playing(rowAt(r));
-    }
-    notePlaying();
-    if (shown) {
-      for (uint32_t r = first; r <= last; ++r) {
-        if (before[r - first] != playing(rowAt(r))) list.refreshRow(r);
-      }
-    }
-    // (A row the list keeps rendered just outside the band may be the one
-    // whose mark changed: those are rendered again when they come on.)
-    list.forgetHidden();
-  }
-  // The stats page's shape and minute, the entry row's fold (RAM, us).
-  if (statsShown() || entry_ == EntryRow::Counting) statsUpdate();
+  marksFollow();
+  // The entry row's fold (RAM, us).
+  if (entry_ == EntryRow::Counting) entryUpdate();
   const bool frame = ui_.list().update(nowMs, frameDue, wholeRows);
-  if (frame && statsShown()) statsFrame();
   // The Albums segment's dot comes and goes once the list rests, never a
   // header push in the middle of a fling (7.5).
   if (root() && !ui_.list().animating() && dotDue() != drawnDot_) drawSegments();
   return frame;
-}
-
-bool LibraryPage::animating() const { return ui_.list().animating(); }
-
-// A row with a sprite shows the album: on screen, or kept beside the band
-// (rendered ahead of where the list was going, a resting list's neighbours:
-// their covers are worth having when they come on).
-bool LibraryPage::showsCover(uint32_t album) const {
-  if (!real()) return false;
-  uint32_t rows[ListView::kSlots];
-  const int n = ui_.list().heldRows(rows);
-  for (int k = 0; k < n; ++k) {
-    const RowRef rr = rowAt(rows[k]);
-    if (rr.kind == RowKind::Album && rr.id == album) return true;
-  }
-  return false;
-}
-
-// An album's cover arrived: into every row that shows the album and has a
-// sprite, on screen or kept beside the band, and where it shows its 40 x 40
-// pushed alone (ListView::patchRow()). The row rendered and pushed whole
-// for it was 9 ms of the loop a cover, each time a list of albums stopped,
-// and the rows kept beside the band were forgotten at each arrival, to be
-// rendered again: by the first frame of a swipe that came before they were.
-void LibraryPage::thumbReady(uint32_t album) {
-  if (!real()) return;
-  ListView& list = ui_.list();
-  uint32_t rows[ListView::kSlots];
-  const int n = list.heldRows(rows);
-  const uint16_t* px = nullptr;
-  for (int k = 0; k < n; ++k) {
-    const RowRef rr = rowAt(rows[k]);
-    if (rr.kind != RowKind::Album || rr.id != album) continue;
-    // (Asked only once a row shows the album: the large size alone may have
-    // arrived, Now Playing's, and a miss here asks for the small one.)
-    if (!px) px = ui_.thumbs().get(album, ThumbCache::Size::Small);
-    if (!px) return;
-    list.patchRow(rows[k], ListView::kThumbX, ListView::kThumbY, ListView::kThumbPx, ListView::kThumbPx,
-                  ListView::paintThumb, const_cast<uint16_t*>(px));
-  }
 }
 
 void LibraryPage::onEvent(const InputEvent& e) {
@@ -590,13 +399,9 @@ void LibraryPage::describe(char* buf, size_t size) const {
                          static_cast<unsigned long>(const_cast<LibraryPage*>(this)->rows()),
                          playTrack_ == LibraryIndex::kNone ? -1L : static_cast<long>(playTrack_));
   if (n < 0 || static_cast<size_t>(n) >= size) return;
-  // The stats pages (uiS says more), and Artists' entry row.
-  if (statsShown()) {
-    snprintf(buf + n, size - n, ", the listening stats' page (uiS: its look and lines)");
-    return;
-  }
+  // Artists' entry row (uiS says more).
   if (entry_ != EntryRow::None) {
-    snprintf(buf + n, size - n, ", the listening stats' row first (%s)", headerSub_);
+    snprintf(buf + n, size - n, ", the listening stats' row first (%s)", texts_.sub);
     return;
   }
   if (!moodRow()) return;
@@ -613,7 +418,6 @@ void LibraryPage::describe(char* buf, size_t size) const {
 // ---- the list ----
 
 uint32_t LibraryPage::rows() {
-  if (statsShown()) return statsRows();  // (from RAM and the snapshot, not the index)
   const LibraryIndex* i = index();
   if (!i) return 0;
   switch (kind_) {
@@ -634,14 +438,8 @@ uint32_t LibraryPage::rows() {
   }
 }
 
-uint16_t LibraryPage::accent() { return accent::Library; }
-
 bool LibraryPage::topBar() {
   if (!index()) return false;
-  // The stats pages: no container bar on the hub or Last 7 days (7.4, 7.7);
-  // a shelf's comes with its rows (7.6: none with none landed, on Try
-  // again, nor on Not played yet).
-  if (statsShown()) return statsTopBar();
   // Albums: the mood filters' first row, on a card with mood data (4.2).
   if (root() && segment() == LibrarySegment::Albums) return moodRow();
   // Artists: the listening stats' row while latched (7.3: reload() asks
@@ -654,59 +452,22 @@ bool LibraryPage::topBarIsRow() {
   return root() && (segment() == LibrarySegment::Albums || segment() == LibrarySegment::Artists);
 }
 
-bool LibraryPage::alphabetical() { return railRows() > 0; }
-
 uint32_t LibraryPage::railRows() {
   const LibraryIndex* i = index();
   if (!i) return 0;
   if (root() && segment() == LibrarySegment::Artists) return i->artistCount();
   if (root() && segment() == LibrarySegment::Albums) return albumsShown(*i).count;  // (30 or under: no rail)
   if (folderList()) return i->subfolders(folderId()).count;  // its files after them aren't in the grid
-  if (kind_ == PageKind::StatsShelf) return statsRailRows();  // (Not played yet's albums, A-Z)
   return 0;
 }
 
-const char* LibraryPage::rowName(uint32_t row) const {
-  const LibraryIndex* i = index();
-  if (!i) return "";
-  const RowRef r = rowAt(row);
-  switch (r.kind) {
-    case RowKind::Artist: return i->artistName(r.id);
-    case RowKind::Album: return i->albumName(r.id);
-    case RowKind::Folder: return i->folderName(r.id);
-    case RowKind::Track:
-    case RowKind::File: return i->trackFileName(r.id);
-    default: return "";
-  }
-}
-
-// The artists and albums sort by their sort keys (a sort tag, else the
-// name) past a leading "The" (textfold::sortName(): "The Lantern Choir"
-// under L, "Daniel Bowery" tagged "Bowery, Daniel" under B), so their rail, their
-// rows' letters and the jump grid go by that, as the index's buckets do; the
-// folders sort by their names as they are.
-const char* LibraryPage::railName(uint32_t row) {
-  const LibraryIndex* i = index();
-  if (!i) return "";
-  const RowRef r = rowAt(row);
-  if (r.kind == RowKind::Artist) return librarytext::railName(*i, LibraryIndex::View::Artists, r.id);
-  if (r.kind == RowKind::Album) return librarytext::railName(*i, LibraryIndex::View::Albums, r.id);
-  return rowName(row);
-}
-
-char LibraryPage::railKey(uint32_t row) { return textfold::railKey(railName(row)); }
-
 const char* LibraryPage::jumpTitle() {
   if (root()) return tr(kSegments[static_cast<int>(segment())]);
-  if (kind_ == PageKind::StatsShelf) return tr(statsview::shelfTitle(statsview::shelfOf(id_)));  // (Not played yet)
   const LibraryIndex* i = index();
   return i && kind_ == PageKind::Folder ? i->folderName(id_) : "";
 }
 
-bool LibraryPage::tinted(uint32_t row) { return playing(rowAt(row)); }
-
 const char* LibraryPage::emptyText() {
-  if (statsShown()) return statsEmptyText();
   if (real() && ui_.state().libraryFenced) return tr(S::library_updating_list);  // (the status line says it too)
   const LibraryIndex* i = const_cast<Ui&>(ui_).browseIndex();
   if (!i || !i->ready()) return tr(S::library_empty_no_music);
@@ -718,7 +479,6 @@ const char* LibraryPage::emptyText() {
 // The root with nothing to show (spec §7): no card, or a card without
 // music; both with Try again.
 bool LibraryPage::emptyState(EmptyState& e) {
-  if (statsShown()) return statsEmptyState(e);
   if (!root() || !real()) return false;
   const AppState& s = ui_.state();
   if (s.libraryFenced) return false;  // the library update's fence: emptyText()'s line, not "No music"
@@ -739,21 +499,8 @@ bool LibraryPage::emptyState(EmptyState& e) {
 }
 
 void LibraryPage::onEmptyAction(int i) {
-  // By the page's kind (7.5): the hub with nothing played has one button,
-  // Shuffle all (its toast, toast.shuffling, is shuffleAll()'s); Last 7
-  // days', Try again (7.7: the visit asked again); the root's are the
-  // card's (Try again, Format...) or the music's (Try again).
-  if (kind_ == PageKind::StatsHub) {
-    // (View 2's empty hub, a made-up view: look only, uiSx<n>.)
-    if (ui_.statsLookOnly(statsview::Act::ShuffleAll, "Shuffle all")) return;
-    ui_.shuffleAll();
-    return;
-  }
-  if (kind_ == PageKind::StatsWeek) {
-    weekTryAgain();
-    return;
-  }
-  if (statsShown()) return;  // (a shelf has none: its line, or its Try again row)
+  // The root's: the card's (Try again, Format...) or the music's (Try
+  // again).
   const AppState& s = ui_.state();
   if (!s.card && s.libraryTracks == 0) {
     if (i == 1) {
@@ -767,25 +514,9 @@ void LibraryPage::onEmptyAction(int i) {
   ui_.host().rescanLibrary();  // the Library starts over (libraryChanged)
 }
 
-// The stats pages' rows and the rest, each in a frame of its own, side by
-// side under this one (32 B): neither's buffers stack on the other's under
-// the glyph store's draw, the loop task's deepest text path. (A shelf's
-// row that is the Library's own, Not played yet's album, is drawn by
-// drawLibraryRow() once drawShelfRow() has returned.)
-void LibraryPage::drawRow(ListView::Row& r) {
-  switch (kind_) {
-    case PageKind::StatsHub: drawStatsRow(r); return;
-    case PageKind::StatsShelf: {
-      // (The row handed back, not `r` kept across the call: this frame
-      // stays 32 B, no spill.)
-      ListView::Row* const own = drawShelfRow(r);
-      if (own) drawLibraryRow(*own);
-      return;
-    }
-    case PageKind::StatsWeek: return;  // (no rows: its body, drawBody())
-    default: drawLibraryRow(r); return;
-  }
-}
+// (The rows in a frame of their own under this one, as they were when the
+// stats pages' rows were drawn from here too: StatsPage::drawRow().)
+void LibraryPage::drawRow(ListView::Row& r) { drawLibraryRow(r); }
 
 void LibraryPage::drawLibraryRow(ListView::Row& r) {
   const LibraryIndex* i = index();
@@ -807,21 +538,12 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       ListView::lines(r, x, right, shown, strlen(shown), sub, strlen(sub), titleInk, titleFont);
       break;
     }
-    case RowKind::Album: {
-      Thumbs& thumbs = ui_.thumbs();
-      const uint16_t* px = real() && thumbs.hasCover(rr.id) ? thumbs.get(rr.id, ThumbCache::Size::Small) : nullptr;
-      const int x = ListView::thumb(r, px);
-      const int right = ListView::chevron(r);
-      // The root's A-Z (and Not played yet's, A-Z too: 7.6): its artist
-      // line and year; an artist's (newest first): its year and its tracks.
-      librarytext::albumSub(*i, rr.id,
-                            root() || kind_ == PageKind::StatsShelf ? librarytext::AlbumPlace::AZ
-                                                                    : librarytext::AlbumPlace::OfArtist,
-                            sub, sizeof(sub));
-      const char* shown = librarytext::albumShown(*i, rr.id);
-      ListView::lines(r, x, right, shown, strlen(shown), sub, strlen(sub), titleInk, titleFont);
+    case RowKind::Album:
+      // The root's A-Z: its artist line and year; an artist's (newest
+      // first): its year and its tracks.
+      libraryparts::albumRow(r, *i, rr.id, real() ? &ui_.thumbs() : nullptr, now,
+                             root() ? librarytext::AlbumPlace::AZ : librarytext::AlbumPlace::OfArtist, sub, sizeof(sub));
       break;
-    }
     case RowKind::AllTracks: {
       const int right = ListView::chevron(r);
       r.c.fillRoundRect(r.x + 6, 1, 40, 40, 4, col::BTN);
@@ -892,142 +614,12 @@ int LibraryPage::actions(int32_t row, const char* labels[3]) {
   return 3;
 }
 
-void LibraryPage::act(const IdView& span, int32_t start, int action, const char* name) {
-  if (!real()) {
-    ui_.toast(tr(S::library_synthetic), false);
-    return;
-  }
-  const LibraryIndex* i = index();
-  if (!i || span.count == 0) return;
-  PlaybackController& p = ui_.player();
-  QueueModel& q = ui_.queue();
-  // A single track is called by its title.
-  char what[96];
-  if (span.count == 1 || start >= 0) titleOf(span[start >= 0 ? static_cast<uint32_t>(start) : 0], what, sizeof(what));
-  // An add is read off the queue after the call (queueview::addOutcome()),
-  // never worked out before it: the call first takes a gapless join the
-  // backend has heard, which moves the current entry, and what an add can
-  // push out moves with it (docs/QUEUE-MODES.md 15.8).
-  const uint32_t sizeBefore = q.size();
-  bool ok = false;
-  switch (action) {
-    case 0:
-      // A tapped track plays first; a container's Play (an artist, an
-      // album, a folder, "Play all N") starts on the first, or, while
-      // shuffled, on a random track (docs/QUEUE-MODES.md section 2.5).
-      ok = p.playNow(span, start >= 0 ? static_cast<uint32_t>(start) : PlaybackController::kAnyStart);
-      break;
-    case 1:
-      ok = p.playNext(span);
-      break;
-    default:
-      ok = p.addToQueue(span);
-      break;
-  }
-  // The queue's cap (QueueModel::kMaxEntries, docs/QUEUE-MODES.md 15): a
-  // Play takes 5,000 of a bigger set; an add as many as fit, after pushing
-  // out what already played to make room (15.8: the heard entries before
-  // the current one, oldest first), none when the queue is full and no
-  // played track can go (refused: its own toast).
-  const queueview::AddOutcome added = action == 0 ? queueview::AddOutcome{}
-                                                  : queueview::addOutcome(q, sizeBefore, span.count, action == 1, ok);
-  const uint32_t took = action == 0 ? std::min(span.count, QueueModel::kMaxEntries) : added.took;
-  const bool full = added.refused;
-  const uint32_t pushed = added.pushed;
-  char text[128];
-  switch (action) {
-    case 0:
-      if (ok) ui_.added().clear();  // a new queue: nothing "added" to show in it
-      if (ok && ui_.state().headphonesWait(p.state())) {
-        // The headphones aren't connected: it plays once they are (Now
-        // Playing shows the wait, and its way out). (A start the listening
-        // stats hold a moment says Playing.)
-        const char* plays = start >= 0 ? what : name;
-        if (ui_.state().btName[0]) {
-          trf(text, sizeof(text), S::library_waiting_for, ui_.state().btName, plays);
-        } else {
-          trf(text, sizeof(text), S::library_waiting_for_headphones, plays);
-        }
-      } else if (start < 0 && took < span.count) {
-        // A container past the cap: the news is what the queue took.
-        queueview::cappedText(queueview::Capped::Play, took, span.count, text, sizeof(text));
-      } else {
-        trf(text, sizeof(text), S::library_playing, start >= 0 ? what : name);
-      }
-      break;
-    case 1:
-      if (pushed > 0) {
-        // The news is what went to make room (the toast's Undo brings it back).
-        queueview::pushedText(queueview::Capped::Next, took, span.count, pushed, text, sizeof(text));
-      } else if (took < span.count) {
-        queueview::cappedText(queueview::Capped::Next, took, span.count, text, sizeof(text));
-      } else if (span.count == 1) {
-        trf(text, sizeof(text), S::library_plays_next, what);
-      } else {
-        trnf(text, sizeof(text), S::library_plays_next_many, span.count, span.count);
-      }
-      break;
-    default:
-      if (pushed > 0) {
-        queueview::pushedText(queueview::Capped::Add, took, span.count, pushed, text, sizeof(text));
-      } else if (took < span.count) {
-        queueview::cappedText(queueview::Capped::Add, took, span.count, text, sizeof(text));
-      } else if (span.count == 1) {
-        trf(text, sizeof(text), S::library_added, what);
-      } else {
-        trnf(text, sizeof(text), S::library_added_many, span.count, span.count);
-      }
-      break;
-  }
-  static const char* const kVerbs[3] = {"play", "play next", "add"};
-  char outcome[128] = "";
-  int at = 0;
-  if (full) {
-    snprintf(outcome, sizeof(outcome), ": REFUSED, the queue is full (%lu) and no played track can make way",
-             static_cast<unsigned long>(QueueModel::kMaxEntries));
-  } else if (!ok) {
-    snprintf(outcome, sizeof(outcome), ": NO MEMORY");
-  } else if (took < span.count) {
-    at = snprintf(outcome, sizeof(outcome), ": %lu of them (the queue holds %lu)", static_cast<unsigned long>(took),
-                  static_cast<unsigned long>(QueueModel::kMaxEntries));
-  }
-  if (ok && pushed > 0 && at >= 0 && static_cast<size_t>(at) < sizeof(outcome)) {
-    snprintf(outcome + at, sizeof(outcome) - at, "%s %lu played pushed out to make room", at ? ";" : ":",
-             static_cast<unsigned long>(pushed));
-  }
-  Serial.printf("[ui] library: %s %lu track%s (%s)%s\n", kVerbs[action < 0 || action > 2 ? 2 : action],
-                static_cast<unsigned long>(span.count), span.count == 1 ? "" : "s", span.count == 1 ? what : name,
-                outcome);
-  if (full) {
-    // Nothing changed: the Undo (and View) the last toast offered stay on
-    // the note (docs/QUEUE-MODES.md 15.5).
-    char note[128];
-    trnf(note, sizeof(note), S::queue_cap_full, QueueModel::kMaxEntries, uistr::grouped(QueueModel::kMaxEntries));
-    ui_.refuse(note);
-    return;
-  }
-  const uint32_t viewKey = ok && action != 0 ? q.keyAt(added.first) : QueueModel::kNone;
-  ui_.toast(ok ? text : tr(S::toast_no_memory), ok, viewKey);
-}
-
 void LibraryPage::onRowAction(const RowRef& r, int action, bool topBar) {
-  // A stats page's Play, Play next, + Queue (a ranked row's bar, the top
-  // bar, a sheet's choices, Not played yet's album's sheet) under a made-up
-  // view: look only (uiSx<n>, as uil<n>'s library), the toast says so.
-  if (statsShown() && ui_.statsLookOnly(statsview::Act::Queue, "Play, Play next or + Queue")) return;
+  (void)topBar;  // (the page's own container reads None, and container() knows it by the page's kind)
   LibraryIndex::Span span;
   const char* name = "";
   if (container(r, &span, &name)) {
     act(IdView::of(span.ids, span.count), -1, action, name);
-    return;
-  }
-  // A stats shelf's ranked row, and its top bar (the page's own, `topBar`:
-  // onAction(-1)'s alone): the queue's view over the visit's snapshot
-  // (LibraryStats.cpp). A row that reads None from a bar (its look moved
-  // under it, in the pass before the restage) is refused there, never
-  // taken for the top bar's whole list (S3b's review, finding 4).
-  if (r.kind == RowKind::Ranked || (r.kind == RowKind::None && kind_ == PageKind::StatsShelf)) {
-    statsAct(r, action, topBar);
     return;
   }
   if (r.kind != RowKind::Track && r.kind != RowKind::File) return;
@@ -1040,19 +632,7 @@ void LibraryPage::onRowAction(const RowRef& r, int action, bool topBar) {
   }
 }
 
-void LibraryPage::onAction(int32_t row, int action) {
-  if (row >= 0) {
-    onRowAction(rowAt(static_cast<uint32_t>(row)), action);
-    return;
-  }
-  // The top bar: the page's own container. The Folders root has two
-  // buttons: Play all, + Queue.
-  if (root() && action == 1) action = 2;
-  onRowAction(RowRef{}, action, true);
-}
-
 ListView::Tap LibraryPage::onTap(uint32_t row) {
-  if (statsShown()) return statsTap(row);
   const RowRef r = rowAt(row);
   switch (r.kind) {
     case RowKind::Artist: ui_.push(page(PageKind::Artist, r.id)); return ListView::Tap::Handled;
@@ -1068,104 +648,14 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
 // Every row but a disc divider holds: the same three actions in a sheet,
 // without opening it.
 bool LibraryPage::holds(uint32_t row) {
-  if (statsShown()) return statsControl(row).holds;  // (the hub: none, 7.4; a shelf's tracks and albums: 7.6)
   const RowKind k = rowAt(row).kind;
   return k != RowKind::None && k != RowKind::Disc;
 }
 
 // A disc divider is no control (3.7): no highlight under the finger, no
-// tick, nothing on a tap or a hold. (The stats hub's rows by their kind:
-// statsview::controlOf(); a shelf's, shelfControlOf(): its headings none.)
+// tick, nothing on a tap or a hold.
 bool LibraryPage::pressable(uint32_t row) {
-  if (statsShown()) return statsControl(row).pressable;
   return rowAt(row).kind != RowKind::Disc;
-}
-
-void LibraryPage::onHold(uint32_t row) {
-  held_ = rowAt(row);
-  const LibraryIndex* i = index();
-  if (!i || held_.kind == RowKind::None || held_.kind == RowKind::Disc || held_.kind == RowKind::Section ||
-      held_.kind == RowKind::StatsTryAgain) {
-    held_ = RowRef{};
-    return;
-  }
-  char title[128];
-  LibraryIndex::Span span;
-  const char* name = "";
-  if (container(held_, &span, &name)) {
-    // The name cut to what the count leaves (Sheet draws the title in Small).
-    librarytext::holdTitle(Fonts::instance().fit(Font::Small), sheet::kTitleW, name, span.count, title, sizeof(title));
-  } else {
-    titleOf(held_.id, title, sizeof(title));
-  }
-  // A 4th row on a track the card's Auto DJ index knows (the engine
-  // design's 2.4): "Auto DJ from here". Albums, artists and folders keep
-  // three, as the inline bar does. (Before the index is joined, whether it
-  // knows the track is a few small reads: once a long press.) It is the
-  // sheet's first row: a sheet rises from the bottom (SheetLayout.h), so
-  // Play, Play next and + Queue stay where a 3-row sheet has them, and a
-  // tap from habit never lands on another action (as the 4th, it would sit
-  // where + Queue is on an album's sheet, and Play would be where Play
-  // next is). A stats shelf's ranked row is a track too (7.6).
-  const AppState& s = ui_.state();
-  heldDj_ = (held_.kind == RowKind::Track || held_.kind == RowKind::File || held_.kind == RowKind::Ranked) && real() &&
-            s.autoDj.usable && !s.libraryFenced && ui_.host().autoDjHasNeighbours(held_.id);
-  const char* const rows[4] = {tr(S::library_autodj_here), tr(kActions[0]), tr(kActions[1]), tr(kActions[2])};
-  if (heldDj_) {
-    ui_.openSheet(this, title, rows, 4, nullptr, /*primary=*/1);  // Play
-  } else {
-    ui_.openSheet(this, title, rows + 1, 3, nullptr, /*primary=*/0);  // Play
-  }
-}
-
-void LibraryPage::onSheet(int choice) {
-  if (choice < 0 || held_.kind == RowKind::None) return;
-  const RowRef r = held_;
-  const bool dj = heldDj_;
-  held_ = RowRef{};
-  heldDj_ = false;
-  if (dj && choice == 0) {
-    autoDjFromHere(r.id);
-    return;
-  }
-  onRowAction(r, dj ? choice - 1 : choice);
-}
-
-// "Auto DJ from here": the track as a new queue (a Play: its toast has
-// Undo), Auto DJ on, a session seeded by it (app/AutoDj::fromHere()).
-void LibraryPage::autoDjFromHere(uint32_t track) {
-  if (!real()) {
-    ui_.toast(tr(S::library_synthetic), false);
-    return;
-  }
-  // (A stats shelf's ranked row under a made-up view: look only, uiSx<n>.)
-  if (statsShown() && ui_.statsLookOnly(statsview::Act::AutoDj, "Auto DJ from here")) return;
-  if (ui_.state().libraryFenced) {
-    ui_.toast(tr(S::library_updating_wait), false);
-    return;
-  }
-  char what[96];
-  if (!titleOf(track, what, sizeof(what))) snprintf(what, sizeof(what), "%s", tr(S::queue_it));
-  const bool wasOn = ui_.state().autoDj.on;
-  if (!ui_.host().autoDjFromHere(track)) {
-    Serial.printf("[ui] library: Auto DJ from here (%s): NO MEMORY\n", what);
-    ui_.toast(tr(S::toast_no_memory), false);
-    return;
-  }
-  ui_.added().clear();  // a new queue: nothing "added" to show in it
-  char text[128];
-  if (ui_.state().headphonesWait(ui_.player().state())) {
-    // The headphones aren't connected: it plays once they are.
-    if (ui_.state().btName[0]) {
-      trf(text, sizeof(text), S::library_waiting_for, ui_.state().btName, what);
-    } else {
-      trf(text, sizeof(text), S::library_waiting_for_headphones, what);
-    }
-  } else {
-    trf(text, sizeof(text), S::toast_autodj_from_here, what);
-  }
-  Serial.printf("[ui] library: Auto DJ from here: %s\n", what);
-  ui_.autoDjToast(text, !wasOn);  // (Undo: the queue as it was, and Auto DJ off if this switched it on)
 }
 
 // ---- the Albums list's mood filter (docs/MOOD-FILTERS.md 4.2, 4.6) ----
@@ -1186,6 +676,11 @@ LibraryIndex::Span LibraryPage::albumsShown(const LibraryIndex& i) const {
 }
 
 void LibraryPage::enterFilter(NavModel::PageRef& ref) {
+  dropUnfilterable();
+  if (root() && segment() == LibrarySegment::Albums) albumsShowing(ref);
+}
+
+void LibraryPage::dropUnfilterable() {
   const LibraryIndex* i = filterIndex();
   if (i && filter_.pack() && (!real() || !i->hasMoods())) {
     // No first row to show it or clear it (4.2): it goes, not kept for a
@@ -1195,7 +690,6 @@ void LibraryPage::enterFilter(NavModel::PageRef& ref) {
     filter_ = moodfilter::Filter();
     albums_.drop();
   }
-  if (root() && segment() == LibrarySegment::Albums) albumsShowing(ref);
 }
 
 void LibraryPage::albumsShowing(NavModel::PageRef& ref) {
@@ -1348,7 +842,10 @@ void LibraryPage::onFiltersClosed(bool changed) {
   if (!changed) return;  // (the band pushed again as it was: Ui::repaintUnder())
   // The Albums list on screen: read again, from its top, once (reload()
   // only marks it: a close through a tab tap draws nothing here). Not on
-  // screen (uiMa, uiMe elsewhere): from its top when it next shows.
+  // screen (uiMa, uiMe elsewhere): from its top when it next shows. (The
+  // list's source says whether this page shows: under a stats page, which
+  // is another object, this one still holds the place it last showed, and
+  // moodRow() alone would take the Albums root for the list on screen.)
   if (!moodRow() || ui_.list().source() != this || !ref_) {
     albumsTop_ = true;
     return;
@@ -1375,6 +872,83 @@ void LibraryPage::printFilter() const {
   }
   const LibraryIndex* i = filterIndex();
   if (i && !i->hasMoods()) Serial.println("[ui] filters: no mood data on this card: a filter lets no album through");
+}
+
+// ---- the listening stats' way in: the Artists root's first row (7.3) ----
+
+void LibraryPage::latchEntry() {
+  entry_ = EntryRow::None;
+  if (!root() || segment() != LibrarySegment::Artists) return;
+  sv::Lifetime l;
+  ui_.statsLifetime(l);
+  const LibraryIndex* i = index();
+  // Absent with the stats off, the card out, behind the update's fence, on
+  // uil's synthetic library, and with no artists (D18: under a row the
+  // empty state's buttons couldn't be pressed).
+  if (!sv::entryDue(l, i != nullptr, !real(), i ? i->artistCount() : 0)) return;
+  // Its line, RAM, as of now (call 1: the lifetime one in 204 px, else the
+  // time alone; no plays).
+  const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, texts_.sub, sizeof(texts_.sub));
+  entry_ = k == sv::EntryLine::Counting ? EntryRow::Counting : EntryRow::Shown;
+}
+
+void LibraryPage::drawEntryRow(ListView::Row& r) {
+  libraryparts::drawBars(r.c);
+  // (FAINT, at right - 14.) None on "Couldn't read the stats": the row
+  // opens nothing then (onTopRowTap()).
+  if (entry_ != EntryRow::Unread) ListView::chevron(r);
+  Fonts& f = Fonts::instance();
+  f.draw(r.c, Font::Body, tr(S::stats_title), kTextX, 13, sv::kEntryRoom, col::TXT, r.bg);
+  f.draw(r.c, Font::Small, texts_.sub, kTextX, 31, sv::kEntryRoom, col::DIM, r.bg);
+}
+
+// The row's tap (after ListView's tick): the hub, when it can be shown now
+// (statsview::hubReachable(), uiSh's rule: 4.4's Off has no hub). A20's
+// "Couldn't read the stats", or a row whose stats went off since its latch,
+// opens nothing: the double buzz, no toast (its line says why). The ask is
+// the held condition's rise (Ui::showTop()), not the tap's.
+void LibraryPage::entryTap() {
+  if (entry_ == EntryRow::None) return;
+  sv::Lifetime l;
+  ui_.statsLifetime(l);
+  const LibraryIndex* i = index();
+  if (entry_ == EntryRow::Unread || !sv::hubReachable(l, i != nullptr, !real())) {
+    ui_.input().missBuzz();
+    Serial.printf("[ui] stats: the listening stats' row opens nothing now (%s)\n",
+                  entry_ == EntryRow::Unread ? "couldn't read the stats: off this session"
+                                             : "the hub isn't reachable: the stats are off");
+    return;
+  }
+  ui_.push(page(PageKind::StatsHub, 0));
+}
+
+// The row at the boot fold's end (7.3, 7.10, A20): its line drawn again in
+// place, once (update()'s, while the row reads "Counting plays…").
+void LibraryPage::entryUpdate() {
+  sv::Lifetime l;
+  ui_.statsLifetime(l);
+  if (!sv::entryFoldEnded(sv::EntryLine::Counting, l.folding)) return;
+  const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, texts_.sub, sizeof(texts_.sub));
+  entry_ = k == sv::EntryLine::Unread ? EntryRow::Unread : EntryRow::Shown;  // (Unread: no chevron, opens nothing)
+  ui_.list().refreshTopRow();
+  Serial.printf("[ui] stats: Artists' first row at the boot fold's end: \"%s\"\n", texts_.sub);
+}
+
+// uiS on a Library list: the Artists root's entry row (a stats page's own:
+// StatsPage::printStats()).
+void LibraryPage::printStats() {
+  if (root() && segment() == LibrarySegment::Artists) {
+    Serial.printf("[ui] stats: Artists' first row: %s%s%s\n",
+                  entry_ == EntryRow::None ? "none (at its enter(): the stats off, the card out, behind the "
+                                             "fence, uil's library, or no artists)"
+                  : entry_ == EntryRow::Counting ? "the listening stats' row, folding: \""
+                  : entry_ == EntryRow::Unread   ? "the listening stats' row, opening nothing (the fold ended with "
+                                                   "the stats off): \""
+                                                 : "the listening stats' row: \"",
+                  entry_ == EntryRow::None ? "" : texts_.sub, entry_ == EntryRow::None ? "" : "\"");
+  } else {
+    Serial.printf("[ui] stats: not a stats page (%s)\n", pageKindName(static_cast<uint8_t>(kind_)));
+  }
 }
 
 }  // namespace ui
