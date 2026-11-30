@@ -294,6 +294,12 @@ public:
   // link that is up keeps its level until the next connection).
   virtual void setBtPower(int choice) = 0;
 
+  // ---- the search keys (Output > Search keys; saved) ----
+  // searchboards' number (0-3), which Ui::setSearchKeys() has applied:
+  // queued, and written once the taps rest (NVS "ui"/"search_keys",
+  // app/NvsLater).
+  virtual void saveSearchKeys(int board) = 0;
+
   // ---- Auto DJ (app/AutoDj; the engine design's 5.1) ----
   // Its settings (Now Playing's "..." row, Output > Auto DJ): applied,
   // saved in NVS and logged. True: changed (false: as it was). Switching

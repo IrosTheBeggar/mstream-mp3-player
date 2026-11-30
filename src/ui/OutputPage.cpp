@@ -22,6 +22,7 @@
 #include "LibraryIndex.h"
 #include "PowerChoices.h"
 #include "ScreenPower.h"
+#include "SearchBoards.h"
 #include "UiStrings.h"
 #include "UiText.h"
 #include "ui/Fonts.h"
@@ -218,6 +219,7 @@ void OutputPage::enter(NavModel::PageRef& ref) {
   drawnSpeaker_ = speakerSig();
   drawnHaptics_ = ui_.input().hapticsOn();
   drawnCalibrated_ = ui_.input().calibrated();
+  drawnSearchKeys_ = ui_.searchKeys();
   drawnScreen_ = screenSig(ui_.state());
   drawnAutoDj_ = AutoDjPage::autoDjSig(ui_.state().autoDj);
   show(ref);
@@ -278,6 +280,12 @@ bool OutputPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   if (ui_.input().calibrated() != drawnCalibrated_ && still) {
     drawnCalibrated_ = ui_.input().calibrated();
     list.refreshRow(Calibrate);
+  }
+  // (Its tap, after the lift drew the row with the old board; or the
+  // console.)
+  if (ui_.searchKeys() != drawnSearchKeys_ && still) {
+    drawnSearchKeys_ = ui_.searchKeys();
+    list.refreshRow(SearchKeysRow);
   }
   const uint32_t lib = librarySig(ui_.state());
   if (lib != drawnLibrary_ && still) {
@@ -367,6 +375,7 @@ void OutputPage::drawRow(ListView::Row& r) {
                   tr(ui_.input().calibrated() ? S::settings_cal_on : S::settings_cal_off), col::TXT, true);
       break;
     case LanguageRow: drawLanguageRow(r); break;
+    case SearchKeysRow: drawSearchKeysRow(r); break;
     case LibraryRow: drawLibraryRow(r); break;
     case AboutRow:
       drawSetting(r, icons::kInfo, tr(S::output_about), tr(S::output_about_sub), col::TXT, true);
@@ -391,6 +400,27 @@ void OutputPage::drawLanguageRow(ListView::Row& r) {
   const char* title = tr(S::settings_language);
   const char* sub = uistr::autonym(uistr::lang());
   ListView::lines(r, x, right, title, strlen(title), sub, strlen(sub), col::TXT);
+}
+
+// "Search keys" (lib/core/SearchBoards, saved: "ui"/"search_keys"): as
+// Touch when off's row, a line for each board and its word in the pill,
+// with its icon drawn here: a small keyboard, an 18 x 12 rounded rect with
+// two rows of 1 px keys.
+void OutputPage::drawSearchKeysRow(ListView::Row& r) {
+  using namespace uitext;
+  const uint8_t board = ui_.searchKeys();
+  const int cx = r.x + 22;
+  r.c.drawRoundRect(cx - 9, 15, 18, 12, 2, col::SOFT);
+  for (int k = -6; k <= 6; k += 3) {
+    r.c.drawPixel(cx + k, 19, col::SOFT);
+    r.c.drawPixel(cx + k, 22, col::SOFT);
+  }
+  const int x = r.x + 44;
+  const int pillX = r.right - 8 - kSettingPillW;
+  const char* title = tr(S::settings_search_keys);
+  const char* sub = tr(searchboards::sub(board));
+  ListView::lines(r, x, pillX - 8, title, strlen(title), sub, strlen(sub), col::TXT);
+  valuePill(r, pillX, kSettingPillW, tr(searchboards::label(board)), col::TXT, r.pressed ? col::BTN_HI : col::BTN);
 }
 
 // The Library row (docs/METADATA.md 3.3.6): "Library: 19,410 tracks", where
@@ -790,6 +820,11 @@ ListView::Tap OutputPage::onTapAt(uint32_t row, int x, bool rightEdge) {
       break;
     case Calibrate: onTouch(); break;
     case LanguageRow: ui_.push(page(PageKind::Language)); break;
+    case SearchKeysRow:
+      // The next board (after QWERTY, Letters again), saved; a search left
+      // open in the Library tab closes (Ui::setSearchKeys()).
+      ui_.setSearchKeys(static_cast<uint8_t>((ui_.searchKeys() + 1) % searchboards::kBoards), true);
+      break;
     case LibraryRow: onRescan(); break;
     case AboutRow: ui_.push(page(PageKind::About)); break;
     default: break;

@@ -42,10 +42,32 @@ struct UnitTable {
 };
 constexpr UnitTable kUnits{};
 
+// The phone's keys (the header's "Phone keys"): a letter unit's key, '2'-'9'
+// (phoneLetters()'s), and 0 for a digit unit (no key types one). On the
+// phone's keys a typed word's byte is compared with this, in letters with
+// the unit itself.
+struct KeyTable {
+  uint8_t of[128];  // a unit (below 0x80) to its key
+  constexpr KeyTable() : of{} {
+    for (char k = '2'; k <= '9'; ++k) {
+      for (int l = 0; l < 26; ++l) {
+        if (phoneLetters(k) >> l & 1u) of['a' + l] = static_cast<uint8_t>(k);
+      }
+    }
+  }
+};
+constexpr KeyTable kKeys{};
+static_assert(kKeys.of['a'] == '2' && kKeys.of['s'] == '7' && kKeys.of['z'] == '9' && kKeys.of['0'] == 0 &&
+                  kKeys.of['9'] == 0,
+              "a letter's key; no key for a digit");
+
 // Units are 'a'-'z' or '0'-'9' (the digits sort below 'a'): only a letter
 // has a key, a kKey bit.
 inline bool isLetter(uint8_t u) { return u >= 'a'; }
 inline uint32_t letterBit(uint8_t u) { return 1u << (u - 'a'); }
+// The byte a typed word has where it matches the unit `u`: the unit itself,
+// or on the phone's keys its key (0, which no typed byte is, for a digit).
+inline uint8_t byteFor(uint8_t u, bool phone) { return phone ? kKeys.of[u] : u; }
 inline uint32_t lowest(uint32_t m) { return static_cast<uint32_t>(__builtin_ctz(m)); }
 // Bits `bit` and up of a word (none when bit is 32).
 inline uint32_t from(uint32_t bit) { return bit < 32 ? ~((1u << bit) - 1) : 0u; }
@@ -130,22 +152,39 @@ bool hasArticle(const char* s, const char* end) {
 
 // A query's typed words (the header's "Matching"), NUL-padded: a word's NUL
 // ends a comparison at its length, so a name's word is compared on its
-// first kMaxQuery + 1 units at most.
+// first kMaxQuery + 1 units at most. On the phone's keys a typed word's
+// bytes are keys: a name's unit matches one by its key (byteFor()).
 struct Typed {
   char w[kMaxWords][kMaxQuery + 1];
-  uint32_t initial[kMaxWords];  // each one's first letter (a kKey bit)
+  uint32_t initial[kMaxWords];  // the letters each one's first byte stands for (kKey bits: a key's 3 or 4)
   uint32_t n;                   // how many (a trailing space starts none)
   uint32_t all;                 // word j is bit j
   uint32_t last;                // the last one's bit
-  uint32_t initials;            // their first letters
-  uint32_t longs;               // the ones of two letters or more
-  uint32_t lead;                // a one-letter first word's letter + 1 (the masks' lead fields); 0 otherwise
-  bool trailing;                // the query ends with a space
+  uint32_t initials;            // their first letters, together
+  uint32_t longs;               // the ones of two bytes or more
+  // A one-byte first word's letters, letter l as bit l + 1 (against the
+  // masks' lead fields: a letter + 1, 0 none); 0 otherwise.
+  uint32_t lead;
+  bool trailing;  // the query ends with a space
+  bool phone;     // its bytes are the phone's keys
 
-  void parse(const char* q, uint32_t len) {
+  // Whether every typed word's first byte stands for the first letter of
+  // one of the words in `m` (an item's masks: its words' first letters).
+  // A key is several letters: each word on its own, as their union isn't
+  // all of them.
+  bool fits(uint32_t m) const {
+    if (!phone) return (initials & ~m) == 0;
+    for (uint32_t j = 0; j < n; ++j) {
+      if (!(initial[j] & m)) return false;
+    }
+    return true;
+  }
+
+  void parse(const char* q, uint32_t len, bool keys) {
     std::memset(w, 0, sizeof(w));
+    phone = keys;
     n = all = last = initials = longs = lead = 0;
-    uint32_t k = 0;  // the letters of the word being read
+    uint32_t k = 0;  // the bytes of the word being read
     for (uint32_t i = 0; i < len; ++i) {
       if (q[i] == ' ') {
         if (k && n < static_cast<uint32_t>(kMaxWords)) ++n;
@@ -157,13 +196,14 @@ struct Typed {
     if (k && n < static_cast<uint32_t>(kMaxWords)) ++n;
     trailing = len > 0 && q[len - 1] == ' ';
     for (uint32_t j = 0; j < n; ++j) {
-      initial[j] = letterBit(static_cast<uint8_t>(w[j][0]));
+      const char c = w[j][0];
+      initial[j] = phone ? phoneLetters(c) : letterBit(static_cast<uint8_t>(c));
       initials |= initial[j];
       if (w[j][1]) longs |= 1u << j;
     }
     all = (1u << n) - 1;
     last = n ? 1u << (n - 1) : 0;
-    if (n && !w[0][1]) lead = static_cast<uint32_t>(w[0][0] - 'a') + 1;
+    if (n && !w[0][1]) lead = initial[0] << 1;
   }
 };
 
@@ -174,27 +214,29 @@ struct Typed {
 struct Match {
   const Typed& t;
   const bool article;
+  const bool phone;  // t.phone (read once a name)
   uint32_t hits = 0, after = 0;
   bool lead = false;
   int word = -1;       // the word being read
   uint32_t alive = 0;  // the typed words its units have matched so far
   uint32_t pos = 0;    // its units so far
 
-  Match(const Typed& typed, bool art) : t(typed), article(art) {}
+  Match(const Typed& typed, bool art) : t(typed), article(art), phone(typed.phone) {}
   void done(uint32_t complete, uint8_t next) {
     hits |= complete;
     if ((complete & 1u) && (word == 0 || (word == 1 && article))) lead = true;
     if ((complete & t.last) && isLetter(next)) after |= letterBit(next);
   }
   bool step(uint8_t u) {
+    const uint8_t b = byteFor(u, phone);
     uint32_t keep = 0, complete = 0;
     for (uint32_t m = alive; m; m &= m - 1) {
       const uint32_t j = lowest(m);
       const uint8_t c = static_cast<uint8_t>(t.w[j][pos]);
-      if (c == u) {
-        keep |= 1u << j;
-      } else if (!c) {
+      if (!c) {
         complete |= 1u << j;  // typed word j ended before this unit: it starts the word
+      } else if (c == b) {
+        keep |= 1u << j;
       }
     }
     if (complete) done(complete, u);
@@ -248,6 +290,65 @@ struct Initials {
   void last() {}
 };
 
+// spell()'s: a text's words against the typed words not spelled yet (each
+// compared as Match compares), each one written over its bytes in `out`
+// (from its first byte, at[j]) as the first units of the first word it
+// starts: as many as it has bytes, letters all (a key matches no digit).
+struct Spell {
+  const Typed& t;
+  const bool phone;
+  char* const out;
+  const uint32_t* const at;
+  const size_t room;  // out's bytes before its NUL (the cut)
+  uint32_t pending;   // the typed words not spelled yet
+  uint32_t alive = 0, pos = 0;
+  char units[kMaxQuery];  // the word's units so far (no typed word is longer)
+
+  Spell(const Typed& typed, char* buf, const uint32_t* starts, size_t bytes)
+      : t(typed), phone(typed.phone), out(buf), at(starts), room(bytes), pending(typed.all) {}
+  // Typed words `done` end here: the units so far are theirs.
+  void spelled(uint32_t done) {
+    for (uint32_t m = done; m; m &= m - 1) {
+      const uint32_t j = lowest(m);
+      for (uint32_t k = 0; k < pos && at[j] + k < room; ++k) out[at[j] + k] = units[k];
+    }
+    pending &= ~done;
+  }
+  bool step(uint8_t u) {
+    const uint8_t b = byteFor(u, phone);
+    uint32_t keep = 0, done = 0;
+    for (uint32_t m = alive; m; m &= m - 1) {
+      const uint32_t j = lowest(m);
+      const uint8_t c = static_cast<uint8_t>(t.w[j][pos]);
+      if (!c) {
+        done |= 1u << j;
+      } else if (c == b) {
+        keep |= 1u << j;
+      }
+    }
+    if (done) spelled(done);
+    alive = keep;
+    if (pos < static_cast<uint32_t>(kMaxQuery)) units[pos] = static_cast<char>(u);
+    ++pos;
+    return keep != 0;
+  }
+  bool first(uint8_t u) {
+    if (!pending) return false;
+    alive = pending;
+    pos = 0;
+    return step(u);
+  }
+  bool next(uint8_t u) { return step(u); }
+  void last() {
+    uint32_t done = 0;
+    for (uint32_t m = alive; m; m &= m - 1) {
+      const uint32_t j = lowest(m);
+      if (!t.w[j][pos]) done |= 1u << j;
+    }
+    if (done) spelled(done);
+  }
+};
+
 }  // namespace
 
 // The engine's state, at the front of its block (Search::open() carves the
@@ -261,6 +362,10 @@ struct Search::State {
     uint32_t sec;  // its secondary words' first letters; its second word's after an article
   };
   static constexpr int kLeadShift = 27;
+  // Whether a mask's lead letter (its lead field) is one of a typed lead's
+  // letters (Typed::lead: letter l as bit l + 1, so a field of 0, none, is
+  // never one).
+  static bool leads(uint32_t lead, uint32_t mask) { return lead >> (mask >> kLeadShift) & 1u; }
   enum class Phase : uint8_t {
     Idle,
     Fold,    // the precompute: every item's names folded once, into its masks
@@ -295,6 +400,7 @@ struct Search::State {
 
   // The query.
   char query[kMaxQuery + 1] = {};
+  bool phone = false;  // its bytes are the phone's keys (setPhone())
   uint32_t len = 0;
   Typed typed = {};
   uint32_t generation = 0;
@@ -341,8 +447,10 @@ struct Search::State {
   // Stops at an index that changed under it: no keys, no results.
   void lost();
   uint32_t keysFor(uint32_t letters) const;
+  uint32_t pairsAfter(uint32_t letters) const;
   void changed();
   void toEmpty();
+  void restart();
   void startFold();
   void fold(uint32_t& budget);
   void startMatch();
@@ -369,12 +477,21 @@ uint32_t Search::State::keysFor(uint32_t letters) const {
   return k;
 }
 
+// The letters that follow any of `letters` at the start of an own word (the
+// bigram's rows together): the next keys of a query of one letter, or of
+// one phone key (its letters).
+uint32_t Search::State::pairsAfter(uint32_t letters) const {
+  uint32_t k = 0;
+  for (uint32_t m = letters & kKeyLetters; m; m &= m - 1) k |= bigram[lowest(m)];
+  return k;
+}
+
 // The query changed: its rows go, its answers are owed (the old ones stand
 // until its work ends).
 void Search::State::changed() {
   if (++generation == 0) generation = 1;
   ranked = 0;
-  typed.parse(query, len);
+  typed.parse(query, len, phone);
 }
 
 void Search::State::lost() {
@@ -395,6 +512,18 @@ void Search::State::toEmpty() {
   for (int k = 0; k < 3; ++k) counts[k] = leadCounts[k] = 0;
   keys = keysFor(ownLetters);
   lastItems = lastNames = 0;
+}
+
+// To "" (clear(), setPhone()): no relaxed set or space held, the generation
+// moved, a work running dropped and the precompute's answers; the
+// precompute itself, if it still runs, carries on (its end gives them).
+void Search::State::restart() {
+  relaxedOf[0] = relaxedOf[1] = -1;
+  spaceAt = -1;
+  len = 0;
+  query[0] = 0;
+  changed();
+  if (phase != Phase::Fold) toEmpty();
 }
 
 void Search::State::startFold() {
@@ -493,9 +622,9 @@ void Search::State::startMatch() {
 void Search::State::match(uint32_t& budget) {
   uint32_t* const r = relaxed[into];
   const uint32_t tail = n & 31u;
-  // Typed words of one letter each and no letters to look for after them (a
-  // first letter, or a trailing space): the masks say everything, in a loop
-  // of its own (every search's first key runs it over every item).
+  // Typed words of one byte each and no letters to look for after them (a
+  // first letter or key, or a trailing space): the masks say everything, in
+  // a loop of its own (every search's first key runs it over every item).
   const bool masksOnly = !nextKeys && typed.longs == 0;
   const uint32_t initials = typed.initials, lead = typed.lead;
   while (at < words) {
@@ -511,16 +640,16 @@ void Search::State::match(uint32_t& budget) {
         bit = b + 1;
         ++workItems;
         const Masks mk = mw[b];
-        if (initials & ~(mk.own | mk.sec)) continue;
+        if (!typed.fits(mk.own | mk.sec)) continue;
         const uint32_t mbit = 1u << b;
         accR |= mbit;
-        const bool hit = (mk.own & initials) != 0;
+        const bool hit = (mk.own & initials) != 0;  // (one byte a word: the union says whether one starts an own word)
         if (hit) {
           accS |= mbit;
           const uint32_t i = at * 32 + b;
           const uint32_t kind = i < nA ? 0 : i < songs ? 1 : 2;
           ++workCounts[kind];
-          if ((mk.own >> kLeadShift) == lead || (mk.sec >> kLeadShift) == lead) {
+          if (leads(lead, mk.own) || leads(lead, mk.sec)) {
             accL |= mbit;
             ++workLeads[kind];
           }
@@ -549,8 +678,8 @@ void Search::State::match(uint32_t& budget) {
     counts[k] = workCounts[k];
     leadCounts[k] = workLeads[k];
   }
-  const bool alone = !nextKeys && !typed.trailing;  // one letter: the bigram
-  keys = keysFor(alone ? bigram[typed.w[0][0] - 'a'] : workKeys);
+  const bool alone = !nextKeys && !typed.trailing;  // one letter or key: the bigram
+  keys = keysFor(alone ? pairsAfter(typed.initial[0]) : workKeys);
   lastItems = workItems;
   lastNames = workNames;
   phase = Phase::Idle;
@@ -558,13 +687,16 @@ void Search::State::match(uint32_t& budget) {
 
 // Item i against the query: its R, S and L bits into the word's, its kind's
 // counts, its next keys. The masks first (a typed word whose first letter
-// starts none of its words rules it out; a one-letter typed word's hits are
-// the masks'); the names only where they can't say.
+// (on the phone's keys: every letter of its first key) starts none of its
+// words rules it out; a one-byte typed word's hits are the masks'); the
+// names only where they can't say.
 void Search::State::look(uint32_t i, uint32_t mbit) {
   ++workItems;
   const Masks mk = masks[i];
-  if (typed.initials & ~(mk.own | mk.sec)) return;
-  uint32_t ownCan = 0, secCan = 0;  // the typed words whose first letter starts an own (a secondary) word
+  if (!typed.fits(mk.own | mk.sec)) return;
+  // The typed words whose first letter (on the phone's keys: a letter of its
+  // first key) starts an own (a secondary) word.
+  uint32_t ownCan = 0, secCan = 0;
   for (uint32_t j = 0; j < typed.n; ++j) {
     if (mk.own & typed.initial[j]) ownCan |= 1u << j;
     if (mk.sec & typed.initial[j]) secCan |= 1u << j;
@@ -574,7 +706,7 @@ void Search::State::look(uint32_t i, uint32_t mbit) {
   const bool readOwn = (ownCan & typed.longs) || (nextKeys && (ownCan & typed.last));
   const bool readSec = (secCan & typed.longs) || (nextKeys && (secCan & typed.last) && (ownCan & ~typed.last));
   uint32_t oh = ownCan & ~typed.longs, oa = 0, sh = secCan & ~typed.longs, sa = 0;
-  bool lead = typed.lead && ((mk.own >> kLeadShift) == typed.lead || (mk.sec >> kLeadShift) == typed.lead);
+  bool lead = leads(typed.lead, mk.own) || leads(typed.lead, mk.sec);
   const LibraryIndex& ix = *index;
   uint32_t kind;
   if (i < nA) {
@@ -784,7 +916,11 @@ bool Search::type(char c) {
   State* st = s_;
   if (!st || st->phase != State::Phase::Idle) return false;
   uint32_t key = 0;
-  if (c >= 'a' && c <= 'z') key = 1u << (c - 'a');
+  if (st->phone) {
+    key = phoneLetters(c);  // live when one of its letters is
+  } else if (c >= 'a' && c <= 'z') {
+    key = 1u << (c - 'a');
+  }
   if (c == ' ') key = kKeySpace;
   if (!key || !(st->keys & key)) return false;  // (the keys hold the room and the words' rules too)
   const uint32_t before = st->keys;
@@ -829,13 +965,17 @@ bool Search::erase() {
 void Search::clear() {
   State* st = s_;
   if (!st || st->len == 0) return;  // "" already (the precompute's answers, or owed by it)
-  st->relaxedOf[0] = st->relaxedOf[1] = -1;
-  st->spaceAt = -1;
-  st->len = 0;
-  st->query[0] = 0;
-  st->changed();
-  st->toEmpty();
+  st->restart();
 }
+
+void Search::setPhone(bool on) {
+  State* st = s_;
+  if (!st || st->phone == on) return;
+  st->phone = on;  // (before restart(): its parse reads it)
+  st->restart();   // (a relaxed set of the other keys' query is no prefix of this one's)
+}
+
+bool Search::phone() const { return s_ && s_->phone; }
 
 uint32_t Search::generation() const { return s_ ? s_->generation : 0; }
 
@@ -845,7 +985,7 @@ uint32_t Search::count() const { return s_ ? s_->total() : 0; }
 
 uint32_t Search::count(Kind k) const { return s_ ? s_->counts[static_cast<int>(k)] : 0; }
 
-bool Search::rank() {
+bool Search::rank(uint32_t max) {
   State* st = s_;
   if (!st || st->phase != State::Phase::Idle || st->total() == 0) return false;
   if (!st->valid()) {
@@ -853,16 +993,17 @@ bool Search::rank() {
     return false;
   }
   const LibraryIndex& ix = *st->index;
+  const uint32_t cap = max < kMaxRanked ? max : kMaxRanked;  // (the rows' room)
   uint32_t made = 0;
-  for (uint32_t kind = 0; kind < 3 && made < kMaxRanked; ++kind) {
+  for (uint32_t kind = 0; kind < 3 && made < cap; ++kind) {
     if (!st->counts[kind]) continue;
     const LibraryIndex::Span view = kind == 0 ? ix.artistsAZ() : kind == 1 ? ix.albumsAZ() : ix.allTracks();
     const uint32_t base = kind == 0 ? 0 : kind == 1 ? st->nA : st->songs;
     // The leads in the view's order, then the rest: each pass stops at its
     // count (or the cap).
-    for (int pass = 0; pass < 2 && made < kMaxRanked; ++pass) {
+    for (int pass = 0; pass < 2 && made < cap; ++pass) {
       uint32_t left = pass == 0 ? st->leadCounts[kind] : st->counts[kind] - st->leadCounts[kind];
-      for (uint32_t k = 0; k < view.count && left && made < kMaxRanked; ++k) {
+      for (uint32_t k = 0; k < view.count && left && made < cap; ++k) {
         const uint32_t id = view[k];
         const uint32_t i = base + id;
         const uint32_t w = pass == 0 ? st->leading[i >> 5] : st->results[i >> 5] & ~st->leading[i >> 5];
@@ -889,6 +1030,7 @@ bool Search::highlight(const char* name, size_t len, size_t* from, size_t* to) c
   const State* st = s_;
   if (!st || !name || st->typed.n == 0) return false;
   const Typed& t = st->typed;
+  const bool phone = t.phone;
   const char* s = name;
   const char* const end = name + len;
   bool in = false;      // inside a word
@@ -932,10 +1074,11 @@ bool Search::highlight(const char* name, size_t len, size_t* from, size_t* to) c
         alive = isLetter(u) && (t.initials & letterBit(u)) ? t.all : 0;
       }
       if (!alive) continue;
+      const uint8_t b = byteFor(u, phone);  // (an alive word has a byte here, never 0: a digit's 0 drops it)
       uint32_t keep = 0;
       for (uint32_t m = alive; m; m &= m - 1) {
         const uint32_t j = lowest(m);
-        if (static_cast<uint8_t>(t.w[j][pos]) != u) continue;
+        if (static_cast<uint8_t>(t.w[j][pos]) != b) continue;
         if (t.w[j][pos + 1]) {
           keep |= 1u << j;
         } else {
@@ -952,6 +1095,46 @@ bool Search::highlight(const char* name, size_t len, size_t* from, size_t* to) c
   if (from) *from = start;
   if (to) *to = cover;
   return true;
+}
+
+size_t Search::spell(char* out, size_t size) const {
+  if (!out || size == 0) return 0;
+  const State* st = s_;
+  const char* const q = st ? st->query : "";
+  size_t n = 0;
+  while (q[n] && n + 1 < size) {
+    out[n] = q[n];  // as typed, the cut's bytes
+    ++n;
+  }
+  out[n] = 0;
+  if (!st || !st->phone || st->ranked == 0 || !st->valid()) return n;
+  // Each typed word's first byte in the query (no space leads it, none
+  // doubles: the words in order, as Typed::parse numbers them).
+  const Typed& t = st->typed;
+  uint32_t at[kMaxWords] = {};
+  for (uint32_t i = 0, j = 0; i < st->len && j < t.n; ++i) {
+    if (st->query[i] != ' ' && (i == 0 || st->query[i - 1] == ' ')) at[j++] = i;
+  }
+  Spell sp(t, out, at, n);
+  const LibraryIndex& ix = *st->index;
+  const uint32_t row = st->rows[0];
+  const uint32_t id = row & 0x3FFFFFFFu;
+  switch (static_cast<Kind>(row >> 30)) {
+    case Kind::Artist: walk(ix.artistName(id), nullptr, sp); break;
+    case Kind::Album:
+      walk(ix.albumName(id), nullptr, sp);
+      if (sp.pending) walk(librarytext::albumArtist(ix, id), nullptr, sp);
+      break;
+    case Kind::Song: {
+      const LibraryIndex::Track& tr = ix.track(id);
+      const char* s = ix.str(tr.title);
+      walk(s, s + tr.titleLen, sp);
+      if (sp.pending) walk(librarytext::trackArtist(ix, id), nullptr, sp);
+      if (sp.pending) walk(ix.albumName(tr.album), nullptr, sp);
+      break;
+    }
+  }
+  return n;
 }
 
 uint32_t Search::lastItems() const { return s_ ? s_->lastItems : 0; }

@@ -4,7 +4,8 @@
 // The Library's own lists (the tab bar spec §6.2, mockups 07-15, with the
 // review's grafts; the page's shape is in Pages.h): the root's three
 // segments and its header's search button, an artist, an album, all an
-// artist's tracks, a folder; the search's results (its keys are
+// artist's tracks, a folder; the search's results, and the keys page's
+// previews of them (drawPreviewRow(), drawPreviewLine(); the keys are
 // SearchPage.cpp's); the Albums list's mood filter; and, last in this
 // file, the Artists root's first row, the way in to the listening stats.
 // What it shares with the stats' pages (the place shown, what plays, a
@@ -65,7 +66,8 @@ __attribute__((noinline)) void moreText(uint32_t n, char* buf, size_t size) {
 // A found song's second line, its artist and its album ("Artist · Album",
 // the parts it has), into `sub`; returns its bytes. Joined by copies, and
 // in a frame of its own too: in drawLibraryRow(), the join made that frame
-// 16 B larger. As format() does, a part cut short ends the line.
+// 16 B larger. As format() does, a part cut short ends the line. (The keys
+// page's previews join it here too: foundText().)
 __attribute__((noinline)) size_t foundSub(const LibraryIndex& i, uint32_t track, char* sub, size_t size) {
   const char* artist = librarytext::trackArtist(i, track);
   const char* album = librarytext::albumShown(i, i.track(track).album);
@@ -394,13 +396,13 @@ Header LibraryPage::header() const {
       break;
     case PageKind::SearchResults: {
       // “gla”, and how many it found beside it (under it when that doesn't
-      // fit whole): the engine's, read now. Its query as typed less a
+      // fit whole): the engine's, read now. Its query as typed (on the
+      // phone's keys as its first row spells it: "452" is “gla”) less a
       // space at its end.
       const librarysearch::Search& s = ui_.search();
       char q[librarysearch::kMaxQuery + 1];
-      const int n = std::min(s.length(), librarysearch::kMaxQuery);
-      memcpy(q, s.query(), static_cast<size_t>(n));
-      q[n > 0 && q[n - 1] == ' ' ? n - 1 : n] = 0;
+      const size_t n = s.spell(q, sizeof(q));
+      if (n > 0 && q[n - 1] == ' ') q[n - 1] = 0;
       trf(path, pathSize, S::search_quoted, q);
       h.title = path;
       const uint32_t found = searchStale(i) ? 0 : s.count();
@@ -647,7 +649,7 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       librarytext::artistCounts(*i, rr.id, sub, sizeof(sub));
       const char* shown = librarytext::artistShown(*i, rr.id);
       if (found) {
-        drawFound(r, x, right, shown, strlen(shown), sub, strlen(sub));
+        drawFound(r, ui_.search(), x, right, shown, strlen(shown), sub, strlen(sub));
       } else {
         ListView::lines(r, x, right, shown, strlen(shown), sub, strlen(sub), titleInk, titleFont);
       }
@@ -667,7 +669,7 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
         const int right = ListView::chevron(r);
         librarytext::albumSub(*i, rr.id, place, sub, sizeof(sub));
         const char* shown = librarytext::albumShown(*i, rr.id);
-        drawFound(r, x, right, shown, strlen(shown), sub, strlen(sub));
+        drawFound(r, ui_.search(), x, right, shown, strlen(shown), sub, strlen(sub));
       } else {
         libraryparts::albumRow(r, *i, rr.id, real() ? &ui_.thumbs() : nullptr, now, place, sub, sizeof(sub));
       }
@@ -693,7 +695,7 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
         const size_t len = titleOf(rr.id, title, sizeof(title));
         const size_t subLen = foundSub(*i, rr.id, sub, sizeof(sub));
         if (found) {
-          drawFound(r, x, r.right - 8, title, len, sub, subLen);
+          drawFound(r, ui_.search(), x, r.right - 8, title, len, sub, subLen);
         } else {
           ListView::lines(r, x, r.right - 8, title, len, sub, subLen, titleInk, titleFont);
         }
@@ -829,31 +831,134 @@ bool LibraryPage::searchStale(const LibraryIndex* i) const {
 // (`title` ends at `len`: the fonts' widths are sums of advances, and the
 // found part starts and ends on whole characters, an NFD accent with its
 // letter), so no piece is copied anywhere.
-void LibraryPage::drawFound(ListView::Row& r, int x, int right, const char* title, size_t len, const char* sub,
-                            size_t subLen) {
+//
+// (Written once, inlined into its two callers: the results' rows call
+// drawFound(), whose frame is then the only one between drawLibraryRow()'s
+// and the fonts', as it was.)
+namespace {
+__attribute__((always_inline)) inline int foundTitle(M5Canvas& c, const librarysearch::Search& s, Font font, int x,
+                                                     int y, int right, const char* title, size_t len, uint16_t bg) {
   Fonts& f = Fonts::instance();
-  const int y = sub && subLen ? 13 : 21;
   const int room = right - x;
   size_t from = 0, to = 0;
-  const bool hit = title[len] == 0 && ui_.search().highlight(title, len, &from, &to) && from < to && to <= len;
-  const int whole = hit ? f.width(Font::Body, title) : 0;
-  const int fromW = hit ? f.width(Font::Body, title + from) : 0;
-  const int before = whole - fromW, part = fromW - (hit ? f.width(Font::Body, title + to) : 0);
-  const int ell = hit && whole > room ? f.width(Font::Body, "\xE2\x80\xA6") : 0;
+  const bool hit = title[len] == 0 && s.highlight(title, len, &from, &to) && from < to && to <= len;
+  const int whole = hit ? f.width(font, title) : 0;
+  const int fromW = hit ? f.width(font, title + from) : 0;
+  const int before = whole - fromW, part = fromW - (hit ? f.width(font, title + to) : 0);
+  const int ell = hit && whole > room ? f.width(font, "\xE2\x80\xA6") : 0;
   if (!hit || before + ell > room) {
     // (Nothing found in it, or the room runs out before the found part.)
-    f.draw(r.c, Font::Body, title, len, x, y, room, col::TXT, r.bg);
-  } else {
-    const int w = f.draw(r.c, Font::Body, title, from, x, y, room, col::TXT, r.bg);
-    if (whole > room && before + part + ell > room) {
-      f.draw(r.c, Font::Body, title + from, len - from, x + w, y, room - w, accent::Library, r.bg);
-    } else {
-      const int at = x + w + f.draw(r.c, Font::Body, title + from, to - from, x + w, y, room - w, accent::Library,
-                                    r.bg);
-      f.draw(r.c, Font::Body, title + to, len - to, at, y, right - at, col::TXT, r.bg);
+    return x + f.draw(c, font, title, len, x, y, room, col::TXT, bg);
+  }
+  const int w = f.draw(c, font, title, from, x, y, room, col::TXT, bg);
+  if (whole > room && before + part + ell > room) {
+    return x + w + f.draw(c, font, title + from, len - from, x + w, y, room - w, accent::Library, bg);
+  }
+  const int at = x + w + f.draw(c, font, title + from, to - from, x + w, y, room - w, accent::Library, bg);
+  return at + f.draw(c, font, title + to, len - to, at, y, right - at, col::TXT, bg);
+}
+}  // namespace
+
+int drawFoundTitle(M5Canvas& c, const librarysearch::Search& s, Font font, int x, int y, int right, const char* title,
+                   size_t len, uint16_t bg) {
+  return foundTitle(c, s, font, x, y, right, title, len, bg);
+}
+
+void drawFound(ListView::Row& r, const librarysearch::Search& s, int x, int right, const char* title, size_t len,
+               const char* sub, size_t subLen) {
+  foundTitle(r.c, s, Font::Body, x, sub && subLen ? 13 : 21, right, title, len, r.bg);
+  if (sub && subLen) Fonts::instance().draw(r.c, Font::Small, sub, subLen, x, 31, right - x, col::DIM, r.bg);
+}
+
+namespace {
+
+// A result's title and its line as its row in the results has them: an
+// artist's shown name over its counts, an album's over "Artist · 2001", a
+// song's title (the catalog's, as its rows read it) over "Artist · Album"
+// (foundSub(), the row's own join). False: no index browsed, or `it` none
+// of its items.
+bool foundText(Ui& ui, librarysearch::Search::Item it, char* title, size_t titleSize, size_t* titleLen, char* sub,
+               size_t subSize, size_t* subLen) {
+  const LibraryIndex* i = ui.browseIndex();
+  if (!i || !i->ready()) return false;
+  *titleLen = *subLen = 0;
+  switch (it.kind) {
+    case librarysearch::Kind::Artist:
+      if (it.id >= i->artistCount()) return false;
+      *titleLen = uistr::copy(title, titleSize, librarytext::artistShown(*i, it.id));
+      *subLen = librarytext::artistCounts(*i, it.id, sub, subSize);
+      return true;
+    case librarysearch::Kind::Album:
+      if (it.id >= i->albumCount()) return false;
+      *titleLen = uistr::copy(title, titleSize, librarytext::albumShown(*i, it.id));
+      *subLen = librarytext::albumSub(*i, it.id, librarytext::AlbumPlace::AZ, sub, subSize);
+      return true;
+    case librarysearch::Kind::Song: {
+      if (it.id >= i->trackCount()) return false;
+      if (!ui.browsingSynthetic()) {
+        *titleLen = ui.player().catalog().title(it.id, title, titleSize);
+      } else {
+        uint8_t n = 0;
+        const char* t = i->trackTitle(it.id, &n);
+        const int w = snprintf(title, titleSize, "%.*s", static_cast<int>(n), t);
+        *titleLen = w < 0 ? 0 : std::min(static_cast<size_t>(w), titleSize - 1);
+      }
+      *subLen = foundSub(*i, it.id, sub, subSize);
+      return true;
     }
   }
-  if (sub && subLen) f.draw(r.c, Font::Small, sub, subLen, x, 31, room, col::DIM, r.bg);
+  return false;
+}
+
+}  // namespace
+
+bool drawPreviewRow(Ui& ui, ListView::Row& r, librarysearch::Search::Item it) {
+  char title[160], sub[160];
+  size_t titleLen = 0, subLen = 0;
+  if (!foundText(ui, it, title, sizeof(title), &titleLen, sub, sizeof(sub), &subLen)) return false;
+  const LibraryIndex& i = *ui.browseIndex();
+  int x = r.x, right = r.right - 8;
+  switch (it.kind) {
+    case librarysearch::Kind::Artist:
+      x = ListView::disc(r, textfold::railKey(librarytext::railName(i, LibraryIndex::View::Artists, it.id)),
+                         discColour(i.artistName(it.id)));
+      right = ListView::chevron(r);
+      break;
+    case librarysearch::Kind::Album:
+      x = ListView::thumb(r, nullptr);
+      right = ListView::chevron(r);
+      break;
+    case librarysearch::Kind::Song:
+      x = ListView::icon(r, icons::kNote, col::DIM);
+      break;
+  }
+  drawFound(r, ui.search(), x, right, title, titleLen, sub, subLen);
+  return true;
+}
+
+// (The canvas's line: its kind's word on a chip, then the title as found
+// and its line after " · ", all in Small; the line only when its "…"
+// fits too, so nothing runs into the right margin.)
+bool drawPreviewLine(Ui& ui, M5Canvas& c, int y, uint16_t bg, librarysearch::Search::Item it) {
+  char title[160], sub[160];
+  size_t titleLen = 0, subLen = 0;
+  if (!foundText(ui, it, title, sizeof(title), &titleLen, sub, sizeof(sub), &subLen)) return false;
+  constexpr int kLeft = 8, kRight = 312, kChipPad = 5, kChipGap = 6, kChipH = 17, kChipR = 4;
+  Fonts& f = Fonts::instance();
+  const char* kind = tr(it.kind == librarysearch::Kind::Artist  ? S::search_kind_artist
+                        : it.kind == librarysearch::Kind::Album ? S::search_kind_album
+                                                                : S::search_kind_song);
+  const int kw = std::min(f.width(Font::Small, kind), uitext::kSearchKindW);
+  c.fillRoundRect(kLeft, y - kChipH / 2, kw + 2 * kChipPad, kChipH, kChipR, col::BTN);
+  f.draw(c, Font::Small, kind, kLeft + kChipPad, y, uitext::kSearchKindW, col::SOFT, col::BTN);
+  const int at =
+      drawFoundTitle(c, ui.search(), Font::Small, kLeft + kw + 2 * kChipPad + kChipGap, y, kRight, title, titleLen, bg);
+  const int dot = f.width(Font::Small, librarytext::kDot);
+  if (subLen && at + dot + f.width(Font::Small, "\xE2\x80\xA6") <= kRight) {
+    const int w = f.draw(c, Font::Small, librarytext::kDot, at, y, kRight - at, col::DIM, bg);
+    f.draw(c, Font::Small, sub, subLen, at + w, y, kRight - at - w, col::DIM, bg);
+  }
+  return true;
 }
 
 void LibraryPage::playFound(uint32_t track) {
