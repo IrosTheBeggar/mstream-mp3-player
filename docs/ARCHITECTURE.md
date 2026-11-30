@@ -2774,8 +2774,8 @@ strings.
   the sleep timer's pause); Play does. `naturalEnds()` counts the tracks
   that reached their end, so Auto DJ tells a skip from an end (its quick
   skip). **Prev restarts a track past its first 3 s** (`prevRule()`,
-  host-tested in test_playback; every prev: the A click, Now Playing's, the
-  console's `p`, the headphones'): more than 3 s in, the same entry from
+  host-tested in test_playback; every prev: Now Playing's, the console's
+  `p`, the headphones'): more than 3 s in, the same entry from
   0:00 in the same state. Playing, it starts again (a start like any, faded
   in); paused, it stays paused at 0:00 (the backend lets the track go, Now
   Playing reads 0:00, no resume point is left to save), so nothing starts
@@ -3637,13 +3637,16 @@ layer is suspended).
   Hold at **500 ms** (the user's clicks lasted 17-143 ms, holds 509-2383 ms),
   Repeat every 200 ms for A and C, HoldEnd. The same on every screen (but
   A's click while the touch calibration is up: its way out, above): A
-  click previous (past a track's first 3 s: the same track from 0:00,
-  paused still paused) / hold volume -5 % (repeating); B click play/pause / hold
+  click volume -5 % / hold the same, repeating; B click play/pause / hold
   switch the output, and switching **to the speaker always pauses first**;
-  C click next / hold volume +5 % (repeating). Each hold leaves a
-  `Feedback` (the new volume, or the new output and whether it paused) for
-  the screens' HUD. The glass taps near the bottom edge never fired a
-  button in the user's tests, so there is no dead band.
+  C click volume +5 % / hold the same, repeating (A and C clicked previous
+  and next until the volume design's E1, 2026-11-29: Now Playing's
+  transport and the headphones skip now, and Now Playing labels A and C at
+  its bottom edge). Each volume step and each B hold leaves a `Feedback`
+  (the new volume, or the new output and whether it paused) for the
+  screens' HUD (not over Now Playing's volume keys, which show it). The
+  glass taps near the bottom edge never fired a button in the user's
+  tests, so there is no dead band.
 - **Haptics**: a tap tick (33 ms at level 235, 3.3 V) on every button click
   and a double tick (2 x 33 ms, 80 ms apart) the moment a button hold is
   recognised, both played by the input layer. On the glass the feedback is
@@ -4148,7 +4151,8 @@ Queue, Dance and Output (with its Pair and About pages).
   pill in their title row, all rows alike but a main choice (the Library's
   Play, Bold in the accent) and one that can't be taken back (red). The
   **volume sheet**
-  (Now Playing's volume button; mockup 04): from y 124, the output and its
+  (an Output card's volume; until the volume design's E1, Now Playing's
+  volume button too; mockup 04): from y 124, the output and its
   volume, − and + (to the edge), a slider to tap or drag in 5 % steps
   (nothing changes on touch-down, and a touch in its first 300 ms is
   ignored: a quick second tap on the chip that opened it would land on
@@ -5030,10 +5034,11 @@ Queue, Dance and Output (with its Pair and About pages).
   output line, when it fits; the
   headphones not connected, "SPYDRONE (not connected)" alone when both
   don't fit, in 200 px: "WH-1000XM4 (not connected)" whole, 4 px clear of
-  a 16-hour mix's times), and the transport row (the volume, prev,
-  play/pause, next, "..."), which has the room the old 40 px artist and
-  album bands gave
-  up. **Two menus, one job each** (the user's split): a tap anywhere on
+  a 16-hour mix's times), the transport row ("DJ", Auto DJ's switch, where
+  the volume button was until the volume design's E1; prev, play/pause,
+  next, "..."), which has the room the old 40 px artist and album bands
+  gave up, and under it the volume keys (a − over the A dot, a + over C,
+  the level between). **Two menus, one job each** (the user's split): a tap anywhere on
   the cover, the title, the artist or the album opens the **navigation
   menu** (Go to artist, Go to album, Go to folder); "..." opens the
   **playback menu** (Shuffle, Repeat, Sleep timer). Neither row of text is
@@ -5073,18 +5078,37 @@ Queue, Dance and Output (with its Pair and About pages).
     folder's), the album row its album and, when the whole fits, its year
     ("Album · 2001"); both are drawn again when the catalog's names change
     under the playing track (`namesVersion()`). The transport grew from 48
-    to 72 px when the bar moved up 24 px. In it: the volume's icon
-    centred at y 195 over its "60%" (Small, dim) at y 218; prev and next at
-    y 204; play a disc of r 25 at (160, 204), y 179-229 (r 23 at y 216
-    touched the bezel); "..." its dots at y 195, and under them, at y 218,
-    the shuffle and repeat indicator; a pressed zone a circle of r 24
-    (BTN_HI; the play disc turns soft). The icons keep their sizes: the
-    room went to space, not to bigger glyphs.
+    to 72 px when the bar moved up 24 px, and gave its last 22 rows to the
+    volume keys with the volume design's E1 (2026-11-29): it takes touches
+    on y 168-217 and is drawn as 44 rows from y 174. In it: **"DJ"**
+    (Title), Auto DJ's switch, where the volume's icon and its "60%" were
+    (a tap turns Auto DJ on or off, as the playback menu's row does; on,
+    the active tab's plate, 52 x 42, behind letters in the accent; waiting
+    or paused, the plate and amber letters; off, soft letters, no plate);
+    prev and next at y 196; play a disc of r 21 at (160, 196), y 175-217;
+    "..." its dots at y 188, and under them, at y 204, the shuffle and
+    repeat indicator; a pressed zone a circle of r 21 (BTN_HI; the play
+    disc turns soft). The icons keep their sizes: the room went to space,
+    not to bigger glyphs.
+  - **The volume keys** (y 218-239, drawn, never touched): A and C, the
+    buttons right under them, step the volume on every screen
+    (`ButtonPolicy`). Over each dot (x 53 and 266) a disc of r 15 centred
+    on the screen's bottom edge, so only its top half shows, ringed 2 px in
+    the accent, with − or + in it; between them the level, x 76-243 at y
+    230-233. A key is lit while a finger is on its button
+    (`Input::stripPressed()`, read each pass: the click itself comes at
+    the lift), and from a press or a step (the buttons', the headphones',
+    the Output tab's) the level is in the accent and its value shows on
+    its end for 1.5 s ("60%", Small, on a BTN_HI pill kept clear of the
+    keys). Meanwhile `Ui` shows no volume HUD over the tab bar
+    (`Ui::volumeOnPage()`). The glance leaves the row blank: there A and C
+    only wake the screen.
   - **Where it takes touches** (`zoneAt()`, tested in this order):
 
     | y | x | Playing, paused, stopped | While a play waits |
     |---|---|---|---|
-    | 168-239 | 64 px zones (a clamped right-edge reading is "...") | the transport | the transport |
+    | 218-239 | all | nothing (the volume keys: A and C under them step it) | the same |
+    | 168-217 | 64 px zones (a clamped right-edge reading is "...") | the transport | the transport |
     | 138-167 | all | the seek bar (inert when it can't seek) | the same |
     | 90-137 | 112-319 | the navigation menu | Play on speaker; Cancel from x 253, or a clamped right-edge reading |
     | 36-89 | 112-319 | the navigation menu | nothing (the title and the wait's status) |
@@ -5160,13 +5184,13 @@ Queue, Dance and Output (with its Pair and About pages).
     shuffle mode it found. With Auto DJ: [QUEUE-MODES.md](QUEUE-MODES.md)
     section 16.
   - **The indicator**: in the "..." zone under its dots (centred at
-    (288, 218), in the Now Playing accent), as the volume zone has its
-    "60%" under its icon: a small shuffle glyph while shuffle is on, a
+    (288, 204), in the Now Playing accent): a small shuffle glyph while
+    shuffle is on, a
     small repeat glyph for All (the loop, 14 x 11), the same loop with a
     bold "1" beside it for One (20 x 11: a 2 px stem, 9 rows; a "1"
     squeezed inside the loop didn't read on the device), the two side by
     side, 4 px apart, when both are on (38 x 11 at most, x 269-306, y
-    213-223); nothing when neither is. It sits
+    199-209); nothing when neither is. It sits
     on the control that changes it. It is drawn with the transport, which
     is drawn again when either changes; the page under a sheet is frozen,
     so a change made in the menu shows as the sheet closes.
@@ -5193,16 +5217,18 @@ Queue, Dance and Output (with its Pair and About pages).
     outside a sheet. Nothing on a Down, on a drag, or for a touch the
     300 ms guard swallows. The transport, the waiting buttons and the seek
     bar keep theirs (SEEK-BAR.md section 4.3).
-  - The volume button opens the volume sheet. Only what changed is
-    redrawn: the cover when the album changes or its thumbnail arrives,
+  - Only what changed is redrawn: the cover when the album changes or its
+    thumbnail arrives,
     the text when the track does (the title strip also when the wait's
     status does), the text row once a second (320 x 16), and with it the part
     of the bar's strip a moved playhead needs (all of it, 320 x 21, on a look, a
     shape, a track or a play state, in one push with the text row when that is
-    due too: SEEK-BAR.md 4.5), the transport on a change (the play state, the
-    volume, the output, shuffle, repeat; a press on it draws its zone alone, 64
-    x 56: the whole strip, twice a tap, was 12 ms each, MEASURED), and the bar
-    on the 30 fps frame deadlines while a finger scrubs it.
+    due too: SEEK-BAR.md 4.5), the transport on a change (the play state,
+    Auto DJ's state, shuffle, repeat; a press on it draws its zone alone, 64
+    x 44: the whole strip, twice a tap, was 12 ms each, MEASURED when it was
+    56 rows), the volume keys on a change (the volume, a finger on A or C,
+    the value's end), and the bar on the 30 fps frame deadlines while a
+    finger scrubs it.
 
   **The progress line is a seek bar.** Its design is
   [SEEK-BAR.md](SEEK-BAR.md); the mapping and the touch are
@@ -5729,9 +5755,10 @@ Queue, Dance and Output (with its Pair and About pages).
   987216f) joined in 6,230 to 6,367 ms. The glance, a touch on the dark
   screen, wasn't brought up on the device: the host harness covers it.)
   With nothing
-  queued the A/B/C clicks are inert, Auto DJ on or not: a short double
-  buzz instead of the tap tick (`ButtonPolicy::Transport::idle()`; the input layer plays the
-  buttons' feedback once the policy has acted).
+  queued B's click is inert, Auto DJ on or not (A's and C's still step the
+  volume): a short double buzz instead of the tap tick
+  (`ButtonPolicy::Transport::idle()`; the input layer plays the buttons'
+  feedback once the policy has acted).
 - **Dance** (the dancer's box, the beat and the dancer's name around it; no
   tap zone at the bottom, which sat over BtnC).
 - **Album covers** (`ui/Thumbs`, with the host-tested `ThumbCache`,
