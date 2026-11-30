@@ -4271,7 +4271,20 @@ Queue, Dance and Output (with its Pair and About pages).
   0.14.0 a band was drawn in one go, 47 ms and 87 with the MP3, no touch
   read meanwhile, and the next waited for `ScrubPacer`'s 60 ms: 6.6 bands
   and 19 thumbs a second, 5.3 and 10 with the MP3. `uir0` still draws it
-  so.) A tap on it opens the jump
+  so.) **The thumb is drawn in every pass of a band where the finger
+  moved on** (`listband::thumbFirst()`, since 2026-11-29): it used to
+  wait for the frame clock, and about a fifth of a band's passes went
+  without it. MEASURED on the Core2 (the scripted finger down the Albums
+  rail of the 1,761-album library and back, twice each way, the two
+  rules on one build by a console switch since removed): in 1 s the
+  thumb 39 times a second before and 50 since, a band 53 ms for 55; with
+  an MP3 decoding 21 for 27, a band about 103 ms either way; in 3 s (the
+  finger a pixel every 20 ms) 37 for 42, and 23 for 29. The owner tried
+  the two by hand that day: the new one "feels better". What bounds the
+  thumb now is a row's pass, 13 ms with nothing playing and about 26
+  with an MP3 (the decoder is above the loop under a scrub); what bounds
+  the rows is the band itself, every scrub position on a long list
+  being a jump. A tap on it opens the jump
   grid (above). A
   press that only touches the list (a tap) doesn't hide it. **A move is
   drawn in steps of at most 84 lines a frame** (the hardware scroll's
