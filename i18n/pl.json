@@ -9,16 +9,15 @@
   "coach.got_it": "Rozumiem",
   "coach.title": "Trzy czerwone kropki",
   "coach.line": "Pod ekranem: kliknięcie lub przytrzymanie",
-  "coach.click_prev": "Poprzedni",
+  "coach.click_down": "Ciszej",
   "coach.click_play": "Play/pauza",
   "@coach.click_play": {
     "note": "'Play/pauza' as Polish names the button (Odtwórz/pauza is 135 px in 98)."
   },
-  "coach.click_next": "Następny",
+  "coach.click_up": "Głośniej",
   "coach.hold_label": "przytrzymaj:",
-  "coach.hold_prev": "ciszej",
+  "coach.hold_more": "bez przerwy",
   "coach.hold_play": "głośnik lub\nsłuchawki",
-  "coach.hold_next": "głośniej",
   "coach.tab": "Dotknij znów tej samej\nzakładki: wraca na start",
   "@coach.tab": {
     "note": "'zakładka' names a tab throughout (karta is the microSD card). 'wraca na start' = back to its start."

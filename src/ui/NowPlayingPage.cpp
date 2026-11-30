@@ -3,13 +3,16 @@
 
 // Now Playing (the tab bar spec §6.1, mockups 01-04, with the review's
 // grafts): the cover, the title, the artist and the album as two plain
-// rows, the progress and times, and the transport. Two menus, one job
-// each (docs/QUEUE-MODES.md): a tap anywhere on the cover or the text
-// opens the navigation menu (Go to artist, album, folder), "..." the
-// playback menu (Shuffle, Repeat, Sleep timer); the volume button the
-// volume sheet. While play waits for the headphones, a spinner for play
-// and the waiting panel (PlayGate) in the title strip and the rows. The
-// layout is in Pages.h. The "..." zone reaches the screen's edge.
+// rows, the progress and times, the transport, and under it the volume
+// keys (the volume design's E1, 2026-11-29: the level between a - over the
+// A button and a + over C, which step it; nothing there takes a touch).
+// Two menus, one job each (docs/QUEUE-MODES.md): a tap anywhere on the
+// cover or the text opens the navigation menu (Go to artist, album,
+// folder), "..." the playback menu (Shuffle, Repeat, Sleep timer, Auto DJ);
+// the transport's first zone, "DJ", switches Auto DJ (it was the volume
+// button). While play waits for the headphones, a spinner for play and the
+// waiting panel (PlayGate) in the title strip and the rows. The layout is
+// in Pages.h. The "..." zone reaches the screen's edge.
 //
 // The progress line is a seek bar (docs/SEEK-BAR.md): SeekBar has the
 // mapping and the touch, this page the drawing and the one call to the
@@ -27,6 +30,7 @@
 #include <cstring>
 
 #include "AutoDjJoin.h"
+#include "AutoDjView.h"
 #include "IdlePolicy.h"
 #include "LibraryText.h"
 #include "SheetLayout.h"
@@ -67,13 +71,31 @@ constexpr int kAlbumY = 113, kAlbumH = 23;
 using wave::kReadoutH;
 using wave::kReadoutY;
 constexpr int kTextCellY = wave::kTextRowY - 1;  // y 157: the text row's Small line starts on the strip's last row
-// The transport takes touches on y 168-239 (five zones of 64 x 72) but is
-// drawn as one 56-row strip (gfx::kStripH) from y 176, 8 px of background
-// each side (the text row's last 6 rows in the upper 8: drawn there, and
-// the transport's to touch).
-constexpr int kTransportY = 168, kTransportH = 72;
-constexpr int kTransportDrawY = 176, kTransportDrawH = 56;
+// The transport takes touches on y 168-217 (five zones of 64 x 50) and is
+// drawn as 44 rows from y 174 (the text row's last 6 rows in its touch:
+// drawn there, and the transport's to touch), down to the volume keys. A
+// zone's pressed circle and the play button are r 21 (y 175-217); the "..."
+// dots and the shuffle and repeat indicator under them are kModesDy above
+// and below the middle row.
+constexpr int kTransportY = 168, kTransportH = 50;
+constexpr int kTransportDrawY = 174, kTransportDrawH = 44;
 constexpr int kZoneW = 64;
+constexpr int kPressR = 21, kPlayR = 21, kModesDy = 8;
+// Auto DJ's plate (the active tab's, while it is on, waiting or paused).
+constexpr int kPlateW = 52, kPlateH = 42;
+// The volume keys (the volume design's E1, 2026-11-29): y 218-239, drawn and
+// never touched. A and C, the buttons right under them (StripButtons' thirds:
+// x 0-106 and 214-319), step the volume (ButtonPolicy). Over each a half disc
+// rises from the screen's bottom edge (the rest of it is the dot under the
+// glass), ringed in the accent, with - or + in it; between them the level.
+// While a finger is on A or C its key is lit, and for kValueMs after a step
+// (theirs, the headphones', the Output tab's) the level shows its value.
+constexpr int kLegendY = 218, kLegendH = 22;
+constexpr int kKeyAX = 53, kKeyCX = 266, kKeyR = 15, kKeyRing = 2;
+constexpr int kKeyGlyphY = 233;  // - and + (12 x 12) centred on it
+constexpr int kLevelX = 76, kLevelW = 168, kLevelY = 230, kLevelH = 4;
+constexpr int kValueY = 224, kValueW = 44, kValueH = 16;
+constexpr uint32_t kValueMs = 1500;
 constexpr uint32_t kSpinMs = 125;  // the waiting spinner: 8 steps a second
 // The navigation area (the menu's touch, and its press look): everything
 // above the seek bar's touch; lit on x 0-319, y 36-136.
@@ -86,7 +108,7 @@ constexpr int kBarTouchY = 138;
 // The indicator's glyphs under the "..." dots, 4 px apart when both show.
 constexpr int kModesGap = 4;
 // The glance (Mode::Glance): its empty states end where the transport's
-// strip starts (y 36-175), which has its one line as when a track plays.
+// strip starts (y 36-173), which has its one line as when a track plays.
 constexpr int kGlanceEmptyH = kTransportDrawY - kContentY;  // 140
 
 static_assert(SeekBar::kLineX + SeekBar::kLineW == kW - 12, "the seek bar's line is drawBar()'s");
@@ -104,10 +126,20 @@ static_assert(wave::kTextRowY + wave::kTextRowH > kTransportY,
 static_assert(wave::kStripAndTextH <= gfx::kStripH && kReadoutH <= gfx::kStripH,
               "each is drawn in the strip sprite, the strip and the text row both at once");
 static_assert(wave::kStripAndTextH <= gfx::kBand, "the strip and the text row in one push are one bus hold");
-static_assert(kTransportY + kTransportH == kH, "the transport's touch reaches the button strip");
-static_assert(kTransportDrawH == gfx::kStripH, "the transport is drawn as one strip");
-static_assert(kTransportDrawY - kTransportY == kTransportY + kTransportH - (kTransportDrawY + kTransportDrawH),
-              "the drawn transport sits in the middle of its touch");
+static_assert(kTransportY + kTransportH == kLegendY, "the transport's touch ends on the volume keys");
+static_assert(kLegendY + kLegendH == kH, "the volume keys reach the button strip");
+static_assert(kTransportDrawH <= gfx::kStripH && kLegendH <= gfx::kStripH, "each is drawn in the strip sprite");
+static_assert(kTransportDrawY + kTransportDrawH == kLegendY, "the drawn transport ends on the volume keys");
+static_assert(kTransportDrawH / 2 - kPressR >= 1 && kTransportDrawH / 2 + kPressR < kTransportDrawH &&
+                  kTransportDrawH / 2 - kPlayR >= 1,
+              "the pressed circle and the play button are inside the transport's rows");
+static_assert(kTransportDrawH / 2 - kPlateH / 2 >= 0 && kTransportDrawH / 2 + kPlateH / 2 <= kTransportDrawH,
+              "Auto DJ's plate is inside the transport's rows");
+static_assert(kKeyAX - kKeyR > 0 && kKeyCX + kKeyR < kW, "the keys are on the screen");
+static_assert(kLevelX > kKeyAX + kKeyR && kLevelX + kLevelW < kKeyCX - kKeyR, "the level runs between the keys");
+static_assert(kH - kKeyR > kLegendY && kKeyGlyphY - 6 > kH - kKeyR && kKeyGlyphY + 6 < kH,
+              "the keys and their - and + are inside the volume keys' rows");
+static_assert(kValueY >= kLegendY && kValueY + kValueH <= kH, "the value is inside the volume keys' rows");
 static_assert(kBarTouchY == kNavBottom + 1, "the seek bar's touch starts under the navigation area");
 static_assert(kBarTouchY < kTransportY, "the transport's touch starts under the seek bar's");
 // The seek bar's off and back rows (SeekBar.h) follow the layout: back on
@@ -703,7 +735,7 @@ void NowPlayingPage::drawTransport() {
   const AppState& s = ui_.state();
   M5Canvas& c = gfx::strip();
   c.fillRect(0, 0, kW, kTransportDrawH, col::BG);
-  const int cy = kTransportDrawH / 2;  // y 204
+  const int cy = kTransportDrawH / 2;  // y 196
   if (readOnly_) {
     // The glance: nothing to press, so one line where the buttons are: what
     // opens them, the power button (dim). While the idle power-off counts
@@ -723,56 +755,114 @@ void NowPlayingPage::drawTransport() {
     drawn_.idleWarnS = s.idleWarnS;
   } else {
     for (int z = 0; z < 5; ++z) {
-      drawZoneInto(c, z, z * kZoneW + kZoneW / 2, cy, pressed_ == static_cast<Zone>(Volume + z));
+      drawZoneInto(c, z, z * kZoneW + kZoneW / 2, cy, pressed_ == static_cast<Zone>(AutoDj + z));
     }
   }
   put(c, 0, kTransportDrawY, kW, kTransportDrawH);
   drawn_.shuffle = s.shuffle;
   drawn_.repeat = s.repeat;
+  drawn_.autoDj = static_cast<uint8_t>(autodjview::rowState(s.autoDj));
 }
 
 void NowPlayingPage::drawZoneInto(M5Canvas& c, int z, int cx, int cy, bool down) {
-  const AppState& s = ui_.state();
-  Fonts& f = Fonts::instance();
-  if (down && z != 2) c.fillCircle(cx, cy, 24, col::BTN_HI);
+  if (z == 0) {
+    drawAutoDj(c, cx, cy, down);
+    return;
+  }
+  if (down && z != 2) c.fillCircle(cx, cy, kPressR, col::BTN_HI);
   switch (z) {
-    case 0: {  // the output and its volume: tap for the volume sheet
-      const uint16_t off = s.btLost || s.btSession.failed() ? col::RED : col::AMBER;
-      const uint16_t ic = s.onBluetooth ? (s.btConnected ? col::CYAN : off) : col::SOFT;
-      icons::drawCentred(c, s.onBluetooth ? icons::kHeadphones : icons::kSpeaker, cx, cy - 9, ic);
-      char v[16];
-      trf(v, sizeof(v), S::format_percent, s.volume);
-      f.draw(c, Font::Small, v, cx, cy + 14, kZoneW, col::DIM, down ? col::BTN_HI : col::BG, Fonts::Align::Centre);
-      break;
-    }
     case 1: icons::drawCentred(c, icons::kPrev, cx, cy, col::TXT); break;
     case 2: drawPlayButton(c, cx, cy, down); break;
     case 3: icons::drawCentred(c, icons::kNext, cx, cy, col::TXT); break;
     default:
       // The dots always at the same height (they don't jump when the
       // indicator comes or goes); the indicator under them, on the
-      // control that changes it, as the volume's "60%" under its icon.
-      icons::drawCentred(c, icons::kMore, cx, cy - 9, col::SOFT);
-      drawModes(c, cx, cy + 14);
+      // control that changes it.
+      icons::drawCentred(c, icons::kMore, cx, cy - kModesDy, col::SOFT);
+      drawModes(c, cx, cy + kModesDy);
       break;
   }
 }
 
-// One zone alone (64 x 56, 7 KB): its press look on a Down and off at the
-// lift, the spinner's next step. The whole strip (36 KB) drew for each of
-// those before: 12 ms a press, MEASURED.
+// Auto DJ's zone (the volume design's E1: the volume button's, before the
+// volume went to A and C): "DJ", in the Title font. On: the active tab's
+// plate behind it and the accent; on but adding nothing for now (waiting,
+// paused: autodjview::rowState(), the "..." menu's row's words): the plate
+// and amber; off: soft, no plate. A tap switches it, as that row does.
+void NowPlayingPage::drawAutoDj(M5Canvas& c, int cx, int cy, bool down) {
+  using autodjview::RowState;
+  const RowState st = autodjview::rowState(ui_.state().autoDj);
+  const bool lit = st != RowState::Off;
+  uint16_t bg = col::BG;
+  if (lit) {
+    c.fillRoundRect(cx - kPlateW / 2, cy - kPlateH / 2, kPlateW, kPlateH, 8, col::ACT_BG);
+    bg = col::ACT_BG;
+  }
+  if (down) {
+    c.fillCircle(cx, cy, kPressR, col::BTN_HI);
+    bg = col::BTN_HI;
+  }
+  const uint16_t ink = st == RowState::On ? accent::NowPlaying : lit ? col::AMBER : col::SOFT;
+  Fonts::instance().draw(c, Font::Title, tr(S::now_playing_dj), cx, cy, kZoneW, ink, bg, Fonts::Align::Centre);
+}
+
+// One zone alone (64 x 44, 5.5 KB): its press look on a Down and off at the
+// lift, the spinner's next step. The whole strip (28 KB) drew for each of
+// those before: 12 ms a press, MEASURED (when it was 56 rows).
 void NowPlayingPage::drawZone(int z) {
   M5Canvas& c = gfx::strip();
   c.fillRect(0, 0, kZoneW, kTransportDrawH, col::BG);
-  drawZoneInto(c, z, kZoneW / 2, kTransportDrawH / 2, pressed_ == static_cast<Zone>(Volume + z));
+  drawZoneInto(c, z, kZoneW / 2, kTransportDrawH / 2, pressed_ == static_cast<Zone>(AutoDj + z));
   put(c, z * kZoneW, kTransportDrawY, kZoneW, kTransportDrawH);
+}
+
+// The volume keys and the level (y 218-239; kLegendY's note). `held`: the
+// key a finger is on (0 A, 2 C; -1 none); `value`: the level's value shows.
+// The glance's row is blank: nothing on it acts, A and C only wake it.
+void NowPlayingPage::drawLegend(int held, bool value) {
+  const AppState& s = ui_.state();
+  M5Canvas& c = gfx::strip();
+  c.fillRect(0, 0, kW, kLegendH, col::BG);
+  const int volume = std::min<int>(s.volume, 100);
+  const int fill = volume * kLevelW / 100;
+  if (!readOnly_) {
+    // The level, in the accent while it moves (as the seek bar's line under a
+    // finger), then the keys: discs centred on the screen's bottom edge, so
+    // only their top halves show.
+    const int y = kLevelY - kLegendY;
+    c.fillRoundRect(kLevelX, y, kLevelW, kLevelH, kLevelH / 2, col::DIV);
+    if (fill > 0) {
+      c.fillRoundRect(kLevelX, y, fill, kLevelH, kLevelH / 2, held >= 0 || value ? accent::NowPlaying : col::SOFT);
+    }
+    for (int k = 0; k < 2; ++k) {
+      const int cx = k == 0 ? kKeyAX : kKeyCX;
+      const bool lit = held == (k == 0 ? 0 : 2);
+      c.fillCircle(cx, kLegendH, kKeyR, accent::NowPlaying);
+      c.fillCircle(cx, kLegendH, kKeyR - kKeyRing, lit ? accent::NowPlaying : col::BTN);
+      icons::drawCentred(c, k == 0 ? icons::kMinus : icons::kPlus, cx, kKeyGlyphY - kLegendY, lit ? col::DARK : col::TXT);
+    }
+    if (value) {
+      // The value on the level's end, kept clear of the keys.
+      char v[16];
+      trf(v, sizeof(v), S::format_percent, volume);
+      const int px = std::max(kLevelX + kValueW / 2, std::min(kLevelX + kLevelW - kValueW / 2, kLevelX + fill));
+      const int top = kValueY - kLegendY;
+      c.fillRoundRect(px - kValueW / 2, top, kValueW, kValueH, kValueH / 2, col::BTN_HI);
+      Fonts::instance().draw(c, Font::Small, v, px, top + kValueH / 2, kValueW - 4, col::TXT, col::BTN_HI,
+                             Fonts::Align::Centre);
+    }
+  }
+  put(c, 0, kLegendY, kW, kLegendH);
+  drawn_.volume = static_cast<uint8_t>(volume);
+  drawn_.legendHeld = static_cast<int8_t>(held);
+  drawn_.legendValue = value;
 }
 
 void NowPlayingPage::drawModes(M5Canvas& c, int cx, int cy) {
   // Shuffle then repeat (the loop; One's has a bold "1" beside it), centred
   // as a group, in the accent; bitmaps, so a pressed zone's circle shows
   // through. The widest group, shuffle and One, is 38 x 11 at x 269-306,
-  // y 213-223: the pressed circle's width at its middle row
+  // y 199-209: the pressed circle's width at its middle row
   // (tools/ui_icons.py checks it).
   const AppState& s = ui_.state();
   const icons::Icon* glyphs[2] = {};
@@ -793,7 +883,7 @@ void NowPlayingPage::drawModes(M5Canvas& c, int cx, int cy) {
 void NowPlayingPage::drawPlayButton(M5Canvas& c, int cx, int cy, bool down) {
   const PlayState play = ui_.state().play;
   const uint16_t disc = down ? col::SOFT : accent::NowPlaying;
-  c.fillCircle(cx, cy, 25, disc);  // y 179-229: off the bezel
+  c.fillCircle(cx, cy, kPlayR, disc);  // y 175-217: above the volume keys
   if (play == PlayState::Waiting) {
     // A ring of 8 dots, one big (the step): waiting; a tap cancels.
     static const int8_t kDx[8] = {0, 8, 11, 8, 0, -8, -11, -8};
@@ -1014,13 +1104,14 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
     // (A new look at once: the pressed one on a Down, the rest after a touch.)
     drawSeekBar(strip, region.x, region.w, text);
   }
+  const uint8_t dj = static_cast<uint8_t>(autodjview::rowState(s.autoDj));
   if (readOnly_) {
     // The glance's line: drawn whole once, and again only for the idle
-    // countdown's second (no zones: the play state, the volume, the output
-    // and the modes aren't in it, and the spinner's step below never runs).
+    // countdown's second (no zones: the play state, Auto DJ and the modes
+    // aren't in it, and the spinner's step below never runs).
     if (all || s.idleWarnS != drawn_.idleWarnS) drawTransport();
-  } else if (all || s.play != drawn_.play || s.volume != drawn_.volume || s.onBluetooth != drawn_.bluetooth ||
-             output != drawn_.output || s.shuffle != drawn_.shuffle || s.repeat != drawn_.repeat) {
+  } else if (all || s.play != drawn_.play || dj != drawn_.autoDj || s.shuffle != drawn_.shuffle ||
+             s.repeat != drawn_.repeat) {
     drawTransport();
     nextSpinMs_ = nowMs + kSpinMs;
   } else if (waiting && static_cast<int32_t>(nowMs - nextSpinMs_) >= 0) {
@@ -1028,6 +1119,22 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
     nextSpinMs_ = nowMs + kSpinMs;
     spin_ = static_cast<uint8_t>((spin_ + 1) % 8);
     drawZone(2);
+  }
+  // The volume keys: the level as it changes, a key lit while a finger is on
+  // A or C (the input layer's strip, read each pass: the click comes at the
+  // lift), the value from a press or a step on for kValueMs. The glance's
+  // row: blank, once.
+  if (readOnly_) {
+    if (all) drawLegend(-1, false);
+  } else {
+    const int volume = std::min<int>(s.volume, 100);
+    const int under = ui_.input().stripPressed();
+    const int held = under == 0 || under == 2 ? under : -1;
+    if (held >= 0 || (!all && volume != drawn_.volume)) valueUntilMs_ = nowMs + kValueMs;
+    const bool value = static_cast<int32_t>(valueUntilMs_ - nowMs) > 0;
+    if (all || volume != drawn_.volume || held != drawn_.legendHeld || value != drawn_.legendValue) {
+      drawLegend(held, value);
+    }
   }
   drawn_.valid = true;
   drawn_.waiting = waiting;
@@ -1040,19 +1147,20 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   drawn_.durationS = durS;
   drawn_.current = s.current;
   drawn_.size = s.queueSize;
-  drawn_.volume = s.volume;
-  drawn_.bluetooth = s.onBluetooth;
   drawn_.output = output;
   drawn_.sleep = sleep;
   return frame;
 }
 
 NowPlayingPage::Zone NowPlayingPage::zoneAt(const InputEvent& e) const {
-  // The transport: five zones of 64 x 72 ("..." reaches the edge).
+  // The volume keys: drawn, never touched (A and C, right under them, are
+  // the volume's).
+  if (e.y >= kLegendY) return None;
+  // The transport: five zones of 64 x 50 ("..." reaches the edge).
   if (e.y >= kTransportY) {
     if (e.atRightEdge()) return More;
     const int z = e.x / kZoneW;
-    return static_cast<Zone>(Volume + (z < 0 ? 0 : z > 4 ? 4 : z));
+    return static_cast<Zone>(AutoDj + (z < 0 ? 0 : z > 4 ? 4 : z));
   }
   // The seek bar: the full width, from under the navigation area, whether or
   // not a play waits.
@@ -1300,7 +1408,7 @@ void NowPlayingPage::onEvent(const InputEvent& e) {
     // long press ends as a slow tap (Ui), the menu with the tap's tick.
     if (z == Nav && !waiting) drawNav();
     if (z == WaitSpeaker || z == WaitCancel) drawWaiting();
-    if (z >= Volume) drawZone(z - Volume);
+    if (z >= AutoDj) drawZone(z - AutoDj);
     return;
   }
   if (e.type != T::Tap && e.type != T::DragStart && e.type != T::Release && e.type != T::Cancel) return;
@@ -1310,7 +1418,7 @@ void NowPlayingPage::onEvent(const InputEvent& e) {
   // view), and for a drag or a lift that does nothing.
   if (was == Nav && !waiting) drawNav();
   if (was == WaitSpeaker || was == WaitCancel) drawMiddle();  // (the wait may have ended meanwhile)
-  if (was >= Volume) drawZone(was - Volume);
+  if (was >= AutoDj) drawZone(was - AutoDj);
   if (e.type != T::Tap || was == None) return;
   ui_.tick();
   switch (was) {
@@ -1323,7 +1431,13 @@ void NowPlayingPage::onEvent(const InputEvent& e) {
       if (ui_.state().play == PlayState::Waiting) ui_.host().playPause();
       break;
     case Nav: openNavMenu(); break;
-    case Volume: ui_.openVolume(); break;
+    case AutoDj:
+      // In place, as the "..." menu's row (onSheet()): on, it adds a track as
+      // the queue's last one starts; with no usable index its picks are
+      // random, and its toast says so. The zone follows (update()).
+      Serial.printf("[ui] now playing: Auto DJ %s (its button)\n", s.autoDj.on ? "off" : "on");
+      ui_.host().autoDjSetOn(!s.autoDj.on);
+      break;
     case Prev:
       Serial.println("[ui] now playing: previous");
       ui_.host().prev();

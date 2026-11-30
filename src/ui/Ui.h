@@ -328,7 +328,8 @@ public:
   // detail shows the new state (Now Playing's Shuffle and Repeat).
   void sheetStays(int row);
   // An output's volume, as a sheet: -1 the active one (Now Playing's
-  // volume button), 0 the speaker's, 1 the headphones' (the Output cards).
+  // volume button's, until the volume design's E1), 0 the speaker's, 1 the
+  // headphones' (the Output cards).
   void openVolume(int output = -1);
   // The sleep timer's choices (Now Playing's "..." > Sleep timer).
   void openSleepSheet();
@@ -514,6 +515,9 @@ private:
   tabbar::LabelFit tabLabelFit(int tab) const;
   void onDialog(int button) override;
   void trackMotion(uint32_t nowMs);
+  // Now Playing is the page, showing its volume keys, and no overlay is
+  // over them (a sheet rises over their row): a volume step shows there.
+  bool volumeOnPage() const { return page_ == &nowPlaying_ && nowPlaying_.showsVolume() && !modalUp(); }
   bool modalUp() const {
     return sheet_.up() || dialog_.up() || volumeSheet_.up() || jumpGrid_.up() || coach_.up() || sleepSheet_.up() ||
            filters_.up();

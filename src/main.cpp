@@ -433,7 +433,7 @@ static void stepBluetoothVolume(int delta) {
   Serial.printf("[bt] volume %d%%\n", constrain(bt.volume() + delta, 0, 100));
 }
 
-// Prev from the Core2 (the A click, Now Playing's, the console's p):
+// Prev from the Core2 (Now Playing's, the console's p):
 // PlaybackController's rule, past a track's first 3 s the same track from
 // 0:00 (paused: still paused), said in the log.
 static void prevTrack() {
@@ -507,8 +507,6 @@ static CardWatch cardWatch;
 
 // What the touch buttons drive (ButtonPolicy decides which button does what).
 struct ButtonTransport : ButtonPolicy::Transport {
-  void prev() override { prevTrack(); }
-  void next() override { player.next(); }
   // (Waiting: cancels the wait, paused.)
   void playPause() override { ::playPause(); }
   // Waiting for the headphones counts: a B hold then ends the wait paused.
@@ -524,7 +522,7 @@ struct ButtonTransport : ButtonPolicy::Transport {
   // Only music on the headphones is paused by a B hold: music still on the
   // speaker while they connect plays on (as the Output tab's Speaker row).
   bool audioOnBluetooth() const override { return audio.output() == Output::Bluetooth; }
-  // Nothing queued: the clicks are inert (the "inert" buzz, not the tick).
+  // Nothing queued: B's click is inert (the "inert" buzz, not the tick).
   // (Behind the library update's fence, the queue as it was: B pauses.)
   bool idle() const override { return (frozen.on ? frozen.size : queue.size()) == 0; }
   // The screen woke from off and nobody has touched the glass since (a
@@ -1584,8 +1582,10 @@ static void handleButton(const InputEvent& e) {
   if (e.type == InputEvent::Type::Hold && f.kind == ButtonPolicy::Hud::Output) {
     Serial.printf("[button] B hold: output to %s%s%s\n", f.toBluetooth ? "bluetooth" : "the speaker",
                   f.paused ? " (paused first: B plays)" : "", f.refused ? ": refused" : "");
+  } else if (e.type == InputEvent::Type::Click && e.button == ButtonPolicy::kButtonB) {
+    Serial.println("[button] B click: play/pause");
   } else if (e.type == InputEvent::Type::Click) {
-    Serial.printf("[button] %c click: %s\n", b, b == 'A' ? "previous" : b == 'B' ? "play/pause" : "next");
+    Serial.printf("[button] %c click: volume %s to %d %%\n", b, b == 'A' ? "down" : "up", f.volume);
   }
 }
 

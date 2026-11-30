@@ -53,9 +53,13 @@ using uistr::S;
 // 8-byte alignment). The A-Z rail's thumb taken out for three buttons
 // (2026-11-30) gave 48 B back, 9,560 B: 24 of ListView's (the scrub's pacer,
 // its letter and its thumb's place) and 24 of the motion report's (the
-// scrub's own counts). A byte that isn't accounted for fails here: it goes
-// to the owner with the figure, not into the carve.
-static_assert(sizeof(Ui) == 9560, "ui::Ui is 9,560 B (every byte of it is the owner's call: say what changed)");
+// scrub's own counts). Now Playing's volume keys (the volume design's E1,
+// 2026-11-29) made it 9,568 B (+8: each of the page's two instances, the
+// page and the glance, keeps when the level's value goes, 4 B; what it
+// draws of the keys and of Auto DJ's zone fits its padding). A byte that
+// isn't accounted for fails here: it goes to the owner with the figure,
+// not into the carve.
+static_assert(sizeof(Ui) == 9568, "ui::Ui is 9,568 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -1504,7 +1508,9 @@ void Ui::updateHud(uint32_t nowMs) {
     hudSeq_ = f.seq;
     hudFollows_ = false;  // it shows where the button's step goes
     if (f.kind == ButtonPolicy::Hud::Volume) {
-      hud_.showVolume(f.volume, state_.onBluetooth, nowMs);
+      // Now Playing's volume keys show the step where it lands, under the
+      // finger: no HUD over the tab bar as well.
+      if (!volumeOnPage()) hud_.showVolume(f.volume, state_.onBluetooth, nowMs);
     } else if (f.kind == ButtonPolicy::Hud::Output && f.refused && !state_.silent) {
       // Nothing to connect to (none paired; nothing scans for them): the
       // note says where pairing is, rather than opening the Pair screen
@@ -1528,10 +1534,13 @@ void Ui::updateHud(uint32_t nowMs) {
   }
   if (volumeHudDue_) {
     // The headphones' keys: their step lands on the Bluetooth task a moment
-    // later, so the HUD follows the volume while it is up.
+    // later, so the HUD follows the volume while it is up (not over Now
+    // Playing's volume keys: they follow it themselves).
     volumeHudDue_ = false;
-    hudFollows_ = true;
-    hud_.showVolume(state_.btVolume, true, nowMs);
+    if (!volumeOnPage()) {
+      hudFollows_ = true;
+      hud_.showVolume(state_.btVolume, true, nowMs);
+    }
   } else if (hudFollows_ && hud_.up() && hud_.showsVolume() && hud_.volume() != state_.btVolume) {
     hud_.showVolume(state_.btVolume, true, hud_.until() - Hud::kShowMs);  // the same timeout
   }

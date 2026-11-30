@@ -790,8 +790,6 @@ struct FakeTransport : ButtonPolicy::Transport {
   bool empty = false;
   bool allowSwitch = true;
   int vol = 50;
-  void prev() override { log += "prev;"; }
-  void next() override { log += "next;"; }
   void playPause() override {
     log += "playpause;";
     isPlaying = !isPlaying;
@@ -834,22 +832,33 @@ InputEvent button(InputEvent::Type t, int b, uint32_t ms = 0) {
 
 }  // namespace
 
-void test_policy_clicks_are_transport() {
+// A and C click the volume down and up a step (as their holds do), B plays
+// and pauses; each volume step leaves the HUD's feedback.
+void test_policy_clicks_are_volume_and_play() {
   ButtonPolicy p;
   FakeTransport t;
   using T = InputEvent::Type;
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
-  TEST_ASSERT_EQUAL_STRING("prev;playpause;next;", t.log.c_str());
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0, 100), t));
+  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::Volume, (int)p.feedback().kind);
+  TEST_ASSERT_EQUAL_INT(45, p.feedback().volume);
+  TEST_ASSERT_EQUAL_UINT32(100, p.feedback().ms);
+  TEST_ASSERT_EQUAL_UINT32(1, p.feedback().seq);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 200), t));
+  TEST_ASSERT_EQUAL_UINT32(1, p.feedback().seq);  // (B's click leaves none)
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 300), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 400), t));
+  TEST_ASSERT_EQUAL_STRING("vol-5;playpause;vol5;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_INT(55, t.vol);
+  TEST_ASSERT_EQUAL_INT(55, p.feedback().volume);
+  TEST_ASSERT_EQUAL_UINT32(3, p.feedback().seq);
   // HoldEnd, a B repeat, and glass events do nothing.
   TEST_ASSERT_FALSE(p.handle(button(T::HoldEnd, 0), t));
   TEST_ASSERT_FALSE(p.handle(button(T::Repeat, 1), t));
   InputEvent tap;
   tap.type = T::Tap;
   TEST_ASSERT_FALSE(p.handle(tap, t));
-  TEST_ASSERT_EQUAL_STRING("prev;playpause;next;", t.log.c_str());
-  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::None, (int)p.feedback().kind);
+  TEST_ASSERT_EQUAL_STRING("vol-5;playpause;vol5;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_UINT32(3, p.feedback().seq);
 }
 
 // The pocket rule (ScreenPower::unattended(), the speaker the output): a B
@@ -867,7 +876,7 @@ void test_policy_refuses_a_start_while_unattended() {
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 500), t));
-  TEST_ASSERT_EQUAL_STRING("prev;next;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;", t.log.c_str());
   // Playing: B pauses, refused or not.
   t.isPlaying = true;
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
@@ -879,7 +888,7 @@ void test_policy_refuses_a_start_while_unattended() {
   t.refuseStart = false;
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
   TEST_ASSERT_TRUE(t.isPlaying);
-  TEST_ASSERT_EQUAL_STRING("prev;next;vol5;playpause;to-bt;playpause;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;playpause;to-bt;playpause;", t.log.c_str());
 }
 
 void test_policy_holds_step_the_volume() {
@@ -953,19 +962,19 @@ void test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing() {
   TEST_ASSERT_FALSE(p.feedback().toBluetooth);
 }
 
-// Nothing to play: the clicks are inert (false: the "inert" buzz); the
-// volume holds still work.
+// Nothing to play: B's click is inert (false: the "inert" buzz); the volume
+// clicks and holds still work.
 void test_policy_clicks_with_nothing_to_play_are_inert() {
   ButtonPolicy p;
   using T = InputEvent::Type;
   FakeTransport t;
   t.empty = true;
-  TEST_ASSERT_FALSE(p.handle(button(T::Click, 0), t));
   TEST_ASSERT_FALSE(p.handle(button(T::Click, 1), t));
-  TEST_ASSERT_FALSE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_EQUAL_STRING("", t.log.c_str());
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 500), t));
-  TEST_ASSERT_EQUAL_STRING("vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;", t.log.c_str());
 }
 
 // ---- TouchRecognizer ----
@@ -2046,7 +2055,7 @@ int main(int, char**) {
   RUN_TEST(test_calibration_save_and_load);
   RUN_TEST(test_button_click_and_hold);
   RUN_TEST(test_button_hold_repeats_on_schedule);
-  RUN_TEST(test_policy_clicks_are_transport);
+  RUN_TEST(test_policy_clicks_are_volume_and_play);
   RUN_TEST(test_policy_holds_step_the_volume);
   RUN_TEST(test_policy_b_hold_to_the_speaker_pauses_first);
   RUN_TEST(test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing);

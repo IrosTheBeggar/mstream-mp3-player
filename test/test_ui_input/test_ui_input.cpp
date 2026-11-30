@@ -356,8 +356,6 @@ struct PocketTransport : ButtonPolicy::Transport {
   bool bluetooth = false;
   bool isPlaying = false;
   int starts = 0;
-  void prev() override {}
-  void next() override {}
   void playPause() override {
     if (!isPlaying) ++starts;
     isPlaying = !isPlaying;

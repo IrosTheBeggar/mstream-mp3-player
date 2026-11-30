@@ -112,6 +112,10 @@ public:
   // finger itself, each pass, and not only hear of no lift (the dialog's
   // hold: HoldButton::update()).
   const HoldButton::Finger& finger() const { return finger_; }
+  // The touch button under a finger that acts now (StripButtons' press, as
+  // the last update() read it: 0 A, 1 B, 2 C; -1 none, or a wake's touch
+  // being swallowed): Now Playing lights its volume key while A or C is down.
+  int stripPressed() const { return stripPressed_; }
 
   // ---- settings (saved) ----
   bool hapticsOn() const { return hapticsOn_; }
@@ -197,6 +201,7 @@ private:
   bool custom_ = false;
   TouchRecognizer glass_;
   StripButtons strip_;
+  int8_t stripPressed_ = -1;  // stripPressed()
   ButtonGesture buttons_[3];
   InputEvent queue_[kQueue];
   uint8_t head_ = 0;

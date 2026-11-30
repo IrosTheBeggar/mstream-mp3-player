@@ -61,8 +61,8 @@ enum class PlayState { Stopped, Playing, Paused, Waiting };
 // follows moves to the new next entry (a cut, inside the decode-ahead
 // window, or past the join the heard advance starts what now comes next).
 //
-// Prev restarts a track past its first 3 s (prevRule(), for every prev: the
-// A click, Now Playing's, the console's p, the headphones'): back to 0:00
+// Prev restarts a track past its first 3 s (prevRule(), for every prev:
+// Now Playing's, the console's p, the headphones'): back to 0:00
 // of the same entry in the same state (playing: it starts again, faded in
 // as any start; paused: it stays paused at 0:00, the backend letting go of
 // the track, so nothing starts out loud). A second prev within the first

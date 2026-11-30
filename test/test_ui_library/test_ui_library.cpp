@@ -1026,8 +1026,8 @@ void test_coach_texts_fit() {
   fits(bold, tr(S::coach_title), kCoachTextW);
   fits(small, tr(S::coach_line), kCoachTextW);
   TEST_ASSERT_TRUE(3 * kCoachBoxW + 2 * 4 <= 320);
-  for (S id : {S::coach_click_prev, S::coach_click_play, S::coach_click_next}) fits(bold, tr(id), kCoachBoxTextW);
-  for (S id : {S::coach_hold_prev, S::coach_hold_play, S::coach_hold_next}) {
+  for (S id : {S::coach_click_down, S::coach_click_play, S::coach_click_up}) fits(bold, tr(id), kCoachBoxTextW);
+  for (S id : {S::coach_hold_more, S::coach_hold_play}) {
     for (int k = 0; k < 2; ++k) fits(small, lineOf(id, k).c_str(), kCoachBoxTextW);
   }
   for (int k = 0; k < 2; ++k) {

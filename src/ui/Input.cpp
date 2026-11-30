@@ -253,6 +253,7 @@ void Input::logOtherFingers(int firstId) {
 // so is a swipe handed over.
 void Input::updateButtons(uint32_t nowMs, const TouchRecognizer::Sample& s, bool newTouch) {
   const StripButtons::Result r = strip_.update(nowMs, s.pressed, s.rawX, s.rawY, newTouch);
+  stripPressed_ = drop_ ? -1 : r.pressed;
   if (r.scroll) {
     glass_.fromStrip();
     if (!drop_) {

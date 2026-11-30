@@ -172,8 +172,6 @@ struct Rig : PlaybackController::Hold {
 struct Buttons : ButtonPolicy::Transport {
   Rig& r;
   explicit Buttons(Rig& rig) : r(rig) {}
-  void prev() override { r.player.prev(); }
-  void next() override { r.player.next(); }
   void playPause() override { r.player.togglePlayPause(); }
   bool playing() const override {
     return r.player.state() == PlayState::Playing || r.player.state() == PlayState::Waiting;
