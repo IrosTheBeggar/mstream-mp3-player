@@ -1612,6 +1612,10 @@ void Ui::loop(uint32_t nowMs) {
     PanelScan& scan;
     ~PassEnd() { scan.passEnded(); }
   } passEnd{scan_};
+  // Now Playing's volume keys, while they show with nothing over them: a
+  // touch landing on their rows over A or C is that button's (the input
+  // layer reads it at its next update()).
+  input_.setKeyRows(pageShowing() && volumeOnPage() ? NowPlayingPage::kVolumeKeysY : -1);
   if (!started_ || suspended_) return;
   const uint32_t passT0 = micros();
   uint32_t snapshotUs = 0, tabUs = 0, pageUs = 0, statusUs = 0, thumbsUs = 0;

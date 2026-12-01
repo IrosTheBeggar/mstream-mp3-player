@@ -183,6 +183,11 @@ void Input::update(uint32_t nowMs) {
     s.scripted = true;  // (its touch's events say so: the format's hold is a hand's)
     id = kScriptedId;
   }
+  // On a key the page drew over A or C (setKeyRows()): the screen's rows
+  // above the strip, by the corrected point (where the key is drawn), in
+  // the strip's own columns (the panel's x, as StripButtons splits it).
+  s.key = s.pressed && keyTop_ >= 0 && s.y >= keyTop_ && s.rawY < strip_.config().stripY &&
+          StripButtons::column(s.rawX) != ButtonPolicy::kButtonB;
   finger_.down = s.pressed;
   finger_.scripted = s.pressed && s.scripted;
   finger_.x = s.x;
@@ -252,7 +257,7 @@ void Input::logOtherFingers(int firstId) {
 // events. A strip touch that doesn't count is logged, once per touch, and
 // so is a swipe handed over.
 void Input::updateButtons(uint32_t nowMs, const TouchRecognizer::Sample& s, bool newTouch) {
-  const StripButtons::Result r = strip_.update(nowMs, s.pressed, s.rawX, s.rawY, newTouch);
+  const StripButtons::Result r = strip_.update(nowMs, s.pressed, s.rawX, s.rawY, newTouch, s.key);
   stripPressed_ = drop_ ? -1 : r.pressed;
   if (r.scroll) {
     glass_.fromStrip();

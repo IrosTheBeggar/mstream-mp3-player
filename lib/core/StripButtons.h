@@ -49,6 +49,17 @@
 // second stayed, or the panel swapped fingers in one read), the old touch
 // lifts and the new one goes down there and then, bounce rules and all.
 //
+// A page may draw a key over a button, in the screen's rows right above the
+// strip (Now Playing's volume keys over A and C). A touch that goes down on
+// one (`key`: Input says so, from the corrected point) presses the button
+// under it exactly as one that went down in the strip: the same bounce
+// windows, slop, click, hold and repeats, and moving up off the key beyond
+// the slop is the swipe from the strip. (The user's taps went to the drawn
+// - and +: 48 of their first session's 154 touches landed 1-18 lines above
+// the strip and did nothing, and presses right after such a tap were taken
+// for its bounce: two in that session, four in a row in the next.
+// 2026-11-30.)
+//
 // Each rejected strip touch is reported once (`ignored`), and a swipe
 // handed over once (`scroll`), for the log.
 // The points are what the panel read (screen pixels, not corrected by
@@ -91,7 +102,9 @@ public:
 
   // One sample every loop pass: the finger (if any) at the panel's (x, y).
   // newTouch: it is a different finger from the last pass's (see above).
-  Result update(uint32_t ms, bool pressed, int x, int y, bool newTouch = false);
+  // key: the point is on a key drawn over the button in its column (above
+  // the strip: see above).
+  Result update(uint32_t ms, bool pressed, int x, int y, bool newTouch = false, bool key = false);
   // The button held down now (-1: none).
   int pressed() const { return state_ == State::Pressing ? button_ : -1; }
 
@@ -104,9 +117,10 @@ private:
   enum class State : uint8_t { Idle, Glass, Pressing, Ignored, Scrolling };
 
   void lift(uint32_t ms);
-  void down(uint32_t ms, int x, int y, Result& r);
-  // Moved beyond the slop, up (or onto the glass): a swipe from the strip.
-  bool upward(int x, int y) const;
+  void down(uint32_t ms, int x, int y, bool key, Result& r);
+  // Moved beyond the slop, up (or onto the glass, off any key): a swipe from
+  // the strip.
+  bool upward(int x, int y, bool key) const;
 
   Config config_;
   State state_ = State::Idle;

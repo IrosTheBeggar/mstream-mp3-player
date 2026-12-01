@@ -116,6 +116,13 @@ public:
   // the last update() read it: 0 A, 1 B, 2 C; -1 none, or a wake's touch
   // being swallowed): Now Playing lights its volume key while A or C is down.
   int stripPressed() const { return stripPressed_; }
+  // The page shows keys drawn over A and C, in the screen's rows from `top`
+  // (corrected y) down to the strip (Now Playing's volume keys: 218); -1:
+  // none. A touch that lands on those rows over A or C then presses that
+  // button, as one landing on the strip under it does (StripButtons'
+  // `key`): the user's taps went to the drawn - and +. Over B the rows stay
+  // the glass's. Each pass, from the UI (the next update() reads it).
+  void setKeyRows(int top) { keyTop_ = static_cast<int16_t>(top); }
 
   // ---- settings (saved) ----
   bool hapticsOn() const { return hapticsOn_; }
@@ -202,6 +209,7 @@ private:
   TouchRecognizer glass_;
   StripButtons strip_;
   int8_t stripPressed_ = -1;  // stripPressed()
+  int16_t keyTop_ = -1;       // setKeyRows()
   ButtonGesture buttons_[3];
   InputEvent queue_[kQueue];
   uint8_t head_ = 0;

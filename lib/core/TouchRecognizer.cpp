@@ -145,7 +145,9 @@ int TouchRecognizer::update(uint32_t ms, const Sample& s, InputEvent* out) {
     case State::Idle:
       strip_ = false;
       handOver_ = false;
-      if (s.rawY >= config_.stripY) {  // the button strip (as M5Unified reads it): the buttons', not the glass
+      // The button strip (as M5Unified reads it), or a key drawn over one of
+      // its buttons: the buttons', not the glass.
+      if (s.rawY >= config_.stripY || s.key) {
         state_ = State::Strip;
         return 0;
       }

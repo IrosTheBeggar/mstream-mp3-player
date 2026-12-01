@@ -35,6 +35,12 @@
 // glass and slides onto the strip stays a glass touch (its y goes on past
 // the glass), and never presses a button.
 //
+// A touch that lands on a key a page drew over a touch button (Sample::key:
+// Now Playing's volume keys, the screen's last rows over A and C) is the
+// buttons' as well, as if it had landed on the strip right under it: the
+// user's taps went to the drawn - and +, 7 px above the strip (48 of 154 in
+// their first session, 2026-11-30).
+//
 // Portable: fed with timestamps and corrected points, no clock of its own.
 class TouchRecognizer {
 public:
@@ -51,12 +57,15 @@ public:
   // read, and the Edge bits. `scripted`: the console's scripted finger, not
   // one on the panel; from the first such sample of a touch every event of
   // that touch says so (InputEvent::scripted), its lift's and a Cancel too.
+  // `key`: the point is on a key the page drew over the touch button in its
+  // column (Input::setKeyRows()): a touch landing there is the buttons'.
   struct Sample {
     bool pressed = false;
     bool scripted = false;
     int16_t x = 0, y = 0;
     int16_t rawX = 0, rawY = 0;
     uint8_t edges = 0;
+    bool key = false;  // (in the padding after edges: the Sample stays 12 B)
   };
 
   static constexpr int kMaxEvents = 3;  // per update: e.g. DragMove, DragEnd, Fling
@@ -130,3 +139,6 @@ private:
   int head_ = 0;
   int count_ = 0;
 };
+// (The recognizer keeps one, in internal RAM with the input layer: `key`
+// took a padding byte, no more.)
+static_assert(sizeof(TouchRecognizer::Sample) == 12, "TouchRecognizer::Sample grew");

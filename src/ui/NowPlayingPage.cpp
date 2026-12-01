@@ -83,9 +83,12 @@ constexpr int kZoneW = 64;
 constexpr int kPressR = 21, kPlayR = 21, kModesDy = 8;
 // Auto DJ's plate (the active tab's, while it is on, waiting or paused).
 constexpr int kPlateW = 52, kPlateH = 42;
-// The volume keys (the volume design's E1, 2026-11-29): y 218-239, drawn and
-// never touched. A and C, the buttons right under them (StripButtons' thirds:
-// x 0-106 and 214-319), step the volume (ButtonPolicy). Over each a half disc
+// The volume keys (the volume design's E1, 2026-11-29): y 218-239. A and C,
+// the buttons right under them (StripButtons' thirds: x 0-106 and 214-319),
+// step the volume (ButtonPolicy), and a touch that lands on these rows over
+// A or C presses that button too (Input::setKeyRows(): the user's taps went
+// to the drawn - and +). The page itself takes no touch here: over B the
+// rows are the glass's, and do nothing. Over each a half disc
 // rises from the screen's bottom edge (the rest of it is the dot under the
 // glass), ringed in the accent, with - or + in it; between them the level.
 // While a finger is on A or C its key is lit, and for kValueMs after a step
@@ -128,6 +131,7 @@ static_assert(wave::kStripAndTextH <= gfx::kStripH && kReadoutH <= gfx::kStripH,
 static_assert(wave::kStripAndTextH <= gfx::kBand, "the strip and the text row in one push are one bus hold");
 static_assert(kTransportY + kTransportH == kLegendY, "the transport's touch ends on the volume keys");
 static_assert(kLegendY + kLegendH == kH, "the volume keys reach the button strip");
+static_assert(NowPlayingPage::kVolumeKeysY == kLegendY, "the rows that press A and C are the volume keys'");
 static_assert(kTransportDrawH <= gfx::kStripH && kLegendH <= gfx::kStripH, "each is drawn in the strip sprite");
 static_assert(kTransportDrawY + kTransportDrawH == kLegendY, "the drawn transport ends on the volume keys");
 static_assert(kTransportDrawH / 2 - kPressR >= 1 && kTransportDrawH / 2 + kPressR < kTransportDrawH &&
@@ -1153,8 +1157,9 @@ bool NowPlayingPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
 }
 
 NowPlayingPage::Zone NowPlayingPage::zoneAt(const InputEvent& e) const {
-  // The volume keys: drawn, never touched (A and C, right under them, are
-  // the volume's).
+  // The volume keys: not the page's to touch (over A and C a touch that
+  // lands here is that button's press and never comes here; over B it does
+  // nothing).
   if (e.y >= kLegendY) return None;
   // The transport: five zones of 64 x 50 ("..." reaches the edge).
   if (e.y >= kTransportY) {

@@ -93,7 +93,8 @@ struct Header {
 //            discs rising from the bottom edge right over the A and C
 //            buttons (x 53 and 266), - and +, ringed in the accent, and the
 //            level between them (x 76-243). A and C step the volume
-//            (ButtonPolicy); nothing here takes a touch. While a finger is
+//            (ButtonPolicy), and so does a touch landing on these rows
+//            over A or C (kVolumeKeysY); over B nothing. While a finger is
 //            on A or C its key is lit, and after a step the level shows its
 //            value for 1.5 s (the HUD over the tab bar doesn't, here)
 //
@@ -198,6 +199,10 @@ public:
   // The volume keys are on the screen (the page as a player, not its empty
   // state, nor the glance): the volume's HUD isn't needed over the tab bar.
   bool showsVolume() const { return !readOnly_ && drawn_.valid && !drawn_.empty; }
+  // The volume keys' first row (they reach the strip): while they show, a
+  // touch landing on their rows over A or C is that button's
+  // (Input::setKeyRows(), each pass from Ui::loop()).
+  static constexpr int kVolumeKeysY = 218;
   // A finger scrubs the seek bar: the frame cadence (and the motion log).
   bool animating() const override { return bar_.scrubbing(); }
   void onEvent(const InputEvent& e) override;
