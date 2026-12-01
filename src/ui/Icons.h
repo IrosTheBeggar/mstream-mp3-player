@@ -60,6 +60,13 @@ extern const Icon kHeart;     // Old favourites (18 x 15)
 extern const Icon kClock;     // Recently played; the no-dates status row, AMBER (18 x 18)
 extern const Icon kChart;     // the empty state, nothing played yet (18 x 18)
 extern const Icon kRingPlay;  // Not played yet: the clock's ring and a play mark (18 x 18)
+// The Library's search (ui/SearchPage): the magnifier (the field, the
+// Library header's button, the jump grid's last key: 14 x 14,
+// searchlayout::kFieldIconW), and the letter grid's space (18 x 8) and
+// delete (20 x 14) keys.
+extern const Icon kSearch;
+extern const Icon kSpace;
+extern const Icon kBackspace;
 
 // Draws `icon` with its top-left at (x, y), or centred on (cx, cy).
 inline void draw(lgfx::LovyanGFX& g, const Icon& icon, int x, int y, uint16_t colour) {

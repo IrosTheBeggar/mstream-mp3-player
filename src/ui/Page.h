@@ -42,6 +42,12 @@ enum class PageKind : uint8_t {
   StatsHub,
   StatsShelf,
   StatsWeek,
+  // The Library's search: its letter grid (SearchPage, a page of its own;
+  // the query is the page's engine's, never its ref's) and what it found
+  // (the LibraryPage's list: id, the engine's generation when it was
+  // pushed: nothing shows once that has changed).
+  Search,
+  SearchResults,
 };
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).

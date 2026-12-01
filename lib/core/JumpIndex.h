@@ -39,7 +39,8 @@ void seconds(uint32_t begin, uint32_t end, NameFn name, void* ctx, int32_t first
 
 // The grid's cell under (x, y) for a 7 x 4 grid of cells w x h starting at
 // (x0, y0); -1 outside. Cells run left to right, top to bottom: 0..26 the
-// keys, 27 the last (the grid's own: back to the first level).
+// keys, 27 the last (the grid's own: back to the first level from the
+// second; the Library's search on the first).
 int cellAt(int x, int y, int x0, int y0, int w, int h);
 
 }  // namespace jump

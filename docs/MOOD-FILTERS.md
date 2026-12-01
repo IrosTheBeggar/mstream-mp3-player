@@ -547,7 +547,7 @@ An album row's metrics: 42 tall, scrolls with the list, divider ROW_DIV at y+41.
 | At rest | Funnel at 26, y+21, DIM. "Filters" Body x 54, y+13, room `right-80`. Count Small x 54, y+31, DIM. Chevron FAINT at `right-14` |
 | On | Plate x 6, y+1, 40x40, r 4, BTN_HI; funnel in the accent. Disc r 14, BTN, at `cx` = 232, 284, 292; cross TXT. Summary x 54, y+13, in the accent: Body, else Small, then cut, room `cx - 72` = 160, 212, 220. Count Small DIM, same room |
 | Pressed | ROW_SEL |
-| Dot | `fillRoundRect(203, 15, 6, 6, 3, accent::Library)` in strip coordinates, so y 54 on screen. `fillCircle` draws 7 px wide, the frame's r 3 at x 205.5 is 6. Gap to the label: ru 1.5 px, es 4.5, others 9 and up (MEASURED-HOST) |
+| Dot | `fillRoundRect(230, 15, 6, 6, 3, accent::Library)` in strip coordinates (`searchlayout::kDotX`: 1 px inside the Albums segment's right end, x 138-236 since the Library's search narrowed the segments; 203 before, in 110-209), so y 54 on screen. `fillCircle` draws 7 px wide, the frame's r 3 (at x 205.5, drawn before the move) is 6. Gap to the label: ru 1.5 px, es 4.5, others 9 and up (MEASURED-HOST, on the 100 px segment; the move kept them: the dot and the label's centre each moved 27 px, and no label changed font) |
 
 Summary order: valence, energy, voice, tags, then the level if not Standard, joined by " · ". Worst case ru 186 B, so the buffer is 200 B.
 
@@ -1054,7 +1054,7 @@ The card: the spare holds gen 5 with scores (9.6, Run C), which the table above 
 The frames against the screen:
 - The crosses are `kCross`, 12 x 12, where the frames draw 10 x 10 (the frames' README says so).
 - The frames anti-alias, the panel doesn't. The row's disc, the level cell's dots, the corners of the pills and chips (1 px each) and the Albums dot have hard edges here, at the same sizes and colours.
-- The dot covers y 51-56, its centre at 53.5, where the frame's covers 51-57, centre 54. That is 7.2's `fillRoundRect(203, 15, 6, 6, 3)` as written.
+- The dot covers y 51-56, its centre at 53.5, where the frame's covers 51-57, centre 54. That is 7.2's `fillRoundRect(203, 15, 6, 6, 3)` as written then (x 230 since the Library's search; its y the same).
 - The row's divider starts at x 8, as every album row's does (the list's style); the frames draw it from x 0.
 - Counts follow each language's grouping, ru "1 707" and pl "1707"; the frames write "1,741" in all three.
 - The frames' tab bar is an English capture. In ru and ja no label shows under the active icon (the tab bar's `labelFit()`), and pl's reads "Biblioteka". Not S3's.

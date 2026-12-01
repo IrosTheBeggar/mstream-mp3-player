@@ -160,6 +160,10 @@ enum class S : uint16_t {
   volume_hint_speaker,  // Hold A or C to change it on any screen
   jump_title,  // Jump to
   jump_second_title,  // {0}, {1}: {2}
+  search_placeholder,  // Search
+  search_quoted,  // “{0}”
+  search_results,  // {0} results
+  search_more,  // {0} more: add a letter to narrow them
   library_segment_artists,  // Artists
   library_segment_albums,  // Albums
   library_segment_folders,  // Folders
@@ -756,7 +760,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 747;
+inline constexpr unsigned kStrings = 751;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

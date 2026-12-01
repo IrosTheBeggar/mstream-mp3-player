@@ -1501,7 +1501,8 @@ static SerialConsole console({
       // ui (u + "i"): the UI's navigation state; ui0-ui4 a tab, uib back;
       // uiM... the mood filters (Ui::filtersCommand()); uiS... the listening
       // stats' pages (Ui::statsCommand(); a bare uiS doesn't wake the screen;
-      // uiSx<n> a made-up view, look only, kept in the Ui's RAM).
+      // uiSx<n> a made-up view, look only, kept in the Ui's RAM); uiQ... the
+      // Library's search (Ui::searchCommand(); a bare uiQ doesn't wake it).
       if (a[0] == 'i') {
         if (a[1] == 'l') {
           browseCommand(a + 2);
@@ -2698,6 +2699,29 @@ static size_t autoDjGiveBack(void*, size_t* psramFree, size_t* psramLargest) {
   return given;
 }
 
+// The memory check's give-back (setGiveBack()): what the step frees
+// anyway, given back now so the largest free block shows what it will be.
+// The Library's search's block first (Ui::giveSearchBack()): carved at the
+// way in from the largest free block's low end, it splits that block
+// (188,656 B at 21,889 items), and the fence closes it a moment later
+// anyway; its pages go after the card tasks' pass (Ui::dropSearchPages()).
+// Then Auto DJ's join, as before.
+static size_t updateGiveBack(void* ctx, size_t* psramFree, size_t* psramLargest) {
+  size_t given = 0;
+  if (userInterface) {
+    const size_t before = *psramLargest;
+    given = userInterface->giveSearchBack();
+    if (given) {
+      *psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+      *psramLargest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+      Serial.printf("[lib] the library update's memory check: the search's block given back (%u B): PSRAM's largest "
+                    "free block %u B -> %u B\n",
+                    (unsigned)given, (unsigned)before, (unsigned)*psramLargest);
+    }
+  }
+  return given + autoDjGiveBack(ctx, psramFree, psramLargest);
+}
+
 static AutoDj::Env autoDjEnv(uint32_t now) {
   AutoDj::Env e;
   e.nowMs = now;
@@ -3023,7 +3047,9 @@ static void stepCard(uint32_t now, bool input) {
   env.seekSeq = player.seeks();
   env.alsoFreed = queue.memoryBytes() + queueStore.savingBytes() +
                   (userInterface ? userInterface->thumbs().poolBytes() : 0) + (autoDj ? autoDj->fenceBytes() : 0) +
-                  playHistory.statsHeldBytes();
+                  playHistory.statsHeldBytes() +
+                  // (The Library's search's block: the fence closes it, Ui::libraryUpdating().)
+                  (userInterface ? userInterface->search().bytes() : 0);
   // (An S2 ask's block isn't in it: the step waits for it, statsWait below.
   // The stats pages' snapshot's heap bytes are, which are none: it sits in
   // the Dance tab's block, lent; the fence releases it, StatsLists::drop().)
@@ -3079,6 +3105,10 @@ static void stepCard(uint32_t now, bool input) {
     }
     default: break;
   }
+  // The memory check gave the search's block back (updateGiveBack()): its
+  // pages go now, outside the card tasks' pass (a fence just made did it:
+  // nothing left; the search open, or no pages: a test and nothing more).
+  if (userInterface) userInterface->dropSearchPages();
   char toast[64];
   if (cardTasks->takeToast(toast, sizeof(toast))) {
     Serial.printf("[card] toast: %s\n", toast);
@@ -3410,10 +3440,12 @@ void setup() {
   autoDj = psramNew<AutoDj>(library, player);
   if (autoDj) {
     autoDj->begin();
-    if (library.update()) library.update()->setGiveBack(autoDjGiveBack, nullptr);
   } else {
     Serial.println("[dj] no PSRAM for Auto DJ: off for this boot");
   }
+  // (The memory check's give-back: the search's block, then Auto DJ's join
+  // when there is one.)
+  if (library.update()) library.update()->setGiveBack(updateGiveBack, nullptr);
   // The play log: NVS's ids, the cut-rename rule, the root's ACKS; the
   // boot's scan and the slots on the loop (Auto DJ's marks name a play's
   // source); the listening stats' resident set (their glue's object, in
@@ -3491,7 +3523,8 @@ void setup() {
                  "library of n tracks in the Library tab, uil0 the card's, uiM the Albums list's mood filter (uiMa<hex> "
                  "set it, uiMa0 clear it, uiMe the editor), uiS the listening stats' pages (no wake), uiSh their "
                  "hub, uiS<shelf>[w] a shelf (0-4; Most played's window w 0-2), uiSw Last 7 days, uiSx<n> a "
-                 "made-up stats view, look only: 1-9, uiSx0 the card's own); "
+                 "made-up stats view, look only: 1-9, uiSx0 the card's own), uiQ the Library's search (no wake; "
+                 "uiQk<keys> its keys as taps, a-z _ <, uiQr its results, uiQ- clear, uiQb<query> a bench); "
                  "UI spike (with Enter): u input lab (u0-u3, us summary), w scroll lab (w0 interactive, w1-w3 stress, wm0/wm1 redraw/hw scroll, wp refill pacing), "
                  "g library index (g0 SD card, g<n> synthetic) and its tags (gs the scan's status, gt</music/...> a "
                  "file's tags, gr rescan tags, gc the sector cache, gl the card's bench, gm the mood words, gm<hex> a filter's "

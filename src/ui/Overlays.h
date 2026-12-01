@@ -98,6 +98,17 @@ M5Canvas* overlayPanel();
 const void* panelOwner();
 void setPanelOwner(const void* owner);
 
+// A key of the letter grids (the jump grid's, the search page's:
+// lib/core/SearchLayout's 40 x 37, radius 8) into `s` with its top-left at
+// (x, y), its background first: live, a BTN plate and a TXT label (pressed,
+// `down`: the accent and DARK); dead, no plate and a FAINT label; `outlined`
+// (the jump grid's letter the list is at; live only) two TXT rings. Its
+// label is `icon` when there is one, else `label` (one character in Title,
+// two in Bold); neither: the background alone. Stateless: both grids draw
+// every key with it, so they look the same.
+void paintKey(M5Canvas& s, int x, int y, const char* label, const icons::Icon* icon, bool live, bool down,
+              bool outlined, uint16_t accent);
+
 class Toast {
 public:
   static constexpr int kY = 36;
@@ -344,7 +355,10 @@ class JumpGrid {
 public:
   static constexpr int kCellW = 44, kCellH = 41;
   static constexpr int kGridX = 6, kGridY = 74;
-  static constexpr int kBack = jump::kGridCells - 1;  // the last cell: back to the letters
+  // The last cell: back to the letters at the second level ('<'), the
+  // Library's search at the first (kSearchMark: the magnifier).
+  static constexpr int kBack = jump::kGridCells - 1;
+  static constexpr char kSearchMark = '\x01';
   // `labels`: kGridCells texts ("" for none); `enabled`: which do something;
   // `current`: the cell outlined (the list's letter now), -1 none.
   void open(const char* title, const char (*labels)[4], const bool* enabled, int current, uint16_t accent);

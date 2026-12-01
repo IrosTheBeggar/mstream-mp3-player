@@ -44,7 +44,7 @@ using uistr::S;
 // as six objects made it 9,520 B (+104: each of the five new ones has its
 // own 20 B of bases and touch state, and Pair its own spinner). The
 // listening stats' pages as an object of their own made it 9,584 B (+64:
-// StatsPage is 68 B, the 60 that a page of the Library tab is and 6 of
+// StatsPage is 68 B, the 60 that a list page of the Library tab is and 6 of
 // state; LibraryPage went from 836 B to 608, and its header texts are the
 // tab's now, LibraryTexts' 224 B). The list's row source in parts (ListView's
 // HeadRows, Rail and Selection: interfaces of their own, for the lists that
@@ -56,10 +56,15 @@ using uistr::S;
 // scrub's own counts). Now Playing's volume keys (the volume design's E1,
 // 2026-11-29) made it 9,568 B (+8: each of the page's two instances, the
 // page and the glance, keeps when the level's value goes, 4 B; what it
-// draws of the keys and of Auto DJ's zone fits its padding). A byte that
-// isn't accounted for fails here: it goes to the owner with the figure,
-// not into the carve.
-static_assert(sizeof(Ui) == 9568, "ui::Ui is 9,568 B (every byte of it is the owner's call: say what changed)");
+// draws of the keys and of Auto DJ's zone fits its padding). The Library's
+// search made it 9,608 B (+40, gdb: its letter grid's page, SearchPage,
+// 40 B: its 8 B of base, the engine's handle (12 B: its hooks and the
+// pointer to its block, which is PSRAM's, carved at the way in), the
+// page's clock, the keys' live bits as drawn and the work's time (12 B),
+// the finger, the keys waiting, their count and whether the work is the
+// precompute (7 B), 1 B of padding). A byte that isn't accounted for fails
+// here: it goes to the owner with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -94,6 +99,8 @@ const char* pageKindName(uint8_t kind) {
     case PageKind::StatsHub: return "StatsHub";
     case PageKind::StatsShelf: return "StatsShelf";
     case PageKind::StatsWeek: return "StatsWeek";
+    case PageKind::Search: return "Search";
+    case PageKind::SearchResults: return "SearchResults";
     default: return "-";
   }
 }
@@ -138,6 +145,7 @@ Ui::Ui(UiHost& host, Input& input, PlaybackController& player, QueueModel& queue
       languagePage_(*this),
       aboutPage_(*this),
       deviceInfoPage_(*this),
+      searchPage_(*this),
       glance_(*this, NowPlayingPage::Mode::Glance),
       thumbs_(library),
       waves_(library) {
@@ -242,7 +250,10 @@ void Ui::chooseLanguage(uistr::Lang l) {
   // Said in the language itself, where its catalogue has it: never for
   // English, nor for a language with no catalogue yet.
   const bool note = uistr::lang() != uistr::Lang::En && uistr::translated(S::language_machine_note);
-  if (!started_ || suspended_) return;  // (resume() draws it all)
+  if (!started_ || suspended_) {
+    dropSearchForLanguage();  // (not shown: the stack alone)
+    return;                   // (resume() draws it all)
+  }
   if (!first) {
     languageChanged();
     if (note) toast(tr(S::language_machine_note), false);
@@ -258,6 +269,7 @@ void Ui::chooseLanguage(uistr::Lang l) {
   hud_.hide();
   if (page_) page_->leave();
   page_ = nullptr;
+  dropSearchForLanguage();  // (uiP's picker over a search: the stack alone, shown below)
   nav_.popToRoot(NavModel::Tab::Output);
   nav_.select(NavModel::Tab::NowPlaying);
   tabBar_.invalidate();  // its labels in the language picked
@@ -271,7 +283,10 @@ void Ui::chooseLanguage(uistr::Lang l) {
 // made of texts on its way in (the Folders root's "Play all N") is made
 // again; then the tab bar, and the tips over the page if they are up.
 void Ui::languageChanged() {
-  if (!started_ || suspended_) return;
+  if (!started_ || suspended_) {
+    dropSearchForLanguage();  // (not shown: the stack alone)
+    return;
+  }
   closeModal(true);
   if (toast_.up()) {
     if (toast_.undo()) queue_.dropUndo();
@@ -281,8 +296,21 @@ void Ui::languageChanged() {
   tabBar_.invalidate();
   if (page_) page_->leave();
   page_ = nullptr;
+  dropSearchForLanguage();  // (page_ left: the stack alone, the page shown below)
   showTop();
   if (coach_.up()) coach_.draw();
+}
+
+// The search's masks were made with the old language's words (a
+// compilation's artist line is the UI's "Various Artists"): its block goes,
+// and its pages with it, the Library tab at its root (the stack alone: the
+// caller has left page_ and draws). Every way a language changes comes
+// here (chooseLanguage()'s two, the console's uiL-).
+void Ui::dropSearchForLanguage() {
+  if (!searchPage_.engine().isOpen()) return;
+  Serial.println("[ui] search: the language changed: closed, the Library tab at its root");
+  searchPage_.close();
+  setLibraryRoot();
 }
 
 void Ui::showCoach() {
@@ -313,7 +341,11 @@ Page* Ui::pageFor(uint8_t kind) {
     case PageKind::Artist:
     case PageKind::Album:
     case PageKind::ArtistTracks:
-    case PageKind::Folder: return &libraryPage_;
+    case PageKind::Folder:
+    // (The search's results too: Library rows, the status band as on any
+    // list; its keys are a page of their own, no list, no band.)
+    case PageKind::SearchResults: return &libraryPage_;
+    case PageKind::Search: return &searchPage_;
     // (The stats pages are lists of the Library tab, an object of their
     // own: the status band as on any of its lists, 7.1; Week drawn through
     // the list's body hook, never under the status band, 7.7:
@@ -624,6 +656,8 @@ void Ui::showTop() {
   // the ask's phase ("Counting plays…"), never Idle's. (A tab tap at its
   // root comes nowhere near: the stack is as it was.)
   statsEdge(nav_.tab() == NavModel::Tab::Library ? "leaving the stats pages" : "another tab");
+  // No Search page left in the Library tab's stack: its block goes back.
+  searchEdge();
   // A page that shortened the list band (the Queue's selection mode) has
   // let it go in leave(); be sure. The Library's status line (updateStatus())
   // gets its shorter band here, before the page's first frame: it used to
@@ -774,8 +808,7 @@ void Ui::resetLibraryTab() {
     page_->leave();  // before its entries are replaced
     page_ = nullptr;
   }
-  const uint32_t seg = nav_.at(NavModel::Tab::Library, 0).id;
-  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, seg <= 2 ? seg : 0));
+  setLibraryRoot();
   if (!shown) return;
   if (onLibrary) {
     showTop();
@@ -784,12 +817,19 @@ void Ui::resetLibraryTab() {
   }
 }
 
+void Ui::setLibraryRoot() {
+  const uint32_t seg = nav_.at(NavModel::Tab::Library, 0).id;
+  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, seg <= 2 ? seg : 0));
+}
+
 void Ui::libraryChanged() {
   // Every index id changed: the covers made so far are other albums' now,
   // the Albums list's filtered ids too (its filter stays: MOOD-FILTERS.md
   // 4.2), and the Library's pages start over at the root. The stats pages'
-  // snapshot holds the old index's ids: released (9.7), whoever holds it.
+  // snapshot holds the old index's ids: released (9.7), whoever holds it;
+  // and the search's block (its masks and results name the old ids).
   libraryPage_.dropFilteredAlbums();
+  searchPage_.close();
   host_.statsRelease("the library's index changed (a Live or a rebuild)");
   thumbs_.libraryChanged();
   resetLibraryTab();
@@ -808,8 +848,10 @@ void Ui::libraryUpdating() {
   // pages drawn below see it. The index goes behind the fence: the Albums
   // list's filtered ids are dropped first (its filter stays: 4.2). So is
   // the stats pages' snapshot (S3a's StatsLists::drop() at the fence has
-  // released it already: this finds nothing, and says nothing).
+  // released it already: this finds nothing, and says nothing). The
+  // search's block goes too (the index it was made over goes).
   libraryPage_.dropFilteredAlbums();
+  searchPage_.close();
   host_.statsRelease("the library update's fence");
   host_.snapshot(state_);
   resetLibraryTab();
@@ -821,11 +863,142 @@ void Ui::libraryUpdating() {
 
 void Ui::browse(LibraryIndex* index) {
   libraryPage_.dropFilteredAlbums();  // (another index's ids)
+  searchPage_.close();                // (the search's too: it is opened again over the one browsed)
   host_.statsRelease("uil: the Library browses another library");
   browse_ = index && index->ready() ? index : nullptr;
   Serial.printf("[ui] the Library shows %s\n", browse_ ? "a SYNTHETIC library (look only; uil0: the card's)"
                                                        : "the card's library");
   resetLibraryTab();
+}
+
+// ---- the Library's search (SearchPage; its results LibraryPage's) ----
+
+bool Ui::searchAvailable() {
+  const LibraryIndex* i = browseIndex();
+  return i && i->ready() && !state_.libraryFenced;
+}
+
+bool Ui::openSearch() {
+  if (!searchAvailable()) {
+    // Behind the update's fence its toast (a moment); with no index loaded
+    // (no card, the boot's load), Now Playing's for the same.
+    Serial.printf("[ui] search: refused (%s)\n", state_.libraryFenced ? "the library is updating" : "no index yet");
+    toast(tr(state_.libraryFenced ? S::library_updating_wait : S::now_playing_library_not_ready), false);
+    return false;
+  }
+  // A Search page already in the Library tab's stack (the console's way
+  // back to it from elsewhere).
+  const int depth = nav_.depth(NavModel::Tab::Library);
+  int level = -1;
+  for (int l = depth - 1; l >= 1 && level < 0; --l) {
+    if (static_cast<PageKind>(nav_.at(NavModel::Tab::Library, l).kind) == PageKind::Search) level = l;
+  }
+  const LibraryIndex* i = browseIndex();
+  if (!searchPage_.engine().isOpen()) {
+    const uint32_t t0 = micros();
+    if (searchPage_.open(*i) != librarysearch::Search::Open::Ok) {
+      Serial.printf("[ui] search: NO MEMORY for its block over %lu items: not opened\n",
+                    static_cast<unsigned long>(i->artistCount() + i->albumCount() + i->trackCount()));
+      toast(tr(S::toast_no_memory), false);
+      return false;
+    }
+    char b[16];
+    Serial.printf("[ui] search: opened over %s (%lu artists, %lu albums, %lu tracks), its block %s B in %lu us; "
+                  "the precompute runs\n",
+                  browse_ ? "a SYNTHETIC library" : "the card's library", static_cast<unsigned long>(i->artistCount()),
+                  static_cast<unsigned long>(i->albumCount()), static_cast<unsigned long>(i->trackCount()),
+                  queueview::grouped(static_cast<uint32_t>(searchPage_.engine().bytes()), b, sizeof(b)),
+                  static_cast<unsigned long>(micros() - t0));
+  }
+  if (level >= 0) {
+    // Back to it, its query as it was: the pages over it popped without
+    // being drawn.
+    closeModal(true);
+    if (page_) page_->leave();
+    page_ = nullptr;
+    nav_.select(NavModel::Tab::Library);
+    while (nav_.depth() > level + 1) nav_.back();
+    showTop();
+    Serial.printf("[ui] search: back to the keys, \"%s\"\n", searchPage_.engine().query());
+    return true;
+  }
+  const NavModel::PageRef keys = ref(PageKind::Search);
+  if (nav_.tab() == NavModel::Tab::Library) {
+    push(keys);
+  } else {
+    // (The console's, from another tab: the Library over its root, as uiSh.)
+    const uint32_t seg = nav_.at(NavModel::Tab::Library, 0).id;
+    showLibrary(static_cast<LibrarySegment>(seg <= 2 ? seg : 0), &keys, 1);
+  }
+  return true;
+}
+
+void Ui::openSearchResults() {
+  librarysearch::Search& s = searchPage_.engine();
+  if (!s.isOpen() || !s.length()) return;
+  const uint32_t t0 = micros();
+  searchPage_.finish(false);  // (the slices left, and the keys waiting: before the rank)
+  if (!s.length()) {
+    // The deletes that waited erased it all: no results to show; the keys
+    // stay, drawn as they now are (the pill gone).
+    Serial.println("[ui] search: the keys that waited emptied the query: no results page");
+    searchPage_.finish(true);
+    return;
+  }
+  const uint32_t t1 = micros();
+  const bool ranked = s.rank();
+  const uint32_t t2 = micros();
+  push(ref(PageKind::SearchResults, s.generation()));
+  Serial.printf("[ui] search: the results of \"%s\": %lu found, %lu ranked%s (the work left %lu us, the rank %lu us, "
+                "the page %.1f ms)\n",
+                s.query(), static_cast<unsigned long>(s.count()), static_cast<unsigned long>(s.ranked()),
+                ranked ? "" : " (NOTHING RANKED)", static_cast<unsigned long>(t1 - t0),
+                static_cast<unsigned long>(t2 - t1), (micros() - t2) / 1000.0f);
+}
+
+size_t Ui::giveSearchBack() {
+  if (!searchPage_.engine().isOpen()) return 0;
+  const size_t bytes = searchPage_.engine().bytes();
+  char b[16];
+  Serial.printf("[ui] search: the library update's memory check: its block (%s B) given back; its pages go\n",
+                queueview::grouped(static_cast<uint32_t>(bytes), b, sizeof(b)));
+  searchPage_.close();
+  return bytes;
+}
+
+void Ui::dropSearchPages() {
+  if (searchPage_.engine().isOpen()) return;
+  const int depth = nav_.depth(NavModel::Tab::Library);
+  for (int l = 0; l < depth; ++l) {
+    const PageKind k = static_cast<PageKind>(nav_.at(NavModel::Tab::Library, l).kind);
+    if (k == PageKind::Search || k == PageKind::SearchResults) {
+      Serial.println("[ui] search: its pages left over a closed search: the Library tab at its root");
+      if (started_ && !suspended_ && nav_.tab() == NavModel::Tab::Library) {
+        resetLibraryTab();  // (shown: what is over its pages, a result's sheet, goes with them)
+      } else {
+        // (Another tab, or nothing shown: no modal can be over the
+        // Library's pages from there, and the one up stays: the stack alone.)
+        setLibraryRoot();
+      }
+      return;
+    }
+  }
+}
+
+// (A results page left without its keys under it, the oldest page a full
+// stack dropped, keeps the block too: a close is the engine's only way to
+// repeat a generation, so none is made with a results ref left.)
+void Ui::searchEdge() {
+  if (!searchPage_.engine().isOpen()) return;
+  const int depth = nav_.depth(NavModel::Tab::Library);
+  for (int l = 0; l < depth; ++l) {
+    const PageKind k = static_cast<PageKind>(nav_.at(NavModel::Tab::Library, l).kind);
+    if (k == PageKind::Search || k == PageKind::SearchResults) return;
+  }
+  char b[16];
+  Serial.printf("[ui] search: no Search page left in the Library: its block (%s B) given back\n",
+                queueview::grouped(static_cast<uint32_t>(searchPage_.engine().bytes()), b, sizeof(b)));
+  searchPage_.close();
 }
 
 // ---- overlays ----
@@ -1183,6 +1356,12 @@ void Ui::openJumpLetters() {
     labels[b][0] = b == 0 ? '#' : static_cast<char>('A' + b - 1);
     enabled[b] = jumpFirst_[b] >= 0;
   }
+  // The last cell, over a Library list: the search (its magnifier; faint
+  // while there is no index to search, or behind the update's fence).
+  if (jumpRail_ == &libraryPage_ || jumpRail_ == &statsPage_) {
+    labels[JumpGrid::kBack][0] = JumpGrid::kSearchMark;
+    enabled[JumpGrid::kBack] = searchAvailable();
+  }
   // The letter the list is at now, outlined.
   int current = -1;
   uint32_t first, last;
@@ -1190,6 +1369,10 @@ void Ui::openJumpLetters() {
     current = textfold::bucketOf(textfold::railKey(jumpRail_->railName(first)));
   }
   jumpGrid_.open(jumpRail_->jumpTitle(), labels, enabled, current, accent());
+  // (The settle, as a sheet's: a double tap on the rail's letters' button
+  // lands on M or T under it, and one on the second level's '<' on the
+  // search's key.)
+  sheetOpenedMs_ = millis();
   applyCover();
   Serial.printf("[ui] jump grid: %s, %lu rows\n", jumpRail_->jumpTitle(), (unsigned long)jumpRail_->railRows());
 }
@@ -1198,6 +1381,13 @@ void Ui::onJumpCell(int cell) {
   if (!jumpRail_) return;
   int32_t row = -1;
   if (jumpLevel_ == 1) {
+    if (cell == JumpGrid::kBack && (jumpRail_ == &libraryPage_ || jumpRail_ == &statsPage_)) {
+      // The search key: the grid goes (no list drawn under it) and the
+      // keys come up; refused (a toast), the list under it again.
+      closeModal(false);
+      if (!openSearch()) repaintUnder();
+      return;
+    }
     if (cell < 0 || cell >= jump::kCells || jumpFirst_[cell] < 0) return;
     const uint32_t rows = static_cast<uint32_t>(jumpEnd_[cell] - jumpFirst_[cell]);
     if (rows <= jump::kSecondLevelRows) {
@@ -1224,6 +1414,7 @@ void Ui::onJumpCell(int cell) {
       trf(title, sizeof(title), S::jump_second_title, jumpRail_->jumpTitle(), key, rows);
       jumpLevel_ = 2;
       jumpGrid_.open(title, labels, enabled, -1, accent());
+      sheetOpenedMs_ = millis();  // (the settle: a double tap on the letter lands on its second level)
       return;
     }
   } else {
@@ -2144,14 +2335,18 @@ void Ui::route(const InputEvent& e) {
       Serial.println("[ui] format: a touch right after the second question opened, ignored");
     } else if (dialog_.up()) {
       touch_ = TouchOn::Dialog;
-    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up()) &&
+    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up()) &&
                static_cast<int32_t>(e.ms - sheetOpenedMs_) < static_cast<int32_t>(Sheet::kSettleMs)) {
       // The settle: a touch that starts this soon after a sheet opened is
       // the finger that opened it coming back (a double tap on "..." or on
       // the album row, or on the Albums list's first row: the editor's
-      // cells are under it): the whole touch goes nowhere, no tick.
+      // cells are under it): the whole touch goes nowhere, no tick. The
+      // jump grid's too, at each of its levels (a double tap on the rail's
+      // letters' button: M or T; on a big letter: its second level; on
+      // '<': the search's key).
       touch_ = TouchOn::None;
-      Serial.println("[ui] sheet: a touch right after it opened, ignored");
+      Serial.println(jumpGrid_.up() ? "[ui] jump grid: a touch right after it opened, ignored"
+                                    : "[ui] sheet: a touch right after it opened, ignored");
     } else if (sheet_.up()) {
       touch_ = TouchOn::Sheet;
     } else if (sleepSheet_.up()) {

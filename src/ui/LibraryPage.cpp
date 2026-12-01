@@ -3,16 +3,19 @@
 
 // The Library's own lists (the tab bar spec §6.2, mockups 07-15, with the
 // review's grafts; the page's shape is in Pages.h): the root's three
-// segments, an artist, an album, all an artist's tracks, a folder; the
-// Albums list's mood filter; and, last in this file, the Artists root's
-// first row, the way in to the listening stats. What it shares with the
-// stats' pages (the place shown, what plays, a row's actions and their
-// toasts, a held row's sheet) is LibraryTabPage.cpp.
+// segments and its header's search button, an artist, an album, all an
+// artist's tracks, a folder; the search's results (its keys are
+// SearchPage.cpp's); the Albums list's mood filter; and, last in this
+// file, the Artists root's first row, the way in to the listening stats.
+// What it shares with the stats' pages (the place shown, what plays, a
+// row's actions and their toasts, a held row's sheet) is
+// LibraryTabPage.cpp.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "LibraryText.h"
+#include "SearchLayout.h"
 #include "StatsView.h"
 #include "TagText.h"
 #include "TextFold.h"
@@ -40,6 +43,8 @@ namespace {
 
 const uint16_t kDiscColours[] = {0xFB49, 0x3EBE, 0xFE07, 0x4ECF, 0xA45F, 0xF396};
 const S kSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
+// headerPressed_ for the root's search button (the segments are 10 + k).
+constexpr int kSearchHit = 9;
 // The console's names for them (it speaks English, whatever the UI's language).
 const char* const kSegmentNames[3] = {"Artists", "Albums", "Folders"};
 
@@ -47,6 +52,32 @@ uint16_t discColour(const char* name) {
   uint32_t h = 2166136261u;
   while (*name) h = (h ^ static_cast<unsigned char>(*name++)) * 16777619u;
   return kDiscColours[h % 6];
+}
+
+// The search's last row's line ("19,248 more: add a letter to narrow them")
+// into `buf`, in a frame of its own: trnf() is inlined, and in
+// drawLibraryRow(), which every Library row is drawn through, format()'s
+// arguments made that frame 32 B larger.
+__attribute__((noinline)) void moreText(uint32_t n, char* buf, size_t size) {
+  trnf(buf, size, S::search_more, n, uistr::grouped(n));
+}
+
+// A found song's second line, its artist and its album ("Artist · Album",
+// the parts it has), into `sub`; returns its bytes. Joined by copies, and
+// in a frame of its own too: in drawLibraryRow(), the join made that frame
+// 16 B larger. As format() does, a part cut short ends the line.
+__attribute__((noinline)) size_t foundSub(const LibraryIndex& i, uint32_t track, char* sub, size_t size) {
+  const char* artist = librarytext::trackArtist(i, track);
+  const char* album = librarytext::albumShown(i, i.track(track).album);
+  size_t subLen = uistr::copy(sub, size, artist);
+  bool whole = artist[subLen] == 0;
+  if (whole && artist[0] && album[0]) {
+    const size_t dot = uistr::copy(sub + subLen, size - subLen, librarytext::kDot);
+    whole = librarytext::kDot[dot] == 0;
+    subLen += dot;
+  }
+  if (whole) subLen += uistr::copy(sub + subLen, size - subLen, album);
+  return subLen;
 }
 
 // A text's width in Small (statsview's entry line measures by it).
@@ -136,6 +167,24 @@ LibraryPage::RowRef LibraryPage::rowAt(uint32_t row) const {
     case PageKind::Folder:
       folderRow(id_);
       break;
+    case PageKind::SearchResults: {
+      // The engine's ranked rows (an array read: no search here), then the
+      // line saying how many more were found.
+      if (searchStale(i)) break;
+      const librarysearch::Search& s = ui_.search();
+      if (row < s.ranked()) {
+        const librarysearch::Search::Item it = s.at(row);
+        r.kind = it.kind == librarysearch::Kind::Artist  ? RowKind::Artist
+                 : it.kind == librarysearch::Kind::Album ? RowKind::Album
+                                                         : RowKind::Track;
+        r.id = it.id;
+        r.index = row;
+      } else if (row == s.ranked() && s.count() > s.ranked()) {
+        r.kind = RowKind::SearchMore;
+        r.id = s.count() - s.ranked();
+      }
+      break;
+    }
     default:
       break;
   }
@@ -204,6 +253,15 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
   enterFilter(ref);
   // The Artists root's entry row, decided now for this visit (7.3).
   latchEntry();
+  // The search's results of another query than the engine's now (or of an
+  // engine let go): no rows, said once, here.
+  if (kind_ == PageKind::SearchResults && searchStale(index())) {
+    const librarysearch::Search& s = ui_.search();
+    Serial.printf("[ui] search: the results of generation %lu show nothing (%s)\n", static_cast<unsigned long>(id_),
+                  !s.isOpen()             ? "the search is closed"
+                  : s.generation() != id_ ? "the query changed since"
+                                          : "another index");
+  }
   enterList(ref);
 }
 
@@ -220,32 +278,42 @@ void LibraryPage::repaintHeader() {
   }
 }
 
-// Artists | Albums | Folders, the root's header (mockups 07, 13, 14).
+// The search button, then Artists | Albums | Folders: the root's header
+// (mockups 07, 13, 14; the search canvas's Main frame), its numbers
+// lib/core/SearchLayout's (with the hits onEvent() uses).
 void LibraryPage::drawSegments() {
+  namespace sl = searchlayout;
   M5Canvas& s = gfx::strip();
   Fonts& f = Fonts::instance();
   s.fillRect(0, 0, kW, kHeaderH, col::HEAD);
-  s.fillRoundRect(6, 4, kW - 12, 28, 10, col::CARD);
+  s.fillRoundRect(sl::kPlateX, sl::kPlateY, sl::kPlateW, sl::kPlateH, sl::kPlateR, col::CARD);
+  // The button: the magnifier on the plate; under a finger, a pressed
+  // segment's plate.
+  if (headerPressed_ == kSearchHit) {
+    s.fillRoundRect(sl::kButtonX, sl::kSegmentY, sl::kButtonW, sl::kSegmentH, sl::kSegmentR, col::ROW_SEL);
+  }
+  icons::drawCentred(s, icons::kSearch, sl::kButtonCentre, sl::kLabelY, col::TXT);
   for (int k = 0; k < 3; ++k) {
-    const int x = 8 + k * 102, w = 100;
+    const int x = sl::segmentX(k), w = sl::segmentW(k);
     const bool active = static_cast<int>(segment()) == k;
     const bool down = headerPressed_ == 10 + k;
     uint16_t bg = col::CARD;
     if (active || down) {
       bg = down ? col::ROW_SEL : col::BTN_HI;
-      s.fillRoundRect(x, 6, w, 24, 8, bg);
+      s.fillRoundRect(x, sl::kSegmentY, w, sl::kSegmentH, sl::kSegmentR, bg);
     }
-    // Bold, or Small when it doesn't fit (Japanese's アーティスト).
+    // Bold, or Small when it doesn't fit (Japanese's アーティスト, Spanish's
+    // "Carpetas" in the narrower Folders).
     const char* label = tr(kSegments[k]);
-    const int room = w - uitext::kSegmentPad;
-    f.draw(s, f.fitting(Font::Bold, label, room), label, x + w / 2, 18, room, active ? col::TXT : col::DIM, bg,
-           Fonts::Align::Centre);
+    const int room = sl::segmentRoom(k);
+    f.draw(s, f.fitting(Font::Bold, label, room), label, sl::segmentCentre(k), sl::kLabelY, room,
+           active ? col::TXT : col::DIM, bg, Fonts::Align::Centre);
   }
   // The dot on Albums: a filter on, its first row scrolled away (7.2, frame
   // inA-scrolled); a tap on the segment goes back to it (switchSegment()).
   drawnDot_ = dotDue();
   if (drawnDot_) {
-    s.fillRoundRect(filtergrid::kDotX, filtergrid::kDotY, filtergrid::kDotD, filtergrid::kDotD, filtergrid::kDotD / 2,
+    s.fillRoundRect(sl::kDotX, filtergrid::kDotY, filtergrid::kDotD, filtergrid::kDotD, filtergrid::kDotD / 2,
                     accent::Library);
   }
   s.fillRect(0, kHeaderH - 2, kW, 2, accent::Library);
@@ -324,6 +392,21 @@ Header LibraryPage::header() const {
         h.sub = "";
       }
       break;
+    case PageKind::SearchResults: {
+      // “gla”, and how many it found beside it (under it when that doesn't
+      // fit whole): the engine's, read now. Its query as typed less a
+      // space at its end.
+      const librarysearch::Search& s = ui_.search();
+      char q[librarysearch::kMaxQuery + 1];
+      const int n = std::min(s.length(), librarysearch::kMaxQuery);
+      memcpy(q, s.query(), static_cast<size_t>(n));
+      q[n > 0 && q[n - 1] == ' ' ? n - 1 : n] = 0;
+      trf(path, pathSize, S::search_quoted, q);
+      h.title = path;
+      const uint32_t found = searchStale(i) ? 0 : s.count();
+      trnf(sub, subSize, S::search_results, found, uistr::grouped(found));
+      break;
+    }
     default:
       break;
   }
@@ -353,8 +436,12 @@ void LibraryPage::onEvent(const InputEvent& e) {
     touchInList_ = e.y >= ListView::kTop;
     if (!touchInList_) {
       if (root()) {
-        const int seg = e.atRightEdge() || e.x >= 214 ? 2 : e.x >= 107 ? 1 : 0;
-        headerPressed_ = 10 + seg;
+        // The search button (from the left edge), or a segment (Folders to
+        // the right edge): searchlayout's splits, at the gaps' middles on a
+        // calibrated panel, right of them on one with no correction saved
+        // (it may read right).
+        const int zone = searchlayout::rootHit(e.x, e.atRightEdge(), !ui_.input().calibrated());
+        headerPressed_ = zone == 0 ? kSearchHit : 10 + zone - 1;
         drawSegments();
       } else {
         headerPressed_ = header().hit(e);
@@ -371,7 +458,12 @@ void LibraryPage::onEvent(const InputEvent& e) {
   if (e.type == T::Tap) {
     const int hit = headerPressed_;
     headerPressed_ = 0;
-    if (hit >= 10) {
+    if (hit == kSearchHit) {
+      // The keys (refused: a toast over the header, which draws it again,
+      // the press gone, when it goes).
+      ui_.tick();
+      ui_.openSearch();
+    } else if (hit >= 10) {
       ui_.tick();
       switchSegment(static_cast<LibrarySegment>(hit - 10));
       drawSegments();
@@ -387,7 +479,7 @@ void LibraryPage::onEvent(const InputEvent& e) {
   } else if (e.type == T::DragStart || e.type == T::Release || e.type == T::Cancel) {
     const int was = headerPressed_;
     headerPressed_ = 0;
-    if (was == 2 || was >= 10) repaintHeader();
+    if (was == 2 || was >= 10 || was == kSearchHit) repaintHeader();
   }
 }
 
@@ -399,6 +491,14 @@ void LibraryPage::describe(char* buf, size_t size) const {
                          static_cast<unsigned long>(const_cast<LibraryPage*>(this)->rows()),
                          playTrack_ == LibraryIndex::kNone ? -1L : static_cast<long>(playTrack_));
   if (n < 0 || static_cast<size_t>(n) >= size) return;
+  // The search's results: the query they are of (uiQ says more).
+  if (kind_ == PageKind::SearchResults) {
+    const librarysearch::Search& s = ui_.search();
+    snprintf(buf + n, size - n, ", the search \"%s\" (%lu found, %lu ranked)%s", s.query(),
+             static_cast<unsigned long>(s.count()), static_cast<unsigned long>(s.ranked()),
+             searchStale(index()) ? ": STALE, no rows (another query, or the search closed)" : "");
+    return;
+  }
   // Artists' entry row (uiS says more).
   if (entry_ != EntryRow::None) {
     snprintf(buf + n, size - n, ", the listening stats' row first (%s)", texts_.sub);
@@ -434,6 +534,12 @@ uint32_t LibraryPage::rows() {
     case PageKind::Album: return discs_.rows(pageTracks().count);
     case PageKind::ArtistTracks: return pageTracks().count;
     case PageKind::Folder: return i->subfolders(id_).count + i->filesIn(id_).count;
+    case PageKind::SearchResults: {
+      // The ranked rows, and one more saying how many weren't ranked.
+      if (searchStale(i)) return 0;
+      const librarysearch::Search& s = ui_.search();
+      return s.ranked() + (s.count() > s.ranked() ? 1 : 0);
+    }
     default: return 0;
   }
 }
@@ -445,6 +551,8 @@ bool LibraryPage::topBar() {
   // Artists: the listening stats' row while latched (7.3: reload() asks
   // again, and gets the same).
   if (root() && segment() == LibrarySegment::Artists) return entry_ != EntryRow::None;
+  // The search's results: a mixed list, no container to play.
+  if (kind_ == PageKind::SearchResults) return false;
   return !root() || segment() == LibrarySegment::Folders;
 }
 
@@ -525,6 +633,9 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
   const bool now = playing(rr);
   const uint16_t titleInk = now ? accent::Library : col::TXT;
   const Font titleFont = now ? Font::Bold : Font::Body;
+  // A search's result: the part of its title the query found in the
+  // accent (not on the row that plays: the Library's look, whole).
+  const bool found = kind_ == PageKind::SearchResults && !now;
   char sub[160];
   switch (rr.kind) {
     case RowKind::Artist: {
@@ -535,15 +646,33 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       const int right = ListView::chevron(r);
       librarytext::artistCounts(*i, rr.id, sub, sizeof(sub));
       const char* shown = librarytext::artistShown(*i, rr.id);
-      ListView::lines(r, x, right, shown, strlen(shown), sub, strlen(sub), titleInk, titleFont);
+      if (found) {
+        drawFound(r, x, right, shown, strlen(shown), sub, strlen(sub));
+      } else {
+        ListView::lines(r, x, right, shown, strlen(shown), sub, strlen(sub), titleInk, titleFont);
+      }
       break;
     }
-    case RowKind::Album:
-      // The root's A-Z: its artist line and year; an artist's (newest
-      // first): its year and its tracks.
-      libraryparts::albumRow(r, *i, rr.id, real() ? &ui_.thumbs() : nullptr, now,
-                             root() ? librarytext::AlbumPlace::AZ : librarytext::AlbumPlace::OfArtist, sub, sizeof(sub));
+    case RowKind::Album: {
+      // The root's A-Z (and the search's results, from every artist): its
+      // artist line and year; an artist's (newest first): its year and its
+      // tracks.
+      const librarytext::AlbumPlace place =
+          root() || kind_ == PageKind::SearchResults ? librarytext::AlbumPlace::AZ : librarytext::AlbumPlace::OfArtist;
+      if (found) {
+        // (libraryparts::albumRow()'s row, its name through drawFound().)
+        Thumbs& thumbs = ui_.thumbs();
+        const uint16_t* px = real() && thumbs.hasCover(rr.id) ? thumbs.get(rr.id, ThumbCache::Size::Small) : nullptr;
+        const int x = ListView::thumb(r, px);
+        const int right = ListView::chevron(r);
+        librarytext::albumSub(*i, rr.id, place, sub, sizeof(sub));
+        const char* shown = librarytext::albumShown(*i, rr.id);
+        drawFound(r, x, right, shown, strlen(shown), sub, strlen(sub));
+      } else {
+        libraryparts::albumRow(r, *i, rr.id, real() ? &ui_.thumbs() : nullptr, now, place, sub, sizeof(sub));
+      }
       break;
+    }
     case RowKind::AllTracks: {
       const int right = ListView::chevron(r);
       r.c.fillRoundRect(r.x + 6, 1, 40, 40, 4, col::BTN);
@@ -555,6 +684,21 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       break;
     }
     case RowKind::Track: {
+      if (kind_ == PageKind::SearchResults) {
+        // A song found: a note (the EQ glyph while it plays), its title,
+        // and under it its artist and its album ("Artist · Album", the
+        // parts it has), from any album: no number.
+        const int x = now ? ListView::playing(r, accent::Library) : ListView::icon(r, icons::kNote, col::DIM);
+        char title[160];
+        const size_t len = titleOf(rr.id, title, sizeof(title));
+        const size_t subLen = foundSub(*i, rr.id, sub, sizeof(sub));
+        if (found) {
+          drawFound(r, x, r.right - 8, title, len, sub, subLen);
+        } else {
+          ListView::lines(r, x, r.right - 8, title, len, sub, subLen, titleInk, titleFont);
+        }
+        break;
+      }
       // Its number (its tag's, else its name's, else its place), its title,
       // and under it its own artist where it isn't the album's line (and on
       // an artist's All tracks, its album).
@@ -565,6 +709,14 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       const size_t len = titleOf(rr.id, title, sizeof(title));
       librarytext::trackSub(*i, rr.id, kind_ == PageKind::ArtistTracks, sub, sizeof(sub));
       ListView::lines(r, x, r.right - 8, title, len, sub, strlen(sub), titleInk, titleFont);
+      break;
+    }
+    case RowKind::SearchMore: {
+      // "19,248 more: add a letter to narrow them": one dim line, centred.
+      moreText(rr.id, sub, sizeof(sub));
+      const int room = r.right - r.x - 16;
+      Fonts::instance().draw(r.c, Font::Small, sub, r.x + (r.right - r.x) / 2, 21, room, col::DIM, r.bg,
+                             Fonts::Align::Centre);
       break;
     }
     case RowKind::Disc: {
@@ -623,7 +775,9 @@ void LibraryPage::onRowAction(const RowRef& r, int action, bool topBar) {
     return;
   }
   if (r.kind != RowKind::Track && r.kind != RowKind::File) return;
-  if (action == 0) {
+  if (action == 0 && kind_ == PageKind::SearchResults) {
+    playFound(r.id);  // (its album from it: a page of songs from everywhere has no list of its own to play)
+  } else if (action == 0) {
     const LibraryIndex::Span t = pageTracks();
     act(IdView::of(t.ids, t.count), static_cast<int32_t>(r.index), 0, "");  // its album or folder, from it
   } else {
@@ -649,13 +803,72 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
 // without opening it.
 bool LibraryPage::holds(uint32_t row) {
   const RowKind k = rowAt(row).kind;
-  return k != RowKind::None && k != RowKind::Disc;
+  return k != RowKind::None && k != RowKind::Disc && k != RowKind::SearchMore;
 }
 
 // A disc divider is no control (3.7): no highlight under the finger, no
-// tick, nothing on a tap or a hold.
+// tick, nothing on a tap or a hold; nor is the search's line saying how
+// many more it found.
 bool LibraryPage::pressable(uint32_t row) {
-  return rowAt(row).kind != RowKind::Disc;
+  const RowKind k = rowAt(row).kind;
+  return k != RowKind::Disc && k != RowKind::SearchMore;
+}
+
+// ---- the search's results (PageKind::SearchResults) ----
+
+bool LibraryPage::searchStale(const LibraryIndex* i) const {
+  const librarysearch::Search& s = ui_.search();
+  return !i || !s.isOpen() || s.generation() != id_ || !s.over(*i);
+}
+
+// The title in up to three pieces, each a Fonts::draw() from where the last
+// ended: before the found part (TXT), the found part (the accent), the rest
+// (TXT). A title too wide is cut once, where the room runs out with its
+// "…" kept: before the found part (cut as any title), inside it (the "…"
+// in the accent) or after it. The pieces' widths are measured as suffixes
+// (`title` ends at `len`: the fonts' widths are sums of advances, and the
+// found part starts and ends on whole characters, an NFD accent with its
+// letter), so no piece is copied anywhere.
+void LibraryPage::drawFound(ListView::Row& r, int x, int right, const char* title, size_t len, const char* sub,
+                            size_t subLen) {
+  Fonts& f = Fonts::instance();
+  const int y = sub && subLen ? 13 : 21;
+  const int room = right - x;
+  size_t from = 0, to = 0;
+  const bool hit = title[len] == 0 && ui_.search().highlight(title, len, &from, &to) && from < to && to <= len;
+  const int whole = hit ? f.width(Font::Body, title) : 0;
+  const int fromW = hit ? f.width(Font::Body, title + from) : 0;
+  const int before = whole - fromW, part = fromW - (hit ? f.width(Font::Body, title + to) : 0);
+  const int ell = hit && whole > room ? f.width(Font::Body, "\xE2\x80\xA6") : 0;
+  if (!hit || before + ell > room) {
+    // (Nothing found in it, or the room runs out before the found part.)
+    f.draw(r.c, Font::Body, title, len, x, y, room, col::TXT, r.bg);
+  } else {
+    const int w = f.draw(r.c, Font::Body, title, from, x, y, room, col::TXT, r.bg);
+    if (whole > room && before + part + ell > room) {
+      f.draw(r.c, Font::Body, title + from, len - from, x + w, y, room - w, accent::Library, r.bg);
+    } else {
+      const int at = x + w + f.draw(r.c, Font::Body, title + from, to - from, x + w, y, room - w, accent::Library,
+                                    r.bg);
+      f.draw(r.c, Font::Body, title + to, len - to, at, y, right - at, col::TXT, r.bg);
+    }
+  }
+  if (sub && subLen) f.draw(r.c, Font::Small, sub, subLen, x, 31, room, col::DIM, r.bg);
+}
+
+void LibraryPage::playFound(uint32_t track) {
+  const LibraryIndex* i = index();
+  if (!i || track >= i->trackCount()) return;
+  const LibraryIndex::Span t = i->tracksOfAlbum(i->track(track).album);
+  uint32_t at = 0;
+  while (at < t.count && t[at] != track) ++at;
+  if (at == t.count) {
+    // (Not in its album's tracks: never so, but then the song alone.)
+    uint32_t one = track;
+    act(IdView::of(&one, 1), 0, 0, "");
+    return;
+  }
+  act(IdView::of(t.ids, t.count), static_cast<int32_t>(at), 0, "");
 }
 
 // ---- the Albums list's mood filter (docs/MOOD-FILTERS.md 4.2, 4.6) ----

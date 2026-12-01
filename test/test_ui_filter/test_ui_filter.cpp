@@ -29,6 +29,7 @@
 #include "FilteredAlbums.h"
 #include "LibraryIndex.h"
 #include "MoodFilter.h"
+#include "SearchLayout.h"
 #include "TextFold.h"
 #include "UiStrings.h"
 
@@ -444,8 +445,14 @@ void test_the_dot() {
   TEST_ASSERT_TRUE(filtergrid::dotShown(true, true, 5000));
   TEST_ASSERT_FALSE(filtergrid::dotShown(false, true, 5000));  // no filter
   TEST_ASSERT_FALSE(filtergrid::dotShown(true, false, 5000));  // Artists or Folders on show
-  // In the strip, right of the segment's centre (x 160), inside it (110-209).
-  TEST_ASSERT_TRUE(filtergrid::kDotX > 160 && filtergrid::kDotX + filtergrid::kDotD <= 210);
+  // In the strip (its x the root header's: searchlayout), right of the
+  // Albums segment's centre, inside it, 1 px from its right end (138-236).
+  const int albums = searchlayout::segmentX(1), end = albums + searchlayout::segmentW(1);
+  TEST_ASSERT_EQUAL_INT(230, searchlayout::kDotX);
+  TEST_ASSERT_TRUE(searchlayout::kDotX > searchlayout::segmentCentre(1) && searchlayout::kDotX > albums);
+  TEST_ASSERT_EQUAL_INT(end - 1, searchlayout::kDotX + filtergrid::kDotD);
+  TEST_ASSERT_TRUE(filtergrid::kDotY >= searchlayout::kSegmentY &&
+                   filtergrid::kDotY + filtergrid::kDotD <= searchlayout::kSegmentY + searchlayout::kSegmentH);
 }
 
 // ---- the texts (7.2) ----

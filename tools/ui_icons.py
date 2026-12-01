@@ -613,6 +613,59 @@ def check_stats(icons):
                         assert not ring.getpixel((x + dx, y + dy)), (x, y)
 
 
+# The Library's search (ui/SearchPage, lib/core/SearchLayout): the magnifier,
+# one size for the field (DIM, 9 px in), the Library header's button and the
+# jump grid's last key (TXT on a key's plate, DARK pressed, FAINT dead): a
+# 10 px ring of 2 px and its handle, 3 px across, to the bottom right, as
+# the design's frames. Then the letter grid's two keys of its own: the space
+# (an open-topped bracket, the design's) and delete (a key pointing left
+# with a cross in its square part), both 2 px strokes.
+SEARCH = [
+    "...####.......",
+    ".########.....",
+    ".##....##.....",
+    "##......##....",
+    "##......##....",
+    "##......##....",
+    "##......##....",
+    ".##....##.....",
+    ".########.....",
+    "...####.###...",
+    ".........###..",
+    "..........###.",
+    "...........###",
+    "............##",
+]
+
+SPACE = [
+    "##..............##",
+    "##..............##",
+    "##..............##",
+    "##..............##",
+    "##..............##",
+    "##..............##",
+    "##################",
+    "##################",
+]
+
+BACKSPACE = [
+    "......##############",
+    ".....###############",
+    "....##............##",
+    "...##.............##",
+    "..##.....##..##...##",
+    ".##.......####....##",
+    "##.........##.....##",
+    "##.........##.....##",
+    ".##.......####....##",
+    "..##.....##..##...##",
+    "...##.............##",
+    "....##............##",
+    ".....###############",
+    "......##############",
+]
+
+
 ICONS = [
     ("Library", library),
     ("Queue", queue),
@@ -656,6 +709,9 @@ ICONS = [
     ("Clock", clock),
     ("Chart", chart),
     ("RingPlay", ring_play),
+    ("Search", lambda: from_art(SEARCH)),
+    ("Space", lambda: from_art(SPACE)),
+    ("Backspace", lambda: from_art(BACKSPACE)),
 ]
 
 

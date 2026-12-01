@@ -5155,9 +5155,14 @@ where 3.3.3-3.3.5 left room:
   one can't come back 24.8 days later (a device on USB for weeks).
 - **The glue's inputs (N10):** `listMoving` is the page's `animating()`
   (none while the page draws no frame: the screen dark, a modal over it,
-  since 2026-10-14), or a finger on the list's A-Z rail (a scrub, or
-  resting on it: since 2026-10-30, when the walk and the covers were found
-  running under every scrub on a 19,478-track card);
+  since 2026-10-14; the Library's search's work is its page's
+  `animating()` too). From 2026-10-30 until the rail's three buttons
+  (2026-11-30) a finger on the list's A-Z rail was a term of its own (a
+  scrub, or resting on it: the walk and the covers had been found running
+  under every scrub on a 19,478-track card); a finger on the buttons now
+  presses the list's scroll as one on a row does, which `animating()`
+  counts, but not between the pages of an arrow held (each page a jump:
+  the scroll rests);
   `input` is `stepIdle()`'s, or `listMoving` (so the walk, the scan and a
   compaction wait the input's 500 ms of quiet after a fling comes to
   rest too); the ring and the underruns are the backend's
@@ -5263,7 +5268,13 @@ where 3.3.3-3.3.5 left room:
   block (not for room, and not after `gb!`), the join is given back,
   PSRAM measured again and the check made once more
   (`LibraryUpdate::setGiveBack()`; the join comes back after the step's
-  Live, or at once when it defers). So Auto DJ never defers a step.
+  Live, or at once when it defers). So Auto DJ never defers a step. The
+  Library's search's block (about 188 KB at 20,000 tracks, held while a
+  search page is in the Library tab, whichever tab shows) counts in what
+  the step frees too (the fence closes it), and the same give-back gives
+  it back first, its pages with it: carved from the largest free block's
+  low end, it splits that block (docs/ARCHITECTURE.md, the Library's
+  search).
 
 **Who runs what.** `LibraryIndex` is loop-task only, and a build of
 several seconds on the loop would freeze touch, the redraw,
@@ -7562,9 +7573,11 @@ What the code decided where 2.20 left room:
   not from 5 s before the heard track's end or while the decoder reads
   the next one ahead (the gapless window), not with the PCM ring under
   half while playing, not within 5 s of an underrun (ESTIMATED; the
-  device check measures it), not while a list moves or a finger is on its
-  A-Z rail (`Ui::listMoving()`, as for the card worker: the loop draws its
-  frames). Then one slot a pass: the seq to NVS
+  device check measures it), not while a list moves or the Library's
+  search works on its page (`Ui::listMoving()`, as for the card worker:
+  the loop draws its frames), nor while a finger is on the glass
+  (`Input::touching()`: until it lifts, or has rested still 15 s). Then
+  one slot a pass: the seq to NVS
   (`plays`/`seq`, nvslayout's schema 6), the append and its `f_sync`.
 - **The boot** (`setup()`, after Auto DJ): NVS's ids (a new epoch from
   `esp_random()` when there is none), the deviceId from
@@ -8118,8 +8131,9 @@ section 1 and 5.14's "As built" notes list the changes):
   speaker] and [Cancel], and the "Waiting for" toasts show only for a
   wait for the headphones (`AppState::headphonesWait()`); the stats'
   moment shows the play button's spinner. The memory check's
-  hook is Auto DJ's alone again; the stats add nothing to an update's
-  fence or its `alsoFreed`.
+  hook is Auto DJ's alone again (since the Library's search: the search's
+  block first, then Auto DJ's join, 3.4.2); the stats add nothing to an
+  update's fence or its `alsoFreed`.
 - **The root's commitTime** is kept in `cardroot::Root` (0 without a
   root): sinceDay's last fallback; a save's `hasCommit` is a commitTime
   that isn't 0. `tools/synthtransfer.py --acks DEV:EPOCH:SEQ[,...]` writes

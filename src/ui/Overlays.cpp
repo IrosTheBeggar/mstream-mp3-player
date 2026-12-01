@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "IdlePolicy.h"
+#include "SearchLayout.h"
 #include "SleepTimer.h"
 #include "UiStrings.h"
 #include "UiText.h"
@@ -59,6 +60,38 @@ bool overlaysBegin() {
 M5Canvas* overlayPanel() { return panel_; }
 const void* panelOwner() { return panelOwner_; }
 void setPanelOwner(const void* owner) { panelOwner_ = owner; }
+
+// The jump grid's cells and the search's keys are one geometry: the keys
+// page pushes and hits searchlayout's numbers, which this paints.
+static_assert(JumpGrid::kCellW == searchlayout::kPitchX && JumpGrid::kCellH == searchlayout::kPitchY,
+              "the jump grid's cells are the search's key pitch");
+static_assert(JumpGrid::kGridX + 2 == searchlayout::kKeysX && JumpGrid::kGridY + 2 == searchlayout::kKeysY,
+              "a key sits 2 px inside its cell, as searchlayout's");
+static_assert(JumpGrid::kCellW - 4 == searchlayout::kKeyW && JumpGrid::kCellH - 4 == searchlayout::kKeyH,
+              "the key's plate is searchlayout's");
+
+void paintKey(M5Canvas& s, int x, int y, const char* label, const icons::Icon* icon, bool live, bool down,
+              bool outlined, uint16_t accent) {
+  constexpr int w = searchlayout::kKeyW, h = searchlayout::kKeyH, r = searchlayout::kKeyR;
+  s.fillRect(x, y, w, h, col::BG);
+  if (!icon && !label[0]) return;
+  uint16_t fg = col::FAINT, bg = col::BG;
+  if (live) {
+    bg = down ? accent : col::BTN;
+    fg = down ? col::DARK : col::TXT;
+    s.fillRoundRect(x, y, w, h, r, bg);
+  }
+  if (outlined && live) {
+    s.drawRoundRect(x, y, w, h, r, col::TXT);
+    s.drawRoundRect(x + 1, y + 1, w - 2, h - 2, r - 1, col::TXT);
+  }
+  if (icon) {
+    icons::drawCentred(s, *icon, x + w / 2, y + h / 2, fg);
+    return;
+  }
+  const Font font = label[1] ? Font::Bold : Font::Title;  // "Ka" smaller than "K"
+  Fonts::instance().draw(s, font, label, x + w / 2, y + h / 2, w - 2, fg, bg, Fonts::Align::Centre);
+}
 
 // ---- Toast ----
 
@@ -894,31 +927,13 @@ void JumpGrid::renderGrid() {
 }
 
 void JumpGrid::renderCell(int i) {
-  M5Canvas& s = *panel_;
-  Fonts& f = Fonts::instance();
   const int x = kGridX + (i % 7) * kCellW + 2;
   const int y = kGridY - kListY + (i / 7) * kCellH + 2;
-  const int w = kCellW - 4, h = kCellH - 4;
-  s.fillRect(x, y, w, h, col::BG);
-  if (!labels_[i][0]) return;
-  const bool on = enabled_[i];
-  const bool down = pressed_ == i;
-  uint16_t fg = col::FAINT, bg = col::BG;
-  if (on) {
-    bg = down ? accent_ : col::BTN;
-    fg = down ? col::DARK : col::TXT;
-    s.fillRoundRect(x, y, w, h, 8, bg);
-  }
-  if (i == current_ && on) {
-    s.drawRoundRect(x, y, w, h, 8, col::TXT);
-    s.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 7, col::TXT);
-  }
-  if (i == kBack && labels_[i][0] == '<') {
-    icons::drawCentred(s, icons::kChevronLeft, x + w / 2, y + h / 2, fg);
-    return;
-  }
-  const Font font = labels_[i][1] ? Font::Bold : Font::Title;  // "Ka" smaller than "K"
-  f.draw(s, font, labels_[i], x + w / 2, y + h / 2, w - 2, fg, bg, Fonts::Align::Centre);
+  // The last cell's own: back to the letters ('<'), the search (its mark).
+  const icons::Icon* icon = nullptr;
+  if (i == kBack && labels_[i][0] == '<') icon = &icons::kChevronLeft;
+  if (i == kBack && labels_[i][0] == kSearchMark) icon = &icons::kSearch;
+  paintKey(*panel_, x, y, labels_[i], icon, enabled_[i], pressed_ == i, i == current_, accent_);
 }
 
 void JumpGrid::draw() {

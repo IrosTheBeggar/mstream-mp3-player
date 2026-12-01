@@ -5,10 +5,10 @@
 // main.cpp's console hands to Ui::command(). What the UI shows now
 // (printState()), the tabs and pages without a finger, the languages
 // (uiL), the mood filters (uiM), the text path's check (uiBv), the Output
-// tab's pages (uiO), and the listening stats' pages and made-up views
-// (uiS, uiSx). Members of ui::Ui, in a file of their own beside ui/Ui.cpp
-// (the display's owner at work); they are in every build: the release's
-// checks drive the device through them.
+// tab's pages (uiO), the Library's search (uiQ), and the listening stats'
+// pages and made-up views (uiS, uiSx). Members of ui::Ui, in a file of
+// their own beside ui/Ui.cpp (the display's owner at work); they are in
+// every build: the release's checks drive the device through them.
 #include "ui/Ui.h"
 #include <M5Unified.h>
 #include <Preferences.h>
@@ -18,6 +18,7 @@
 #include <cstring>
 #include "NvsLayout.h"
 #include "RateConverter.h"
+#include "SearchLayout.h"
 #include "SleepTimer.h"
 #include "TagText.h"
 #include "TextFit.h"
@@ -348,6 +349,11 @@ void Ui::command(const char* a) {
     statsPrint();
     return;
   }
+  // So does a bare uiQ, the search's state.
+  if (a[0] == 'Q' && !a[1]) {
+    searchCommand("");
+    return;
+  }
   if (!started_ || suspended_) {
     Serial.println("[ui] not on screen now");
     return;
@@ -451,6 +457,9 @@ void Ui::command(const char* a) {
   } else if (a[0] == 'O') {
     outputCommand(a[1]);
     return;
+  } else if (a[0] == 'Q') {
+    searchCommand(a + 1);
+    return;
   } else {
     Serial.println("[ui] ui: the navigation state; ui0-ui4 tap a tab (0 Now Playing, 1 Library, 2 Queue, 3 Dance, "
                    "4 Output); uib back; uic the coach cards; uiL<tag> the language (uiL the list, uiL- forget it and "
@@ -467,7 +476,10 @@ void Ui::command(const char* a) {
                    "finds, Old favourites, Not played yet, Recently played), uiSw Last 7 days over it, uiSx<n> a "
                    "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/j/l/a/d> a page "
                    "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, j Auto "
-                   "DJ, l Language, a About, d About's Device info)");
+                   "DJ, l Language, a About, d About's Device info); uiQ the Library's search (no wake), uiQk<keys> "
+                   "its keys pressed as taps press them (a-z, _ the space, < delete; each key's work done at once), "
+                   "uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each prefix's work (nothing "
+                   "drawn)");
     return;
   }
   printState();
@@ -499,6 +511,192 @@ void Ui::outputCommand(char which) {
     if (k != PageKind::None) push(ref(k));
   }
   Serial.printf("[ui] uiO%c: %s shown over the Output tab's root\n", which, pageKindName(nav_.top().kind));
+}
+
+// ---- the Library's search, on the console ----
+
+bool Ui::searchKeysUp() {
+  if (page_ == &searchPage_) {
+    // (Under a dialog a finger's taps are the dialog's: the console's
+    // too, and nothing is drawn over it. Closing it here would answer it.)
+    if (modalUp()) {
+      Serial.println("[ui] uiQ: refused: a dialog or a sheet is up over the keys");
+      return false;
+    }
+    return true;
+  }
+  return openSearch() && page_ == &searchPage_;
+}
+
+// uiQ: the state; uiQk<keys>: each pressed as a tap presses it (a-z in any
+// case, '_' the space: the console's line loses a trailing space; '<'
+// delete), its work done at once and logged ("[ui] search: "gla" 10 (2
+// artists, 3 albums, 5 songs) live abcz_< in 3.2 ms"), a dead key refused
+// and said; uiQr: the results (refused with no query); uiQ-: the query
+// cleared; uiQb<query>: the bench. Each but uiQ brings the keys up first
+// (back to them, or pushed: openSearch()), and gives back first a boost a
+// moving list kept for its next frame (ui/PanelScan: keep()): their work
+// runs at once, in this pass, and runs below the decoder. In the dark
+// (Ui::command() asked for the wake) nothing reaches the panel: the page is
+// drawn at the wake.
+void Ui::searchCommand(const char* a) {
+  librarysearch::Search& s = searchPage_.engine();
+  if (!a[0]) {
+    const LibraryIndex* i = started_ ? browseIndex() : nullptr;
+    Serial.printf("[ui] search: %s; over %s%s\n", s.isOpen() ? "open" : "closed",
+                  browse_ ? "a SYNTHETIC library" : "the card's library",
+                  !s.isOpen()          ? ""
+                  : i && s.over(*i)    ? ""
+                                       : " (NOT the index browsed now)");
+    if (i && i->ready()) {
+      Serial.printf("[ui] search:   the index: %lu artists, %lu albums, %lu tracks; search available: %s\n",
+                    static_cast<unsigned long>(i->artistCount()), static_cast<unsigned long>(i->albumCount()),
+                    static_cast<unsigned long>(i->trackCount()), searchAvailable() ? "yes" : "no (the fence)");
+    }
+    searchPage_.print();
+    return;
+  }
+  // (A console line comes before the pass's Ui::loop, so a list that kept
+  // the boost at the last pass's frame still holds it here: given back, the
+  // decoder runs on beside this work, uiQb's 2 s and more; that list's next
+  // hold raises it again.)
+  if (a[0] == 'k' || a[0] == 'r' || a[0] == '-' || a[0] == 'b') scan_.lower();
+  const char* drawn = dark_ ? " (in the dark: drawn at the wake)" : "";
+  switch (a[0]) {
+    case 'k': {
+      if (!searchKeysUp()) return;
+      searchPage_.finish(true);  // (the precompute, or what a tap left)
+      for (const char* p = a + 1; *p; ++p) {
+        const char c = *p >= 'A' && *p <= 'Z' ? static_cast<char>(*p - 'A' + 'a') : *p == '_' ? ' ' : *p;
+        const int key = c == '<' ? searchlayout::kDeleteKey : searchlayout::keyOf(c);
+        if (key < 0) {
+          Serial.printf("[ui] uiQk: '%c' is no key (a-z, _ the space, < delete)\n", *p);
+          continue;
+        }
+        if (!searchPage_.press(key)) continue;  // (a dead key: refused, said)
+        searchPage_.finish(true);               // (its line: the query, what it found, its time)
+      }
+      if (drawn[0]) Serial.printf("[ui] uiQk%s\n", drawn);
+      return;
+    }
+    case 'r':
+      if (!s.isOpen() || !s.length()) {
+        Serial.println("[ui] uiQr: refused: no query (uiQk<keys> first)");
+        return;
+      }
+      if (!searchKeysUp()) return;
+      openSearchResults();
+      if (drawn[0]) Serial.printf("[ui] uiQr%s\n", drawn);
+      return;
+    case '-':
+      if (!searchKeysUp()) return;
+      searchPage_.clearQuery(true);
+      return;
+    case 'b':
+      searchBench(a + 1);
+      return;
+    default:
+      Serial.println("[ui] uiQ: the Library's search (no wake); uiQk<keys> its keys pressed as taps press them (a-z, "
+                     "_ the space, < delete); uiQr its results; uiQ- the query cleared; uiQb<query> a bench of each "
+                     "prefix's work, nothing drawn");
+      return;
+  }
+}
+
+// uiQb<query>: for each prefix of the query, the work its last key costs,
+// 5 times (the least, the mean and the most, in us; nothing drawn; the
+// CPU's clock with them): the query typed once from "", a key at a time,
+// and each key then erased (untimed) and typed again, which works from its
+// prefix's own relaxed set as the tap after it does. It stops at a dead key,
+// and before the next prefix once it has held the loop task 2 s, counted
+// from the command (the way in and a fold still to finish with it; the
+// prefix under way and the query typed back come on top). Said: the decoder
+// runs on (searchCommand() gave a kept boost back), but the player's track
+// ends, Bluetooth's and the card's servicing and the UI wait for it. The
+// query the page had is typed back after.
+void Ui::searchBench(const char* query) {
+  const uint32_t startMs = millis();
+  if (!searchKeysUp()) return;
+  librarysearch::Search& s = searchPage_.engine();
+  searchPage_.finish(true);
+  char q[librarysearch::kMaxQuery + 1];
+  int n = 0;
+  for (const char* p = query; *p && n < librarysearch::kMaxQuery; ++p) {
+    const char c = *p >= 'A' && *p <= 'Z' ? static_cast<char>(*p - 'A' + 'a') : *p == '_' ? ' ' : *p;
+    if ((c < 'a' || c > 'z') && c != ' ') {
+      Serial.printf("[ui] uiQb: '%c' is no key (a-z, _ the space)\n", *p);
+      return;
+    }
+    q[n++] = c;
+  }
+  q[n] = 0;
+  if (!n) {
+    Serial.println("[ui] uiQb<query>: a query to bench (a-z, _ the space)");
+    return;
+  }
+  char was[librarysearch::kMaxQuery + 1];
+  uistr::copy(was, sizeof(was), s.query());
+  auto finishWork = [&s]() {
+    while (s.busy()) s.step(4096);
+  };
+  constexpr int kRuns = 5;
+  constexpr uint32_t kBenchMs = 2000;  // no prefix begun once the loop was held this long
+  Serial.printf("[ui] uiQb \"%s\": each prefix's last key and its work, %d times (erased and typed again); the CPU at "
+                "%u MHz\n",
+                q, kRuns, static_cast<unsigned>(state_.cpuRunMhz));
+  s.clear();
+  finishWork();
+  for (int len = 1; len <= n; ++len) {
+    const char key = q[len - 1];
+    if (!s.type(key)) {
+      Serial.printf("[ui] uiQb: \"%.*s\": '%c' is dead there (nothing would be found): the bench stops\n", len - 1, q,
+                    key == ' ' ? '_' : key);
+      break;
+    }
+    finishWork();
+    uint32_t least = UINT32_MAX, most = 0;
+    uint64_t sum = 0;
+    int runs = 0;
+    for (; runs < kRuns; ++runs) {
+      if (!s.erase()) break;
+      finishWork();
+      const uint32_t t0 = micros();
+      if (!s.type(key)) break;  // (it was live there a moment ago: never)
+      finishWork();
+      const uint32_t us = micros() - t0;
+      least = std::min(least, us);
+      most = std::max(most, us);
+      sum += us;
+    }
+    if (runs < kRuns || s.length() != len) {
+      Serial.printf("[ui] uiQb: \"%.*s\": its key couldn't be typed again (run %d): the bench stops\n", len, q,
+                    runs + 1);
+      break;
+    }
+    Serial.printf("[ui] uiQb: \"%.*s\" %lu found (%lu items, %lu names): least %lu, mean %lu, most %lu us\n", len, q,
+                  static_cast<unsigned long>(s.count()), static_cast<unsigned long>(s.lastItems()),
+                  static_cast<unsigned long>(s.lastNames()), static_cast<unsigned long>(least),
+                  static_cast<unsigned long>(sum / kRuns), static_cast<unsigned long>(most));
+    if (len < n && millis() - startMs >= kBenchMs) {
+      Serial.printf("[ui] uiQb: stopped after \"%.*s\": the loop held %lu ms (no prefix begun past %lu)\n", len, q,
+                    static_cast<unsigned long>(millis() - startMs), static_cast<unsigned long>(kBenchMs));
+      break;
+    }
+  }
+  // The query as it was (its keys were live once: they are again): erased
+  // back to what the two share, the rest typed; the page drawn as it now is.
+  int common = 0;
+  while (common < s.length() && was[common] && s.query()[common] == was[common]) ++common;
+  while (s.length() > common && s.erase()) finishWork();
+  if (s.length() == common) {
+    for (const char* p = was + common; *p; ++p) {
+      if (!s.type(*p)) break;
+      finishWork();
+    }
+  }
+  searchPage_.finish(true);
+  Serial.printf("[ui] uiQb: the query back to \"%s\" (the bench held the loop %lu ms)\n", s.query(),
+                static_cast<unsigned long>(millis() - startMs));
 }
 
 // ---- the listening stats' pages: uiS (docs/LISTENING-STATS.md 9.7) ----
