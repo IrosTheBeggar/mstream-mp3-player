@@ -161,6 +161,12 @@ public:
   // listener's taps on the list act instead of only waking a dim screen,
   // and the screen doesn't go off and stop the search.
   bool pairSearching() const { return started_ && !suspended_ && pairPage_.searching(); }
+  // Now Playing is the page (a sheet or a dialog over it or not): its own
+  // play button is on the screen right above B, with the volume's - and +
+  // on both sides, so B's click does nothing there (main.cpp's
+  // ButtonTransport::clickOff(); the owner's call, 2026-11-30). (A button's
+  // events only come from a lit screen: the wake latch has the others.)
+  bool onNowPlaying() const { return started_ && !suspended_ && page_ == &nowPlaying_; }
 
   // ---- events from the rest of the firmware ----
   void libraryChanged();       // the index was rebuilt (g0): the Library's ids are stale
@@ -328,7 +334,8 @@ public:
   // detail shows the new state (Now Playing's Shuffle and Repeat).
   void sheetStays(int row);
   // An output's volume, as a sheet: -1 the active one (Now Playing's
-  // volume button), 0 the speaker's, 1 the headphones' (the Output cards).
+  // volume button's, until the volume design's E1), 0 the speaker's, 1 the
+  // headphones' (the Output cards).
   void openVolume(int output = -1);
   // The sleep timer's choices (Now Playing's "..." > Sleep timer).
   void openSleepSheet();
@@ -514,6 +521,9 @@ private:
   tabbar::LabelFit tabLabelFit(int tab) const;
   void onDialog(int button) override;
   void trackMotion(uint32_t nowMs);
+  // Now Playing is the page, showing its volume keys, and no overlay is
+  // over them (a sheet rises over their row): a volume step shows there.
+  bool volumeOnPage() const { return page_ == &nowPlaying_ && nowPlaying_.showsVolume() && !modalUp(); }
   bool modalUp() const {
     return sheet_.up() || dialog_.up() || volumeSheet_.up() || jumpGrid_.up() || coach_.up() || sleepSheet_.up() ||
            filters_.up();

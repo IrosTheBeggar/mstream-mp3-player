@@ -790,8 +790,6 @@ struct FakeTransport : ButtonPolicy::Transport {
   bool empty = false;
   bool allowSwitch = true;
   int vol = 50;
-  void prev() override { log += "prev;"; }
-  void next() override { log += "next;"; }
   void playPause() override {
     log += "playpause;";
     isPlaying = !isPlaying;
@@ -813,6 +811,8 @@ struct FakeTransport : ButtonPolicy::Transport {
   bool idle() const override { return empty; }
   bool refuseStart = false;  // the screen's pocket rule (main: unattended, not on the headphones)
   bool startRefused() const override { return refuseStart; }
+  bool clickTaken = false;  // the screen takes B's click away (main: Now Playing is up)
+  bool clickOff() const override { return clickTaken; }
   bool switchOutput() override {
     if (!allowSwitch) {
       log += "refused;";
@@ -834,22 +834,33 @@ InputEvent button(InputEvent::Type t, int b, uint32_t ms = 0) {
 
 }  // namespace
 
-void test_policy_clicks_are_transport() {
+// A and C click the volume down and up a step (as their holds do), B plays
+// and pauses; each volume step leaves the HUD's feedback.
+void test_policy_clicks_are_volume_and_play() {
   ButtonPolicy p;
   FakeTransport t;
   using T = InputEvent::Type;
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
-  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
-  TEST_ASSERT_EQUAL_STRING("prev;playpause;next;", t.log.c_str());
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0, 100), t));
+  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::Volume, (int)p.feedback().kind);
+  TEST_ASSERT_EQUAL_INT(45, p.feedback().volume);
+  TEST_ASSERT_EQUAL_UINT32(100, p.feedback().ms);
+  TEST_ASSERT_EQUAL_UINT32(1, p.feedback().seq);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 200), t));
+  TEST_ASSERT_EQUAL_UINT32(1, p.feedback().seq);  // (B's click leaves none)
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 300), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 400), t));
+  TEST_ASSERT_EQUAL_STRING("vol-5;playpause;vol5;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_INT(55, t.vol);
+  TEST_ASSERT_EQUAL_INT(55, p.feedback().volume);
+  TEST_ASSERT_EQUAL_UINT32(3, p.feedback().seq);
   // HoldEnd, a B repeat, and glass events do nothing.
   TEST_ASSERT_FALSE(p.handle(button(T::HoldEnd, 0), t));
   TEST_ASSERT_FALSE(p.handle(button(T::Repeat, 1), t));
   InputEvent tap;
   tap.type = T::Tap;
   TEST_ASSERT_FALSE(p.handle(tap, t));
-  TEST_ASSERT_EQUAL_STRING("prev;playpause;next;", t.log.c_str());
-  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::None, (int)p.feedback().kind);
+  TEST_ASSERT_EQUAL_STRING("vol-5;playpause;vol5;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_UINT32(3, p.feedback().seq);
 }
 
 // The pocket rule (ScreenPower::unattended(), the speaker the output): a B
@@ -867,7 +878,7 @@ void test_policy_refuses_a_start_while_unattended() {
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 500), t));
-  TEST_ASSERT_EQUAL_STRING("prev;next;vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;", t.log.c_str());
   // Playing: B pauses, refused or not.
   t.isPlaying = true;
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
@@ -879,7 +890,7 @@ void test_policy_refuses_a_start_while_unattended() {
   t.refuseStart = false;
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 1), t));
   TEST_ASSERT_TRUE(t.isPlaying);
-  TEST_ASSERT_EQUAL_STRING("prev;next;vol5;playpause;to-bt;playpause;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;playpause;to-bt;playpause;", t.log.c_str());
 }
 
 void test_policy_holds_step_the_volume() {
@@ -953,19 +964,57 @@ void test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing() {
   TEST_ASSERT_FALSE(p.feedback().toBluetooth);
 }
 
-// Nothing to play: the clicks are inert (false: the "inert" buzz); the
-// volume holds still work.
+// Nothing to play: B's click is inert (false: the "inert" buzz); the volume
+// clicks and holds still work.
 void test_policy_clicks_with_nothing_to_play_are_inert() {
   ButtonPolicy p;
   using T = InputEvent::Type;
   FakeTransport t;
   t.empty = true;
-  TEST_ASSERT_FALSE(p.handle(button(T::Click, 0), t));
   TEST_ASSERT_FALSE(p.handle(button(T::Click, 1), t));
-  TEST_ASSERT_FALSE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_EQUAL_STRING("", t.log.c_str());
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 500), t));
-  TEST_ASSERT_EQUAL_STRING("vol5;", t.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;", t.log.c_str());
+}
+
+// Now Playing takes B's click away (its own play button is on the screen
+// right above B, the volume's - and + on both sides of it: the owner's
+// call, 2026-11-30). The click does nothing, playing or paused, the inert
+// way (false: the buzz), and leaves no feedback. A and C, their holds and
+// B's hold act as everywhere; off that screen B plays and pauses again.
+void test_policy_b_click_is_off_where_the_screen_takes_it() {
+  ButtonPolicy p;
+  FakeTransport t;
+  using T = InputEvent::Type;
+  t.clickTaken = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 100), t));  // playing: no pause
+  TEST_ASSERT_TRUE(t.isPlaying);
+  t.isPlaying = false;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 200), t));  // paused: no play
+  TEST_ASSERT_FALSE(t.isPlaying);
+  TEST_ASSERT_EQUAL_STRING("", t.log.c_str());
+  TEST_ASSERT_EQUAL_UINT32(0, p.feedback().seq);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0, 300), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 400), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 900), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Hold, 1, 1500), t));  // the output, to the speaker
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;to-speaker;", t.log.c_str());
+  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::Output, (int)p.feedback().kind);
+  TEST_ASSERT_FALSE(t.bluetooth);
+  // The same nothing whatever else would have stopped it.
+  t.refuseStart = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 1600), t));
+  t.empty = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 1700), t));
+  // Another screen: B plays, and pauses.
+  t.clickTaken = t.refuseStart = t.empty = false;
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 2000), t));
+  TEST_ASSERT_TRUE(t.isPlaying);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 2100), t));
+  TEST_ASSERT_FALSE(t.isPlaying);
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;to-speaker;playpause;playpause;", t.log.c_str());
 }
 
 // ---- TouchRecognizer ----
@@ -1374,6 +1423,9 @@ struct Strip {
   std::vector<InputEvent> events;
   int repeats = 0;
   int16_t scrollMoved = 0;  // the last hand-over's distance
+  // The page's keys over A and C, from this row down to the strip (Input::
+  // setKeyRows(): Now Playing's volume keys, 218); -1: none.
+  int keyTop = -1;
 
   Strip() {
     for (int b = 0; b < 3; ++b) g[b].setConfig(ButtonPolicy::gestureFor(b));
@@ -1387,7 +1439,10 @@ struct Strip {
     }
   }
   void at(uint32_t ms, bool pressed, int x = 0, int y = 0, bool newTouch = false) {
-    const StripButtons::Result r = strip.update(ms, pressed, x, y, newTouch);
+    // (Input's test: the keys' rows, above the strip, in A's or C's column.)
+    const bool key = pressed && keyTop >= 0 && y >= keyTop && y < strip.config().stripY &&
+                     StripButtons::column(x) != ButtonPolicy::kButtonB;
+    const StripButtons::Result r = strip.update(ms, pressed, x, y, newTouch, key);
     if (r.ignored != StripButtons::Why::None) {
       log += std::string("ignored ") + static_cast<char>('A' + r.button) + " " + why(r.ignored) + ";";
     }
@@ -1410,6 +1465,7 @@ struct Strip {
     s.pressed = pressed;
     s.x = s.rawX = static_cast<int16_t>(x);
     s.y = s.rawY = static_cast<int16_t>(y);
+    s.key = key;
     InputEvent out[TouchRecognizer::kMaxEvents];
     const int n = glass.update(ms, s, out);
     for (int i = 0; i < n; ++i) {
@@ -1995,6 +2051,189 @@ void test_strip_swipes_in_the_bounce_window_scroll() {
   TEST_ASSERT_EQUAL_STRING("scroll B;ignored B bounce;", l.log.c_str());
 }
 
+// ---- a key drawn over a button (Now Playing's volume keys) ----
+
+// The user's first session with the volume on A and C (2026-11-30): their
+// taps crept up from the strip onto the drawn - and + (the panel's y
+// 222-239, the median 233), where nothing acted: 48 of 154 touches. With the
+// keys' rows counted (from 218, over A and C) such a tap is the button's
+// click and a rest on it its hold and repeats; the glass hears nothing.
+void test_key_rows_press_the_button_under_them() {
+  Strip s;
+  s.keyTop = 218;
+  s.press(0, 40, 289, 238);    // the + key, two lines above the strip
+  s.press(200, 30, 40, 233);   // the - key, on its glyph
+  s.press(400, 30, 300, 218);  // the keys' first row
+  TEST_ASSERT_EQUAL_STRING("C click;A click;C click;", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", s.touch.c_str());
+  // A rest on a key: the hold at 500 ms, then a repeat every 200.
+  s.log.clear();
+  s.at(1000, true, 40, 230);
+  TEST_ASSERT_EQUAL_INT(0, s.strip.pressed());
+  s.rest(1005, 2345, 40, 230);
+  s.lift(2350);
+  TEST_ASSERT_EQUAL_STRING("A hold;A hold end;", s.log.c_str());
+  TEST_ASSERT_EQUAL_INT(4, s.repeats);
+  TEST_ASSERT_EQUAL_STRING("", s.touch.c_str());
+  TEST_ASSERT_EQUAL_INT(-1, s.strip.pressed());
+}
+
+// Over B the rows are the glass's, a line above the keys is the glass's
+// (the transport's), and with no keys shown (any other page, a sheet over
+// them) every row above the strip is: a tap there is a tap.
+void test_key_rows_only_over_a_and_c_and_only_while_shown() {
+  Strip s;
+  s.keyTop = 218;
+  s.press(0, 40, 160, 233);  // between the keys, over B
+  TEST_ASSERT_EQUAL_STRING("", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("down;tap;", s.touch.c_str());
+  s.touch.clear();
+  s.press(1000, 40, 289, 216);  // over C, above the keys' first row
+  TEST_ASSERT_EQUAL_STRING("", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("down;tap;", s.touch.c_str());
+  s.touch.clear();
+  // (Exact columns: press() lands a pixel left of its x.)
+  s.at(2000, true, 107, 233);  // B's first column
+  s.lift(2040);
+  s.at(3000, true, 213, 233);  // ... and its last
+  s.lift(3040);
+  TEST_ASSERT_EQUAL_STRING("", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("down;tap;down;tap;", s.touch.c_str());
+  s.touch.clear();
+  s.at(3500, true, 106, 233);  // A's last column
+  s.lift(3540);
+  s.at(3700, true, 214, 233);  // C's first
+  s.lift(3740);
+  TEST_ASSERT_EQUAL_STRING("A click;C click;", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", s.touch.c_str());
+  s.log.clear();
+  Strip off;  // no keys on the screen
+  off.at(0, true, 289, 238);  // (not press(): its wobble would reach the strip, which is logged)
+  off.lift(40);
+  off.press(1000, 40, 40, 233);
+  TEST_ASSERT_EQUAL_STRING("", off.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("down;tap;down;tap;", off.touch.c_str());
+  // The strip itself is as ever, keys or none.
+  off.press(2000, 40, 40, 262);
+  s.press(4000, 40, 40, 262);
+  TEST_ASSERT_EQUAL_STRING("A click;", off.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("A click;", s.log.c_str());
+}
+
+// The session's two lost presses: a good press on A 120 and 145 ms after a
+// tap on the - key had lifted, 8 and 10 px from it, taken for that tap's
+// bounce. The tap on the key is a press now, and a press opens no window.
+void test_a_press_right_after_a_key_tap_is_no_bounce() {
+  Strip before;  // as it was: the keys' rows the glass's
+  before.at(0, true, 33, 233);
+  before.lift(50);
+  before.at(170, true, 25, 240);  // 120 ms after the lift, 8 px away
+  before.lift(230);
+  TEST_ASSERT_EQUAL_STRING("ignored A bounce;", before.log.c_str());
+  const uint32_t gaps[] = {120, 145};
+  for (uint32_t gap : gaps) {
+    Strip s;
+    s.keyTop = 218;
+    s.at(0, true, 33, 233);
+    s.lift(50);
+    s.at(50 + gap, true, 25, 240);
+    s.lift(110 + gap);
+    TEST_ASSERT_EQUAL_STRING("A click;A click;", s.log.c_str());
+  }
+  // A tap over B on those rows is still a glass touch, and still opens the
+  // window for the strip (the panel losing a finger and finding it again).
+  Strip b;
+  b.keyTop = 218;
+  b.at(0, true, 160, 233);
+  b.lift(50);
+  b.at(170, true, 160, 245);
+  b.lift(230);
+  TEST_ASSERT_EQUAL_STRING("ignored B bounce;", b.log.c_str());
+}
+
+// The next session's chain, as the device logged it: four taps on the - key,
+// then four presses of A in a row, each back 119, 87, 102 and 146 ms after
+// the touch before it lifted, all taken for bounces (an ignored touch's lift
+// opens the window again): eight taps that did nothing. With the keys' rows
+// the buttons' they are eight clicks, and the glass hears none of them.
+void test_key_taps_start_no_run_of_lost_presses() {
+  struct Touch {
+    uint32_t downMs, ms;
+    int x, y;
+  };
+  static const Touch kTouches[] = {
+      {0, 50, 35, 232},   {210, 50, 36, 232},   {370, 50, 30, 234},   {575, 10, 37, 232},    // on the - key
+      {704, 15, 18, 250}, {806, 100, 13, 263}, {1008, 10, 20, 250}, {1164, 30, 25, 270},  // on A
+  };
+  Strip before;  // as it was: the keys' rows the glass's
+  for (const Touch& t : kTouches) {
+    before.at(t.downMs, true, t.x, t.y);
+    before.lift(t.downMs + t.ms);
+  }
+  TEST_ASSERT_EQUAL_STRING("ignored A bounce;ignored A bounce;ignored A bounce;ignored A bounce;", before.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("down;tap;down;tap;down;tap;down;tap;", before.touch.c_str());
+  Strip s;
+  s.keyTop = 218;
+  for (const Touch& t : kTouches) {
+    s.at(t.downMs, true, t.x, t.y);
+    s.lift(t.downMs + t.ms);
+  }
+  TEST_ASSERT_EQUAL_STRING("A click;A click;A click;A click;A click;A click;A click;A click;", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", s.touch.c_str());
+}
+
+// From there a key press follows the strip's rules: sliding along the keys'
+// rows beyond the slop drops it; sliding up off the key is the swipe from
+// the strip, the glass's drag from where it is handed over; within the slop
+// it stays a press; and a touch that lands on the glass and comes down onto
+// a key presses nothing.
+void test_key_press_moves_as_a_strip_press_does() {
+  Strip s;
+  s.keyTop = 218;
+  s.slide(0, 100, 40, 232, 75, 232);  // sideways, 35 px, still over A
+  s.lift(105);
+  TEST_ASSERT_EQUAL_STRING("ignored A moved;", s.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", s.touch.c_str());
+
+  Strip up;
+  up.keyTop = 218;
+  up.rest(0, 40, 290, 232);
+  up.slide(45, 150, 290, 232, 290, 100);  // up over the transport and on
+  up.lift(155);
+  TEST_ASSERT_EQUAL_STRING("scroll C;", up.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("drag start;drag end;fling;", up.gist().c_str());
+  TEST_ASSERT_FALSE(up.pressedGlass());
+  for (const auto& e : up.events) TEST_ASSERT_TRUE(e.fromStrip);
+  TEST_ASSERT_EQUAL_INT(0, up.repeats);
+
+  Strip in;  // 10 lines up within the slop, off the keys' rows: still the press
+  in.keyTop = 218;
+  in.slide(0, 60, 40, 222, 40, 212);
+  in.lift(65);
+  TEST_ASSERT_EQUAL_STRING("A click;", in.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", in.touch.c_str());
+
+  Strip down;  // from the transport down onto the + key, resting there
+  down.keyTop = 218;
+  down.slide(0, 100, 290, 190, 290, 235);
+  down.rest(105, 900, 290, 235);
+  down.lift(905);
+  TEST_ASSERT_EQUAL_STRING("", down.log.c_str());
+  TEST_ASSERT_EQUAL_INT(0, down.repeats);
+  TEST_ASSERT_EQUAL_INT(-1, down.strip.pressed());
+
+  // The keys go away under a press (a sheet rises): the press goes on as
+  // the strip's would, and ends in its click.
+  Strip gone;
+  gone.keyTop = 218;
+  gone.at(0, true, 40, 233);
+  gone.keyTop = -1;
+  gone.rest(5, 60, 40, 233);
+  gone.lift(65);
+  TEST_ASSERT_EQUAL_STRING("A click;", gone.log.c_str());
+  TEST_ASSERT_EQUAL_STRING("", gone.touch.c_str());
+}
+
 // ---- the fling cap in KineticScroll ----
 
 void test_kinetic_scroll_caps_flings() {
@@ -2046,11 +2285,12 @@ int main(int, char**) {
   RUN_TEST(test_calibration_save_and_load);
   RUN_TEST(test_button_click_and_hold);
   RUN_TEST(test_button_hold_repeats_on_schedule);
-  RUN_TEST(test_policy_clicks_are_transport);
+  RUN_TEST(test_policy_clicks_are_volume_and_play);
   RUN_TEST(test_policy_holds_step_the_volume);
   RUN_TEST(test_policy_b_hold_to_the_speaker_pauses_first);
   RUN_TEST(test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing);
   RUN_TEST(test_policy_clicks_with_nothing_to_play_are_inert);
+  RUN_TEST(test_policy_b_click_is_off_where_the_screen_takes_it);
   RUN_TEST(test_touch_tap_and_long_press);
   RUN_TEST(test_touch_no_hold_for_a_slider);
   RUN_TEST(test_touch_grab_of_a_moving_list);
@@ -2079,6 +2319,11 @@ int main(int, char**) {
   RUN_TEST(test_strip_press_moving_up_within_the_slop_is_a_click);
   RUN_TEST(test_strip_swipe_after_a_hold_does_not_scroll);
   RUN_TEST(test_strip_swipes_in_the_bounce_window_scroll);
+  RUN_TEST(test_key_rows_press_the_button_under_them);
+  RUN_TEST(test_key_rows_only_over_a_and_c_and_only_while_shown);
+  RUN_TEST(test_a_press_right_after_a_key_tap_is_no_bounce);
+  RUN_TEST(test_key_taps_start_no_run_of_lost_presses);
+  RUN_TEST(test_key_press_moves_as_a_strip_press_does);
   RUN_TEST(test_kinetic_scroll_caps_flings);
   RUN_TEST(test_policy_refuses_a_start_while_unattended);
   return UNITY_END();

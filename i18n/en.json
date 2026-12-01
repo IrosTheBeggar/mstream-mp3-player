@@ -78,9 +78,9 @@
       "const": "uitext::kCoachTextW"
     }
   },
-  "coach.click_prev": "Previous",
-  "@coach.click_prev": {
-    "context": "Tip 1, the left box: what a click on the left red dot (button A) does: the previous track.",
+  "coach.click_down": "Quieter",
+  "@coach.click_down": {
+    "context": "Tip 1, the left box: what a click on the left red dot (button A) does: the volume down a step (5 %).",
     "room": {
       "font": "Bold",
       "px": 100,
@@ -96,9 +96,9 @@
       "const": "uitext::kCoachBoxTextW"
     }
   },
-  "coach.click_next": "Next",
-  "@coach.click_next": {
-    "context": "Tip 1, the right box: a click on the right dot (button C): the next track.",
+  "coach.click_up": "Louder",
+  "@coach.click_up": {
+    "context": "Tip 1, the right box: what a click on the right dot (button C) does: the volume up a step (5 %).",
     "room": {
       "font": "Bold",
       "px": 100,
@@ -114,9 +114,9 @@
       "const": "uitext::kCoachBoxTextW"
     }
   },
-  "coach.hold_prev": "volume down",
-  "@coach.hold_prev": {
-    "context": "Tip 1, the left box, under 'hold:': holding A turns the volume down. Two lines at most.",
+  "coach.hold_more": "keeps going",
+  "@coach.hold_more": {
+    "context": "Tip 1, the left and the right box, under 'hold:': holding A (or C) keeps turning the volume down (or up), a step every 200 ms, until the dot is let go. Two lines at most.",
     "room": {
       "font": "Small",
       "px": 100,
@@ -128,17 +128,6 @@
   "coach.hold_play": "speaker or\nheadphones",
   "@coach.hold_play": {
     "context": "Tip 1, the middle box, under 'hold:': holding B switches between the speaker and the headphones. Two lines at most.",
-    "room": {
-      "font": "Small",
-      "px": 100,
-      "lines": 2,
-      "const": "uitext::kCoachBoxTextW"
-    },
-    "line_bytes": 64
-  },
-  "coach.hold_next": "volume up",
-  "@coach.hold_next": {
-    "context": "Tip 1, the right box, under 'hold:': holding C turns the volume up. Two lines at most.",
     "room": {
       "font": "Small",
       "px": 100,
@@ -1493,6 +1482,14 @@
       }
     ],
     "bytes": 96
+  },
+  "now_playing.dj": "DJ",
+  "@now_playing.dj": {
+    "context": "Now Playing's transport, its first zone: the Auto DJ button, these letters alone in the Title font (its colour, and the plate behind it, say whether Auto DJ is on; a tap switches it). Keep the Latin letters unless DJ is written otherwise in your language.",
+    "room": {
+      "font": "Title",
+      "px": 60
+    }
   },
   "glance.hint": "Power button for controls",
   "@glance.hint": {

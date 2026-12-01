@@ -366,20 +366,27 @@ the tabs. A new Core2 first asks for its language (the ten, each in its
 own name: tap one), then shows the touch check and the tips in it. What the boot screen used to list (the board and its chips,
 memory, the battery, the library) is in **Output > About > Device info**.
 
-The three touch buttons under the screen do the same on every screen:
-**prev** (past a track's first 3 s: back to its start, and paused it
-stays paused; within them: the track before) (hold: volume down 5 %, again
-every 0.2 s while held),
+The three touch buttons under the screen do the same on every screen (but
+the middle one's click on Now Playing, below):
+**volume down** 5 % (hold: again every 0.2 s while held),
 **play/pause** (hold: switch between speaker and Bluetooth; switching to the
 speaker pauses first, so a slow press meant as a pause never moves the music
-out loud: play/pause starts it again), **next** (hold: volume up). A hold
+out loud: play/pause starts it again), **volume up** (hold: again every
+0.2 s). Now Playing labels the two volume buttons at its bottom edge, a −
+and a + right above them with the level between (a tap or a hold on the −
+or the + itself counts as its button), and skips tracks with its
+own previous and next buttons (as do the headphones' keys). On Now Playing
+the middle button's click does nothing: play and pause there with the
+page's own button, right above it between the − and the +. Its hold still
+switches the output. A hold
 acts at half a second. The vibration motor confirms: one tick for a click
 (or a tap on the screen that did something), a double tick the moment a hold
 is recognised (a button's, or a long press on a list row that has one;
 console `ah0` turns that off). A slow press on anything else on the screen
 still counts as a tap. Volume is per output: the speaker and
-Bluetooth keep their own. A hold shows the volume (or where the output
-went) over the tab bar for a moment.
+Bluetooth keep their own. A volume step, or a hold on play/pause, shows the
+volume (or where the output went) over the tab bar for a moment; on Now
+Playing the level under the + and − shows it instead.
 
 **The power button** on the side: a short press turns the screen off at
 once, and the music plays on; another short press lights it again. (By
@@ -414,7 +421,9 @@ affected. To pause without looking once the screen has gone dark, press
 the power button, then play/pause (with Wake: a touch, then play/pause).
 While it is still bright, play/pause pauses at once (on a dim screen the
 first press only brightens it): the power button would turn it off, and
-the press after it would then do nothing.
+the press after it would then do nothing. None of this pauses while Now
+Playing is the screen, where the middle button's click is off: there it
+takes the play button on the screen, or the headphones' own key.
 
 **Gapless playback**: when a track ends by itself the next one starts on
 the very next sample, with no gap and no fade, so albums whose tracks run
@@ -453,12 +462,15 @@ pages do:
   same. It writes waveforms only for a player that says it reads them: from
   0.12.0 the player says so on the card (`/.player/device.txt`), so after the
   update, start the player once with the card in before the next transfer.
-  Then the volume (tap: a slider), prev / play-pause / next,
+  Then **DJ**, which turns Auto DJ (below) on or off and is lit while it
+  is on, prev / play-pause / next,
   and "..." for **Shuffle** (on, off), **Repeat** (off, all, one), the
   **Sleep timer** and **Auto DJ** (below): a tap on Shuffle, Repeat or Auto
   DJ changes it there and then, the menu staying open. A small shuffle and
   repeat sign under the "..." shows which is on (the loop with a "1"
-  beside it is Repeat One).
+  beside it is Repeat One). Along the bottom edge, a − and a + over the A
+  and C buttons, which change the volume (touching the − or the + does the
+  same), and the level between them.
 - **Library**: three lists at the top: **Artists**, **Albums** (with their
   covers) and **Folders** (the card's folders; only audio files are listed,
   the others counted: "14 audio files, 1 other"). An artist opens its

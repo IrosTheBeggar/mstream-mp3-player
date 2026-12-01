@@ -33,14 +33,14 @@ void StripButtons::lift(uint32_t ms) {
   button_ = -1;
 }
 
-void StripButtons::down(uint32_t ms, int x, int y, Result& r) {
+void StripButtons::down(uint32_t ms, int x, int y, bool key, Result& r) {
   downX_ = lastX_ = static_cast<int16_t>(x);
   downY_ = lastY_ = static_cast<int16_t>(y);
   downMs_ = ms;
   reported_ = false;
   moved_ = false;
   held_ = false;
-  if (y < config_.stripY) {
+  if (y < config_.stripY && !key) {  // (on a key drawn over a button: as in the strip)
     state_ = State::Glass;  // its lift opens the windows afresh
     lost_ = false;
     return;
@@ -66,13 +66,16 @@ void StripButtons::down(uint32_t ms, int x, int y, Result& r) {
   r.pressed = button_;
 }
 
-bool StripButtons::upward(int x, int y) const {
+bool StripButtons::upward(int x, int y, bool key) const {
   const int dx = x - downX_, dy = y - downY_;
   if (std::max(std::abs(dx), std::abs(dy)) <= config_.slopPx) return false;
-  return y < config_.stripY || (dy < 0 && -dy >= std::abs(dx));
+  // (A point on a key is not "on the glass": a press that went down on one
+  // and slides along the keys' rows is dropped, as one sliding along the
+  // strip is.)
+  return (y < config_.stripY && !key) || (dy < 0 && -dy >= std::abs(dx));
 }
 
-StripButtons::Result StripButtons::update(uint32_t ms, bool pressed, int x, int y, bool newTouch) {
+StripButtons::Result StripButtons::update(uint32_t ms, bool pressed, int x, int y, bool newTouch, bool key) {
   Result r;
   if (!pressed) {
     lift(ms);
@@ -84,11 +87,11 @@ StripButtons::Result StripButtons::update(uint32_t ms, bool pressed, int x, int 
     // press that ends here is a release, not a cancel (its ButtonGesture
     // sees the button up; a new press of the same button just carries on).
     lift(ms);
-    down(ms, x, y, r);
+    down(ms, x, y, key, r);
     return r;
   }
   if (state_ == State::Idle) {  // it went down
-    down(ms, x, y, r);
+    down(ms, x, y, key, r);
     return r;
   }
 
@@ -110,7 +113,7 @@ StripButtons::Result StripButtons::update(uint32_t ms, bool pressed, int x, int 
         r.button = button_;
         r.moved = static_cast<int16_t>(moved);
         button_ = -1;
-        if (!held_ && upward(x, y)) {
+        if (!held_ && upward(x, y, key)) {
           state_ = State::Scrolling;
           r.scroll = true;
         } else {
@@ -125,7 +128,7 @@ StripButtons::Result StripButtons::update(uint32_t ms, bool pressed, int x, int 
       break;
     case State::Ignored:
       // Pressing nothing, but a swipe up from here still scrolls.
-      if (!held_ && upward(x, y)) {
+      if (!held_ && upward(x, y, key)) {
         state_ = State::Scrolling;
         r.scroll = true;
         r.button = static_cast<int8_t>(column(downX_));

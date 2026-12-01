@@ -438,10 +438,10 @@ REPEAT_ONE_SMALL = [
 ]
 
 # The indicator's bounds (NowPlayingPage::drawModes(): the glyphs centred as
-# a group at (288, 218), 4 px apart, under the dots): 11 rows (y 213-223),
+# a group at (288, 204), 4 px apart, under the dots): 11 rows (y 199-209),
 # and the widest group, shuffle and Repeat One, no wider than the "..."
-# zone's pressed circle (r 24 at y 204) is at the indicator's middle row:
-# 2 * floor(sqrt(24^2 - 14^2)) = 38 (x 269-306).
+# zone's pressed circle (r 21 at y 196) is at the indicator's middle row:
+# 2 * floor(sqrt(21^2 - 8^2)) = 38 (x 269-306).
 INDICATOR_H = 11
 INDICATOR_GAP = 4
 INDICATOR_MAX_W = 38

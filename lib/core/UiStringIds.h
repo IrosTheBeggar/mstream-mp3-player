@@ -15,13 +15,12 @@ enum class S : uint16_t {
   coach_got_it,  // Got it
   coach_title,  // The three red dots
   coach_line,  // Under the screen: a click, or a hold, anywhere
-  coach_click_prev,  // Previous
+  coach_click_down,  // Quieter
   coach_click_play,  // Play/pause
-  coach_click_next,  // Next
+  coach_click_up,  // Louder
   coach_hold_label,  // hold:
-  coach_hold_prev,  // volume down
+  coach_hold_more,  // keeps going
   coach_hold_play,  // speaker or\nheadphones
-  coach_hold_next,  // volume up
   coach_tab,  // Tap the tab you're on\nagain: back to its start
   coach_tab_more,  // The Library goes back to its lists, the Queue to\nthe playing track...
   coach_tips_where,  // These tips are in Output > About.
@@ -127,6 +126,7 @@ enum class S : uint16_t {
   now_playing_autodj_off,  // Off
   now_playing_autodj_waiting,  // Waiting
   now_playing_autodj_paused,  // Paused
+  now_playing_dj,  // DJ
   glance_hint,  // Power button for controls
   sleep_title_left,  // Sleep timer: {0} left
   sleep_title_end_track,  // Sleep timer: end of track

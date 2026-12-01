@@ -94,7 +94,8 @@ public:
   bool touching() const { return touching_; }
   // A touch landed on the glass in the last update() and acts (not a
   // swallowed one, not a swipe from the strip): the listener is looking
-  // (ScreenPower::attend()).
+  // (ScreenPower::attend()). One that landed on a key a page drew over A or
+  // C (setKeyRows()) counts: it is on the screen, though the button's.
   bool glassLanded() const { return glassLanded_; }
   // A screen changed under the finger: the touch ends with a Cancel event,
   // and nothing more comes of it until it lifts.
@@ -112,6 +113,17 @@ public:
   // finger itself, each pass, and not only hear of no lift (the dialog's
   // hold: HoldButton::update()).
   const HoldButton::Finger& finger() const { return finger_; }
+  // The touch button under a finger that acts now (StripButtons' press, as
+  // the last update() read it: 0 A, 1 B, 2 C; -1 none, or a wake's touch
+  // being swallowed): Now Playing lights its volume key while A or C is down.
+  int stripPressed() const { return stripPressed_; }
+  // The page shows keys drawn over A and C, in the screen's rows from `top`
+  // (corrected y) down to the strip (Now Playing's volume keys: 218); -1:
+  // none. A touch that lands on those rows over A or C then presses that
+  // button, as one landing on the strip under it does (StripButtons'
+  // `key`): the user's taps went to the drawn - and +. Over B the rows stay
+  // the glass's. Each pass, from the UI (the next update() reads it).
+  void setKeyRows(int top) { keyTop_ = static_cast<int16_t>(top); }
 
   // ---- settings (saved) ----
   bool hapticsOn() const { return hapticsOn_; }
@@ -197,6 +209,8 @@ private:
   bool custom_ = false;
   TouchRecognizer glass_;
   StripButtons strip_;
+  int8_t stripPressed_ = -1;  // stripPressed()
+  int16_t keyTop_ = -1;       // setKeyRows()
   ButtonGesture buttons_[3];
   InputEvent queue_[kQueue];
   uint8_t head_ = 0;

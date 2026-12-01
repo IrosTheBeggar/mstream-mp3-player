@@ -282,7 +282,11 @@ panel shares SPI with the SD card.
   blind pause from a pocket, the screen off, still works: with Wake a
   touch, then B; with Nothing or Track the PWR key, then B (on a screen
   still lit the PWR key turns it off, so there B alone pauses: the touch
-  after the PWR key would do nothing). An event's wake from Off (the
+  after the PWR key would do nothing). (Since 2026-11-30 B's click is
+  off while Now Playing is the page, so there is no blind pause on that
+  one: ARCHITECTURE.md, Input, "B's click is off on Now Playing". And a
+  touch landing on Now Playing's - or + key counts as one on the glass.)
+  An event's wake from Off (the
   lost dialog) also swallows the first touch, as a wake from Off does, so
   a pocket contact can't tap "Use speaker". Nothing on the glance attends
   (none of its touches acts), so the PWR key from it opens the whole

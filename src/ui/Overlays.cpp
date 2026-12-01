@@ -1230,8 +1230,10 @@ void Coach::render() {
     // Every text fits its room (test_ui_library measures them).
     f.draw(s, Font::Bold, tr(S::coach_title), kW / 2, 14, kCoachTextW, col::TXT, col::BG, Fonts::Align::Centre);
     f.draw(s, Font::Small, tr(S::coach_line), kW / 2, 34, kCoachTextW, col::DIM, col::BG, Fonts::Align::Centre);
-    static const S kClick[3] = {S::coach_click_prev, S::coach_click_play, S::coach_click_next};
-    static const S kHold[3] = {S::coach_hold_prev, S::coach_hold_play, S::coach_hold_next};
+    // A and C step the volume (a click a step, a hold keeps going), B plays
+    // and pauses (a hold: the output): ButtonPolicy.
+    static const S kClick[3] = {S::coach_click_down, S::coach_click_play, S::coach_click_up};
+    static const S kHold[3] = {S::coach_hold_more, S::coach_hold_play, S::coach_hold_more};
     for (int b = 0; b < 3; ++b) {
       const int cx = 54 + b * 106;  // boxes of 102 with 4 px between them
       s.fillRoundRect(cx - kCoachBoxW / 2, 48, kCoachBoxW, 90, 10, col::CARD);

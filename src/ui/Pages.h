@@ -84,10 +84,19 @@ struct Header {
 //            headphones not connected, "SPYDRONE (not connected)" even
 //            when the rest doesn't fit, so a play that waits for them
 //            is no surprise)
-//   174-175  background
-//   168-239  [volume] [prev] [play/pause] [next] [...]   64 x 72 zones,
-//            drawn as one 56-row strip at y 176-231 (the play disc r 25;
-//            under the dots the shuffle and repeat indicator)
+//   168-217  [DJ] [prev] [play/pause] [next] [...]   64 x 50 zones,
+//            drawn as 44 rows at y 174-217 (the play disc r 21; under the
+//            dots the shuffle and repeat indicator). "DJ" switches Auto DJ:
+//            the accent on the active tab's plate while it is on, amber on
+//            it while it waits or is paused, soft with none while off
+//   218-239  the volume keys (the volume design's E1, 2026-11-29): half
+//            discs rising from the bottom edge right over the A and C
+//            buttons (x 53 and 266), - and +, ringed in the accent, and the
+//            level between them (x 76-243). A and C step the volume
+//            (ButtonPolicy), and so does a touch landing on these rows
+//            over A or C (kVolumeKeysY); over B nothing. While a finger is
+//            on A or C its key is lit, and after a step the level shows its
+//            value for 1.5 s (the HUD over the tab bar doesn't, here)
 //
 // Two menus, one job each (the user's split). A tap anywhere on the
 // navigation area (everything above the seek bar's touch: the cover, the
@@ -128,7 +137,7 @@ struct Header {
 // speaker] (the explicit choice) and [Cancel], drawn at y 94-129 and taking
 // y 90-137. Only the cover opens the navigation menu then.
 //
-// The volume zone opens the volume sheet. While a sleep timer runs, the
+// While a sleep timer runs, the
 // progress line has a moon and "23 min" ("track", "fading"; seconds in the
 // last minute) after "4 of 16 · SPYDRONE", or in its place when both don't
 // fit. Only what changed is redrawn: the cover when the album changes or
@@ -136,7 +145,8 @@ struct Header {
 // when the wait's status does), the text row once a second, and with it the
 // part of the seek bar's strip a moved playhead needs (all of it on a look, a
 // shape, a track or a play state), the transport on a change (the play state,
-// the volume, the output, shuffle, repeat), and the seek bar's frames on the 30
+// Auto DJ's state, shuffle, repeat), the volume keys on a change (the volume,
+// a finger on A or C, the value's time), and the seek bar's frames on the 30
 // fps deadlines while a finger scrubs.
 // Nothing queued: "Nothing playing" with Open Library and Shuffle all, or
 // Auto DJ in Shuffle all's place while the card has a usable Auto DJ index
@@ -154,18 +164,19 @@ struct Header {
 // the same layout, the same texts, the same redraws, minus what can be
 // pressed, so it shows exactly what the page would and nothing on it looks
 // like a control:
-//   - the transport's strip (y 176-231): one line, Small, dim, centred on
-//     y 204 (uitext::kGlanceHintW): "Power button for controls"; while the
+//   - the transport's strip (y 174-217): one line, Small, dim, centred on
+//     y 196 (uitext::kGlanceHintW): "Power button for controls"; while the
 //     idle power-off counts down its last 30 s, that countdown instead, in
 //     amber (its toast is drawn nowhere in the dark, and a touch on the
 //     glance isn't input: only the power button keeps the player on). No
-//     zones, no play disc, no spinner, no shuffle or repeat glyphs;
+//     zones, no play disc, no spinner, no shuffle or repeat glyphs; the
+//     volume keys' row blank (A and C only wake the glance);
 //   - the plain line: no rest knob (it can't be moved; the waveform has
 //     none at rest anyway);
 //   - a play that waits for the headphones: the artist and album rows,
 //     not [Play on speaker] and [Cancel] (the title strip says it waits);
 //   - nothing queued, no card: the empty states without their buttons, in
-//     y 36-175, the line under them.
+//     y 36-173, the line under them.
 // The real page (Mode::Full, Ui's nowPlaying_) is unchanged by it: every
 // branch tests readOnly_, false there. Anything that can be pressed checks
 // readOnly_ (a control added to this page without it shows on the glance).
@@ -185,6 +196,13 @@ public:
   // ms at every toast's end until 0.12.0).
   void repaintHeader() override;
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
+  // The volume keys are on the screen (the page as a player, not its empty
+  // state, nor the glance): the volume's HUD isn't needed over the tab bar.
+  bool showsVolume() const { return !readOnly_ && drawn_.valid && !drawn_.empty; }
+  // The volume keys' first row (they reach the strip): while they show, a
+  // touch landing on their rows over A or C is that button's
+  // (Input::setKeyRows(), each pass from Ui::loop()).
+  static constexpr int kVolumeKeysY = 218;
   // A finger scrubs the seek bar: the frame cadence (and the motion log).
   bool animating() const override { return bar_.scrubbing(); }
   void onEvent(const InputEvent& e) override;
@@ -194,10 +212,10 @@ public:
   void describe(char* buf, size_t size) const override;
 
 private:
-  // (The transport's zones last, from Volume: `Volume + z`. Bar: the seek
+  // (The transport's zones last, from AutoDj: `AutoDj + z`. Bar: the seek
   // bar, not "Seek", which PlaybackController has. Nav: the navigation
   // area, the cover and the text.)
-  enum Zone : int8_t { None = -1, Nav, WaitSpeaker, WaitCancel, Bar, Volume, Prev, PlayPause, Next, More };
+  enum Zone : int8_t { None = -1, Nav, WaitSpeaker, WaitCancel, Bar, AutoDj, Prev, PlayPause, Next, More };
   // The navigation menu's rows, in order.
   enum class Go : uint8_t { Artist, Album, Folders };
   // Which menu the sheet up is (onSheet()).
@@ -269,6 +287,12 @@ private:
   // next step), pushed by itself.
   void drawZoneInto(M5Canvas& c, int z, int cx, int cy, bool down);
   void drawZone(int z);
+  // Auto DJ's zone into `c`, centred at (cx, cy): "DJ", its plate and ink by
+  // its state (autodjview::rowState()).
+  void drawAutoDj(M5Canvas& c, int cx, int cy, bool down);
+  // The volume keys' row (y 218-239): `held` the key a finger is on (0 A,
+  // 2 C, -1 none), `value` the level's value shown. Blank on the glance.
+  void drawLegend(int held, bool value);
   // The shuffle and repeat indicator into `c`, centred at (cx, cy): the
   // glyphs that apply, nothing when neither does.
   void drawModes(M5Canvas& c, int cx, int cy);
@@ -302,8 +326,10 @@ private:
     uint32_t durationS = 0;
     int32_t current = -2;
     uint32_t size = 0;
-    uint8_t volume = 255;
-    bool bluetooth = false;
+    uint8_t volume = 255;           // the volume keys': the level (0-100)
+    int8_t legendHeld = -2;         // ... the key lit (0 A, 2 C, -1 none)
+    bool legendValue = false;       // ... the value shown
+    uint8_t autoDj = 0xFF;          // Auto DJ's zone (autodjview::RowState)
     uint32_t output = 0xFFFFFFFFu;  // outputSig()
     uint32_t coverAlbum = 0xFFFFFFFEu;
     bool coverShown = false;  // the thumbnail, not the placeholder
@@ -335,6 +361,7 @@ private:
   Zone pressed_ = None;
   uint8_t spin_ = 0;          // the waiting spinner's step (8 a turn)
   uint32_t nextSpinMs_ = 0;
+  uint32_t valueUntilMs_ = 0;  // the volume keys show the level's value until then
   int emptyPressed_ = -1;
   M5Canvas* cover_ = nullptr;  // PSRAM, 98 x 98 (the cover and its frame)
   Ask ask_ = Ask::None;

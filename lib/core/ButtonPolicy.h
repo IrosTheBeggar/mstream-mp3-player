@@ -8,15 +8,22 @@
 #include "InputEvent.h"
 
 // What the three touch buttons under the screen do: the same on every
-// screen, in every mode and overlay (tab bar spec §4), so the screen never
-// spends pixels labelling them.
+// screen, in every mode and overlay (tab bar spec §4). Now Playing labels A
+// and C at its bottom edge, right above them (its volume keys: E1 of the
+// volume design, 2026-11-29); nothing else spends pixels on them.
 //
-//   A  click: previous track        hold: volume down 5 %, again every 200 ms
+//   A  click: volume down 5 %       hold: volume down 5 %, again every 200 ms
 //   B  click: play / pause          hold: switch the output (Bluetooth <-> speaker)
-//   C  click: next track            hold: volume up 5 %, again every 200 ms
+//   C  click: volume up 5 %         hold: volume up 5 %, again every 200 ms
 //
-// (A's previous track is PlaybackController's prev: past a track's first
-// 3 s the same track from 0:00, paused still paused.)
+// (A and C clicked for the previous and next track until then: skipping is
+// Now Playing's transport, and the headphones' keys.) A volume click works
+// with nothing to play too: only B's click can be inert.
+//
+// One screen takes B's click away: Now Playing, whose own play button is on
+// the screen right above B, with the volume's - and + on both sides of it
+// (Transport::clickOff(); the owner's call, 2026-11-30). There a B click
+// does nothing, the inert way; B's hold, and A and C, act as everywhere.
 //
 // Holds act at 500 ms (the user's presses: clicks 17-143 ms, holds from
 // 509 ms). Switching TO the speaker always pauses first, so a slow press on
@@ -26,11 +33,13 @@
 //
 // A B click that would start the speaker right after the screen woke from
 // off, before anyone touched the glass, is refused (Transport::
-// startRefused(): the pocket rule, docs/ENERGY.md item 2).
+// startRefused(): the pocket rule, docs/ENERGY.md item 2). A press on a dark
+// screen only wakes it (the input layer's latch), so a pocket's contact
+// never reaches A or C either.
 //
-// Every hold leaves a Feedback for the screen's HUD (the volume, or where
-// the output went and whether that paused). Portable: the Transport is
-// main.cpp's.
+// Every volume step (a click, a hold, a repeat) and every B hold leaves a
+// Feedback for the screen's HUD (the volume, or where the output went and
+// whether that paused). Portable: the Transport is main.cpp's.
 class ButtonPolicy {
 public:
   static constexpr int kButtonA = 0, kButtonB = 1, kButtonC = 2;
@@ -43,8 +52,6 @@ public:
 
   class Transport {
   public:
-    virtual void prev() = 0;
-    virtual void next() = 0;
     virtual void playPause() = 0;
     virtual bool playing() const = 0;
     virtual void pause() = 0;
@@ -60,9 +67,9 @@ public:
     // headphones connect plays on when a B hold cancels them (as the
     // Output tab's Speaker row does).
     virtual bool audioOnBluetooth() const { return onBluetooth(); }
-    // Nothing to play (the queue is empty, no card): clicks do nothing,
-    // and say so (handle() returns false: the input layer's "inert" buzz,
-    // not the tap tick).
+    // Nothing to play (the queue is empty, no card): B's click does
+    // nothing, and says so (handle() returns false: the input layer's
+    // "inert" buzz, not the tap tick).
     virtual bool idle() const { return false; }
     // A play started now would sound on the speaker while nobody may be
     // looking (the screen woke from off and no touch on the glass since:
@@ -70,6 +77,11 @@ public:
     // would start playing does nothing, and says so (the inert buzz). A
     // pause, the volume and a B hold still act.
     virtual bool startRefused() const { return false; }
+    // The screen that is up takes B's click away (Now Playing: its own
+    // play button is right above B): a B click does nothing, playing or
+    // paused, and says so (the inert buzz). B's hold still switches the
+    // output, and A and C are the volume as everywhere.
+    virtual bool clickOff() const { return false; }
     // Switches to the other output; false if it can't (silent test mode,
     // no headphones paired).
     virtual bool switchOutput() = 0;
@@ -90,13 +102,15 @@ public:
   };
 
   // Acts on a button event (Click, Hold, Repeat; Press and HoldEnd do
-  // nothing). True if it did something (a click with nothing to play
-  // doesn't).
+  // nothing). True if it did something (B's click taken away by the
+  // screen, with nothing to play, or refused by the pocket rule, doesn't).
   bool handle(const InputEvent& e, Transport& t);
   const Feedback& feedback() const { return feedback_; }
 
 private:
   void note(Feedback f, uint32_t ms);
+  // A's or C's step (a click, a hold, a repeat), and its Feedback.
+  void stepVolume(int button, Transport& t, uint32_t ms);
 
   Feedback feedback_;
 };
