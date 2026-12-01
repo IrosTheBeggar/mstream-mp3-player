@@ -94,7 +94,8 @@ public:
   bool touching() const { return touching_; }
   // A touch landed on the glass in the last update() and acts (not a
   // swallowed one, not a swipe from the strip): the listener is looking
-  // (ScreenPower::attend()).
+  // (ScreenPower::attend()). One that landed on a key a page drew over A or
+  // C (setKeyRows()) counts: it is on the screen, though the button's.
   bool glassLanded() const { return glassLanded_; }
   // A screen changed under the finger: the touch ends with a Cancel event,
   // and nothing more comes of it until it lifts.
