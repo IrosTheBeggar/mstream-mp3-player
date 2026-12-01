@@ -3613,7 +3613,9 @@ layer is suspended).
   landed on the strip under it: the same click, hold and repeats, the
   same 20 px of slop, the same bounce windows, and no glass event
   (`TouchRecognizer::Sample::key`, the `key` of
-  `StripButtons::update()`). Sliding up off the keys is the swipe from
+  `StripButtons::update()`). Its landing still counts as a touch on the
+  glass for the pocket rule (below), as those rows' did before: the
+  listener is looking at the screen. Sliding up off the keys is the swipe from
   the strip. Over B those rows stay the glass's, where nothing takes a
   touch; and there are no such rows under a sheet or a dialog, on the
   glance, with the screen off or another screen up, or on any other page
@@ -3661,7 +3663,8 @@ layer is suspended).
 - **The buttons** (`ButtonGesture`, `ButtonPolicy`, host-tested): Click,
   Hold at **500 ms** (the user's clicks lasted 17-143 ms, holds 509-2383 ms),
   Repeat every 200 ms for A and C, HoldEnd. The same on every screen (but
-  A's click while the touch calibration is up: its way out, above): A
+  A's click while the touch calibration is up: its way out, above; and
+  B's click on Now Playing, at the end of this item): A
   click volume -5 % / hold the same, repeating; B click play/pause / hold
   switch the output, and switching **to the speaker always pauses first**;
   C click volume +5 % / hold the same, repeating (A and C clicked previous
@@ -3672,6 +3675,17 @@ layer is suspended).
   screens' HUD (not over Now Playing's volume keys, which show it). The
   glass taps near the bottom edge never fired a button in the user's
   tests, so there is no dead band.
+  **B's click is off on Now Playing** (2026-11-30, the owner's call;
+  `ButtonPolicy::Transport::clickOff()`, which main.cpp's
+  `ButtonTransport` answers from `Ui::onNowPlaying()`; test_touch_input).
+  While Now Playing is the page, a sheet or a dialog over it or not, a B
+  click does nothing, playing or paused, but the inert buzz and
+  `[button] B click: nothing on Now Playing (...)`, with no note: the
+  page's own play button is right above B, with the volume's − and + on
+  both sides of it. B's hold still switches the output there, and A and
+  C are the volume. So the blind pause (PWR, then B: the pocket rule,
+  below) is every screen's but Now Playing's, where it takes the play
+  button on the glass or the headphones' key.
 - **Haptics**: a tap tick (33 ms at level 235, 3.3 V) on every button click
   and a double tick (2 x 33 ms, 80 ms apart) the moment a button hold is
   recognised, both played by the input layer. On the glass the feedback is
@@ -3721,9 +3735,12 @@ layer is suspended).
   until a touch lands on the glass (or the PWR key on a screen kept lit, or
   the console), a B click that would start playing on the speaker does
   nothing but the inert buzz and a note, "Tap the screen first, then B
-  plays". A pause, A and C, the volume, the B hold (a move to the speaker
-  pauses first) and a play on the headphones act as ever. Going Off ends
-  it. An event's wake from Off also leaves the first touch only answering
+  plays". (A touch that lands on a key Now Playing drew over A or C is
+  such a landing, though it is that button's press and makes no glass
+  event: `Input::glassLanded()`. On Now Playing itself B's click is off
+  anyway, above.) A pause, A and C, the volume, the B hold (a move to the
+  speaker pauses first) and a play on the headphones act as ever. Going
+  Off ends it. An event's wake from Off also leaves the first touch only answering
   it (swallowed, as a wake from Off would be), so a pocket's contact can't
   tap the dialog's "Use speaker".
 
@@ -5119,7 +5136,9 @@ Queue, Dance and Output (with its Pair and About pages).
     them, step the volume on every screen (`ButtonPolicy`), and a touch
     that lands on these rows over A or C presses that button too (Input,
     "A key drawn over a button presses it": the page itself takes no touch
-    here). Over each dot (x 53 and 266) a disc of r 15 centred
+    here). B, under the level, does nothing at a click while this page is
+    up (Input, "B's click is off on Now Playing"): the play button is the
+    transport's. Over each dot (x 53 and 266) a disc of r 15 centred
     on the screen's bottom edge, so only its top half shows, ringed 2 px in
     the accent, with − or + in it; between them the level, x 76-243 at y
     230-233. A key is lit while a finger is on its button
