@@ -372,7 +372,8 @@ The three touch buttons under the screen do the same on every screen:
 speaker pauses first, so a slow press meant as a pause never moves the music
 out loud: play/pause starts it again), **volume up** (hold: again every
 0.2 s). Now Playing labels the two volume buttons at its bottom edge, a −
-and a + right above them with the level between, and skips tracks with its
+and a + right above them with the level between (a tap or a hold on the −
+or the + itself counts as its button), and skips tracks with its
 own previous and next buttons (as do the headphones' keys). A hold
 acts at half a second. The vibration motor confirms: one tick for a click
 (or a tap on the screen that did something), a double tick the moment a hold
@@ -462,7 +463,8 @@ pages do:
   DJ changes it there and then, the menu staying open. A small shuffle and
   repeat sign under the "..." shows which is on (the loop with a "1"
   beside it is Repeat One). Along the bottom edge, a − and a + over the A
-  and C buttons, which change the volume, and the level between them.
+  and C buttons, which change the volume (touching the − or the + does the
+  same), and the level between them.
 - **Library**: three lists at the top: **Artists**, **Albums** (with their
   covers) and **Folders** (the card's folders; only audio files are listed,
   the others counted: "14 audio files, 1 other"). An artist opens its

@@ -3561,7 +3561,9 @@ layer is suspended).
   frame of the hardware scroll moves more than its 84-line step and becomes
   a full redraw. A touch that lands on the button strip (raw y >= 240) is
   the buttons' and makes no glass events, unless it is a swipe up from the
-  strip (below). **A finger that lands on a moving list takes hold
+  strip (below); so is one that lands on a key a page drew over A or C
+  (Now Playing's volume keys, below). **A finger that lands on a moving
+  list takes hold
   of it** (2026-11-27, `TouchRecognizer::grab()`, which `ListView` asks for
   at the
   Down that stops a fling or a snap; test_touch_input): the owner saw a lag
@@ -3596,7 +3598,30 @@ layer is suspended).
   went down in the strip presses a button**: the one under where it went
   down (raw x 0-106 A, 107-213 B, 214-319 C, M5Unified's split), however
   it drifts after. Moving more than 20 px from there cancels it (no click,
-  no hold, the repeats stop: `ButtonGesture::cancel()`). **A swipe up from
+  no hold, the repeats stop: `ButtonGesture::cancel()`). **A key drawn
+  over a button presses it** (2026-11-30, `Input::setKeyRows()`,
+  test_touch_input): Now Playing draws a − and a + over A and C in the
+  screen's last 22 rows, and the owner's taps went to them. In a first
+  session of rapid taps 48 of 154 landed there (raw y 222-239, median 233,
+  the glyphs' row; the strip begins 7 px lower) and did nothing, and in
+  the session after it four good presses of A in a row were thrown away
+  as bounces of such a tap (the windows below open again after each
+  ignored touch, and the finger was back within 150 ms every time). So
+  while those keys show, a touch that lands on their rows over A or C
+  (the corrected y from 218, where they are drawn; the panel's x in A's
+  or C's third; raw y under 240) is that button's press, as if it had
+  landed on the strip under it: the same click, hold and repeats, the
+  same 20 px of slop, the same bounce windows, and no glass event
+  (`TouchRecognizer::Sample::key`, the `key` of
+  `StripButtons::update()`). Sliding up off the keys is the swipe from
+  the strip. Over B those rows stay the glass's, where nothing takes a
+  touch; and there are no such rows under a sheet or a dialog, on the
+  glance, with the screen off or another screen up, or on any other page
+  (`Ui::loop()` says so each pass: `pageShowing() && volumeOnPage()`).
+  With it the owner's next session was 110 presses, 48 of them on the
+  keys, all acted on and none ignored; one tap a row above the keys
+  (y 217) was still the transport's, and opened the playback menu.
+  **A swipe up from
   the strip scrolls**: if that move is upward (at least as much up as
   sideways, or onto the glass by then) the touch is handed to the glass
   recogniser as a drag (`TouchRecognizer::fromStrip()`): a DragStart at the
@@ -5090,9 +5115,11 @@ Queue, Dance and Output (with its Pair and About pages).
     repeat indicator; a pressed zone a circle of r 21 (BTN_HI; the play
     disc turns soft). The icons keep their sizes: the room went to space,
     not to bigger glyphs.
-  - **The volume keys** (y 218-239, drawn, never touched): A and C, the
-    buttons right under them, step the volume on every screen
-    (`ButtonPolicy`). Over each dot (x 53 and 266) a disc of r 15 centred
+  - **The volume keys** (y 218-239): A and C, the buttons right under
+    them, step the volume on every screen (`ButtonPolicy`), and a touch
+    that lands on these rows over A or C presses that button too (Input,
+    "A key drawn over a button presses it": the page itself takes no touch
+    here). Over each dot (x 53 and 266) a disc of r 15 centred
     on the screen's bottom edge, so only its top half shows, ringed 2 px in
     the accent, with − or + in it; between them the level, x 76-243 at y
     230-233. A key is lit while a finger is on its button
@@ -5107,7 +5134,7 @@ Queue, Dance and Output (with its Pair and About pages).
 
     | y | x | Playing, paused, stopped | While a play waits |
     |---|---|---|---|
-    | 218-239 | all | nothing (the volume keys: A and C under them step it) | the same |
+    | 218-239 | all | nothing from the page (the volume keys: over A and C a touch that lands here is that button's press, and never comes to the page; over B nothing takes it) | the same |
     | 168-217 | 64 px zones (a clamped right-edge reading is "...") | the transport | the transport |
     | 138-167 | all | the seek bar (inert when it can't seek) | the same |
     | 90-137 | 112-319 | the navigation menu | Play on speaker; Cancel from x 253, or a clamped right-edge reading |
@@ -5966,6 +5993,8 @@ Queue, Dance and Output (with its Pair and About pages).
   finger: `uit160,260` clicks B, `uis160,200,160,264,80` is a swipe that
   ends there and presses nothing, and `uis160,265,160,100,120` is a swipe
   up from the strip that flings the list (`uid...` the same as a drag).
+  On Now Playing a y from 218 over A or C presses that button too, as a
+  finger there does (the volume keys' rows).
   The scripted finger acts as a hand does: a drag that hasn't left the
   tap's 12 px within half a second is a long press on what it landed on (a
   row's sheet comes up, and the next touch lands on the sheet: on
