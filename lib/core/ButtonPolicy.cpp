@@ -35,6 +35,7 @@ bool ButtonPolicy::handle(const InputEvent& e, Transport& t) {
       return true;
     }
     if (b != kButtonB) return false;
+    if (t.clickOff()) return false;  // inert: the screen has its own play button
     if (t.idle()) return false;  // inert: nothing to play
     // Not out loud from a pocket: pausing is fine, starting isn't.
     if (!t.playing() && t.startRefused()) return false;

@@ -529,6 +529,10 @@ struct ButtonTransport : ButtonPolicy::Transport {
   // pocket, maybe): B doesn't start the speaker (ScreenPower's pocket rule).
   // The headphones aren't out loud: B plays on them (or waits for them).
   bool startRefused() const override { return audio.output() != Output::Bluetooth && screen.unattended(); }
+  // Now Playing is the screen: its own play button is right above B, with
+  // the volume's - and + on both sides, and B's click does nothing there
+  // (the owner's call, 2026-11-30). B's hold still switches the output.
+  bool clickOff() const override { return userInterface && userInterface->onNowPlaying(); }
   bool switchOutput() override {
     if (silent) {
       Serial.println("[test] silent mode: the output stays on the speaker");
@@ -1556,16 +1560,23 @@ static SerialConsole console({
     [](char* line, HostLine::Byte kind) { usbViz.onLine(line, kind); },
 });
 
-// Touch buttons: the same on every screen (ButtonPolicy). Each click and
-// hold is logged; repeats show as the volume lines.
+// Touch buttons: the same on every screen (ButtonPolicy), but B's click on
+// Now Playing, which does nothing there. Each click and hold is logged;
+// repeats show as the volume lines.
 static void handleButton(const InputEvent& e) {
   const bool acted = buttonPolicy.handle(e, buttonTransport);
   // The tick for a click or hold that did something; a double buzz for a
-  // click with nothing to play (spec §4, §7: inert).
+  // click that did nothing (spec §4, §7: inert).
   input.buttonFeedback(e, acted);
   const char b = static_cast<char>('A' + e.button);
   if (!acted) {
     if (e.type != InputEvent::Type::Click) return;
+    if (e.button == ButtonPolicy::kButtonB && buttonTransport.clickOff()) {
+      // (No note: the play button is right there, and a finger that slipped
+      // off the volume's - or + needs none.)
+      Serial.println("[button] B click: nothing on Now Playing (its play button is on the screen)");
+      return;
+    }
     if (e.button == ButtonPolicy::kButtonB && !buttonTransport.idle() && buttonTransport.startRefused()) {
       // Not out loud from a pocket: the screen woke from off and nobody
       // has touched the glass since. A tap on the glass, then B plays.

@@ -161,6 +161,12 @@ public:
   // listener's taps on the list act instead of only waking a dim screen,
   // and the screen doesn't go off and stop the search.
   bool pairSearching() const { return started_ && !suspended_ && pairPage_.searching(); }
+  // Now Playing is the page (a sheet or a dialog over it or not): its own
+  // play button is on the screen right above B, with the volume's - and +
+  // on both sides, so B's click does nothing there (main.cpp's
+  // ButtonTransport::clickOff(); the owner's call, 2026-11-30). (A button's
+  // events only come from a lit screen: the wake latch has the others.)
+  bool onNowPlaying() const { return started_ && !suspended_ && page_ == &nowPlaying_; }
 
   // ---- events from the rest of the firmware ----
   void libraryChanged();       // the index was rebuilt (g0): the Library's ids are stale

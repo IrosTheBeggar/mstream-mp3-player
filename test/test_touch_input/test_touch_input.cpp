@@ -811,6 +811,8 @@ struct FakeTransport : ButtonPolicy::Transport {
   bool idle() const override { return empty; }
   bool refuseStart = false;  // the screen's pocket rule (main: unattended, not on the headphones)
   bool startRefused() const override { return refuseStart; }
+  bool clickTaken = false;  // the screen takes B's click away (main: Now Playing is up)
+  bool clickOff() const override { return clickTaken; }
   bool switchOutput() override {
     if (!allowSwitch) {
       log += "refused;";
@@ -975,6 +977,44 @@ void test_policy_clicks_with_nothing_to_play_are_inert() {
   TEST_ASSERT_TRUE(p.handle(button(T::Click, 2), t));
   TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 500), t));
   TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;", t.log.c_str());
+}
+
+// Now Playing takes B's click away (its own play button is on the screen
+// right above B, the volume's - and + on both sides of it: the owner's
+// call, 2026-11-30). The click does nothing, playing or paused, the inert
+// way (false: the buzz), and leaves no feedback. A and C, their holds and
+// B's hold act as everywhere; off that screen B plays and pauses again.
+void test_policy_b_click_is_off_where_the_screen_takes_it() {
+  ButtonPolicy p;
+  FakeTransport t;
+  using T = InputEvent::Type;
+  t.clickTaken = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 100), t));  // playing: no pause
+  TEST_ASSERT_TRUE(t.isPlaying);
+  t.isPlaying = false;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 200), t));  // paused: no play
+  TEST_ASSERT_FALSE(t.isPlaying);
+  TEST_ASSERT_EQUAL_STRING("", t.log.c_str());
+  TEST_ASSERT_EQUAL_UINT32(0, p.feedback().seq);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 0, 300), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 2, 400), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Hold, 2, 900), t));
+  TEST_ASSERT_TRUE(p.handle(button(T::Hold, 1, 1500), t));  // the output, to the speaker
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;to-speaker;", t.log.c_str());
+  TEST_ASSERT_EQUAL_INT((int)ButtonPolicy::Hud::Output, (int)p.feedback().kind);
+  TEST_ASSERT_FALSE(t.bluetooth);
+  // The same nothing whatever else would have stopped it.
+  t.refuseStart = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 1600), t));
+  t.empty = true;
+  TEST_ASSERT_FALSE(p.handle(button(T::Click, 1, 1700), t));
+  // Another screen: B plays, and pauses.
+  t.clickTaken = t.refuseStart = t.empty = false;
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 2000), t));
+  TEST_ASSERT_TRUE(t.isPlaying);
+  TEST_ASSERT_TRUE(p.handle(button(T::Click, 1, 2100), t));
+  TEST_ASSERT_FALSE(t.isPlaying);
+  TEST_ASSERT_EQUAL_STRING("vol-5;vol5;vol5;to-speaker;playpause;playpause;", t.log.c_str());
 }
 
 // ---- TouchRecognizer ----
@@ -2250,6 +2290,7 @@ int main(int, char**) {
   RUN_TEST(test_policy_b_hold_to_the_speaker_pauses_first);
   RUN_TEST(test_policy_b_hold_cancelling_a_connection_keeps_the_speaker_playing);
   RUN_TEST(test_policy_clicks_with_nothing_to_play_are_inert);
+  RUN_TEST(test_policy_b_click_is_off_where_the_screen_takes_it);
   RUN_TEST(test_touch_tap_and_long_press);
   RUN_TEST(test_touch_no_hold_for_a_slider);
   RUN_TEST(test_touch_grab_of_a_moving_list);

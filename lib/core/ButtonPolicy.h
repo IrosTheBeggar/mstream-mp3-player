@@ -20,6 +20,11 @@
 // Now Playing's transport, and the headphones' keys.) A volume click works
 // with nothing to play too: only B's click can be inert.
 //
+// One screen takes B's click away: Now Playing, whose own play button is on
+// the screen right above B, with the volume's - and + on both sides of it
+// (Transport::clickOff(); the owner's call, 2026-11-30). There a B click
+// does nothing, the inert way; B's hold, and A and C, act as everywhere.
+//
 // Holds act at 500 ms (the user's presses: clicks 17-143 ms, holds from
 // 509 ms). Switching TO the speaker always pauses first, so a slow press on
 // B meant as a pause never moves the music out loud; B plays it again.
@@ -72,6 +77,11 @@ public:
     // would start playing does nothing, and says so (the inert buzz). A
     // pause, the volume and a B hold still act.
     virtual bool startRefused() const { return false; }
+    // The screen that is up takes B's click away (Now Playing: its own
+    // play button is right above B): a B click does nothing, playing or
+    // paused, and says so (the inert buzz). B's hold still switches the
+    // output, and A and C are the volume as everywhere.
+    virtual bool clickOff() const { return false; }
     // Switches to the other output; false if it can't (silent test mode,
     // no headphones paired).
     virtual bool switchOutput() = 0;
@@ -92,8 +102,8 @@ public:
   };
 
   // Acts on a button event (Click, Hold, Repeat; Press and HoldEnd do
-  // nothing). True if it did something (B's click with nothing to play, or
-  // refused by the pocket rule, doesn't).
+  // nothing). True if it did something (B's click taken away by the
+  // screen, with nothing to play, or refused by the pocket rule, doesn't).
   bool handle(const InputEvent& e, Transport& t);
   const Feedback& feedback() const { return feedback_; }
 
