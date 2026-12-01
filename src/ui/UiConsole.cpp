@@ -18,6 +18,7 @@
 #include <cstring>
 #include "NvsLayout.h"
 #include "RateConverter.h"
+#include "SearchBoards.h"
 #include "SearchLayout.h"
 #include "SleepTimer.h"
 #include "TagText.h"
@@ -257,7 +258,10 @@ void Ui::verifyText(int step) {
         const Fonts::Align align = all ? kAligns[ai] : kAligns[(variant / 4) % 3];
         const Place& pl = kPlaces[(variant / 12 + fi + ai) % (sizeof(kPlaces) / sizeof(kPlaces[0]))];
         const Pair& pr = kPairs[(variant / 5 + fi) % (sizeof(kPairs) / sizeof(kPairs[0]))];
-        // A clip rectangle now and then, as nothing in the UI sets one today.
+        // A clip rectangle now and then: the keys page draws text into the
+        // strip under one (SearchPage::drawHeader(x0, x1), drawRegion(),
+        // drawFace()). (Both paths are compared: a fault they share, a glyph
+        // wholly outside the clip leaving its cell unfilled, passes here.)
         const bool clip = variant % 7 == 3;
         if (clip) {
           a.setClipRect(40, 6, 200, 26);
@@ -477,9 +481,9 @@ void Ui::command(const char* a) {
                    "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/j/l/a/d> a page "
                    "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, j Auto "
                    "DJ, l Language, a About, d About's Device info); uiQ the Library's search (no wake), uiQk<keys> "
-                   "its keys pressed as taps press them (a-z, _ the space, < delete; each key's work done at once), "
-                   "uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each prefix's work (nothing "
-                   "drawn)");
+                   "its keys pressed as taps press them (a-z, the phone's 2-9 too, _ the space, < delete; each key's "
+                   "work done at once), uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each "
+                   "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which)");
     return;
   }
   printState();
@@ -529,16 +533,19 @@ bool Ui::searchKeysUp() {
 }
 
 // uiQ: the state; uiQk<keys>: each pressed as a tap presses it (a-z in any
-// case, '_' the space: the console's line loses a trailing space; '<'
-// delete), its work done at once and logged ("[ui] search: "gla" 10 (2
-// artists, 3 albums, 5 songs) live abcz_< in 3.2 ms"), a dead key refused
-// and said; uiQr: the results (refused with no query); uiQ-: the query
-// cleared; uiQb<query>: the bench. Each but uiQ brings the keys up first
-// (back to them, or pushed: openSearch()), and gives back first a boost a
-// moving list kept for its next frame (ui/PanelScan: keep()): their work
-// runs at once, in this pass, and runs below the decoder. In the dark
-// (Ui::command() asked for the wake) nothing reaches the panel: the page is
-// drawn at the wake.
+// case, on the phone's keys the key of each letter, its digit too; '_' the
+// space: the console's line loses a trailing space; '<' delete), its work
+// done at once and logged ("[ui] search: "gla" 10 (2 artists, 3 albums, 5
+// songs) live abcz_< in 3.2 ms"), a dead key refused and said; uiQr: the
+// results (refused with no query); uiQ-: the query cleared; uiQb<query>:
+// the bench; uiQm<n>: the search keys (Output > Search keys, saved: 0 the
+// letters, 1 the phone's, 2 the smart keys, 3 QWERTY; an open search
+// closes), uiQm alone says which. Each of k, r, - and b brings the keys up
+// first (back to them, or pushed: openSearch()), and gives back first a
+// boost a moving list kept for its next frame (ui/PanelScan: keep()):
+// their work runs at once, in this pass, and runs below the decoder. In
+// the dark (Ui::command() asked for the wake) nothing reaches the panel:
+// the page is drawn at the wake.
 void Ui::searchCommand(const char* a) {
   librarysearch::Search& s = searchPage_.engine();
   if (!a[0]) {
@@ -566,15 +573,22 @@ void Ui::searchCommand(const char* a) {
     case 'k': {
       if (!searchKeysUp()) return;
       searchPage_.finish(true);  // (the precompute, or what a tap left)
+      const bool phone = s.phone();
       for (const char* p = a + 1; *p; ++p) {
         const char c = *p >= 'A' && *p <= 'Z' ? static_cast<char>(*p - 'A' + 'a') : *p == '_' ? ' ' : *p;
-        const int key = c == '<' ? searchlayout::kDeleteKey : searchlayout::keyOf(c);
+        const int key = c == '<'   ? searchlayout::kDeleteKey
+                        : c == ' ' ? searchlayout::kSpaceKey
+                        : phone && searchlayout::groupKey(c) >= 0 ? searchlayout::groupKey(c)
+                                                                  : searchPage_.keyFor(c);
         if (key < 0) {
-          Serial.printf("[ui] uiQk: '%c' is no key (a-z, _ the space, < delete)\n", *p);
+          Serial.printf("[ui] uiQk: '%c' is no key (a-z%s, _ the space, < delete)\n", *p,
+                        phone ? ", 2-9 on the phone's keys" : "");
           continue;
         }
         if (!searchPage_.press(key)) continue;  // (a dead key: refused, said)
-        searchPage_.finish(true);               // (its line: the query, what it found, its time)
+        // (A key's work done now, its line logged: the query, what it found,
+        // its time; one with no work was applied, logged and drawn by press().)
+        if (searchPage_.animating()) searchPage_.finish(true);
       }
       if (drawn[0]) Serial.printf("[ui] uiQk%s\n", drawn);
       return;
@@ -595,10 +609,21 @@ void Ui::searchCommand(const char* a) {
     case 'b':
       searchBench(a + 1);
       return;
+    case 'm': {
+      const uint8_t was = searchKeys();
+      if (a[1] >= '0' && a[1] < '0' + searchboards::kBoards && !a[2]) {
+        setSearchKeys(static_cast<uint8_t>(a[1] - '0'), true);
+      } else if (a[1]) {
+        Serial.printf("[ui] uiQm: '%s' is no board (0-%d)\n", a + 1, searchboards::kBoards - 1);
+      }
+      Serial.printf("[ui] uiQm: the search keys: %s (uiQm0 Letters, uiQm1 Phone, uiQm2 Smart, uiQm3 QWERTY)%s\n",
+                    searchboards::name(searchKeys()), searchKeys() != was ? drawn : "");
+      return;
+    }
     default:
       Serial.println("[ui] uiQ: the Library's search (no wake); uiQk<keys> its keys pressed as taps press them (a-z, "
-                     "_ the space, < delete); uiQr its results; uiQ- the query cleared; uiQb<query> a bench of each "
-                     "prefix's work, nothing drawn");
+                     "the phone's 2-9 too, _ the space, < delete); uiQr its results; uiQ- the query cleared; "
+                     "uiQb<query> a bench of each prefix's work, nothing drawn; uiQm<0-3> the search keys");
       return;
   }
 }
@@ -619,19 +644,23 @@ void Ui::searchBench(const char* query) {
   if (!searchKeysUp()) return;
   librarysearch::Search& s = searchPage_.engine();
   searchPage_.finish(true);
+  // (On the phone's keys a letter is typed as its key's digit, a digit as
+  // it is: the engine takes the keys it types with.)
+  const bool phone = s.phone();
   char q[librarysearch::kMaxQuery + 1];
   int n = 0;
   for (const char* p = query; *p && n < librarysearch::kMaxQuery; ++p) {
-    const char c = *p >= 'A' && *p <= 'Z' ? static_cast<char>(*p - 'A' + 'a') : *p == '_' ? ' ' : *p;
-    if ((c < 'a' || c > 'z') && c != ' ') {
-      Serial.printf("[ui] uiQb: '%c' is no key (a-z, _ the space)\n", *p);
+    char c = *p >= 'A' && *p <= 'Z' ? static_cast<char>(*p - 'A' + 'a') : *p == '_' ? ' ' : *p;
+    if (phone && c >= 'a' && c <= 'z') c = searchlayout::groupDigit(searchPage_.keyFor(c));
+    if (phone ? (c < '2' || c > '9') && c != ' ' : (c < 'a' || c > 'z') && c != ' ') {
+      Serial.printf("[ui] uiQb: '%c' is no key (a-z%s, _ the space)\n", *p, phone ? ", 2-9" : "");
       return;
     }
     q[n++] = c;
   }
   q[n] = 0;
   if (!n) {
-    Serial.println("[ui] uiQb<query>: a query to bench (a-z, _ the space)");
+    Serial.printf("[ui] uiQb<query>: a query to bench (a-z%s, _ the space)\n", phone ? ", 2-9" : "");
     return;
   }
   char was[librarysearch::kMaxQuery + 1];

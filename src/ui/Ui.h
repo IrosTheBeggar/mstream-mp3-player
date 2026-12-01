@@ -294,7 +294,7 @@ public:
   // What the Library shows (the card's index, or a synthetic one).
   LibraryIndex* browseIndex() { return browse_ ? browse_ : library_.index(); }
   bool browsingSynthetic() const { return browse_ != nullptr; }
-  // ---- the Library's search (SearchPage: the letter grid; its results a
+  // ---- the Library's search (SearchPage: its keys; its results a
   // LibraryPage list) ----
   // Its engine (the query, what it found, its block: SearchPage's).
   librarysearch::Search& search() { return searchPage_.engine(); }
@@ -310,8 +310,9 @@ public:
   bool openSearch();
   // The count pill's tap: the work left (and the keys waiting) done now,
   // the results ranked and pushed, their ref keeping the engine's
-  // generation.
-  void openSearchResults();
+  // generation. `open`: a row opened as they come up (a song's bar: the
+  // keys page's preview of it tapped), -1 none.
+  void openSearchResults(int32_t open = -1);
   // The library update's memory check (main.cpp's give-back, inside the
   // card tasks' pass): the search's block given back at once, as the fence
   // would a moment later, nothing drawn; its bytes (0: none held). Its
@@ -322,6 +323,14 @@ public:
   // drawn if it shows. Nothing left (the fence's own reset), or the engine
   // open: nothing. main.cpp asks each pass, after the card tasks'.
   void dropSearchPages();
+  // The keys the search types with (Output > Search keys: searchboards'
+  // number, 0 Letters until main.cpp's boot read sets the saved one).
+  uint8_t searchKeys() const;
+  // Another board (clamped): an open search closes, as a language picked
+  // closes it (the Library tab at its root, drawn if it shows); `save`:
+  // saved too (UiHost::saveSearchKeys(), written once the taps rest). The
+  // same board: nothing.
+  void setSearchKeys(uint8_t board, bool save);
   Thumbs& thumbs() { return thumbs_; }
   Waves& waves() { return waves_; }
   // A list page's repaint() after an overlay went: the band from the rows
@@ -599,9 +608,10 @@ private:
   // Every text drawn again in the language just set (chooseLanguage(), the
   // console's uiL-).
   void languageChanged();
-  // A language change: the search closed, its pages with it (the Library
-  // at its root: the stack alone, page_ left by the caller).
-  void dropSearchForLanguage();
+  // A language change, or the search keys': the search closed, its pages
+  // with it (the Library at its root: the stack alone, page_ left by the
+  // caller). `why` is the log's ("the language changed").
+  void dropSearch(const char* why);
   void languageCommand(const char* a);
   void updateLostDialog();
   // A play that waited for the headphones failed (PlayGate): "Couldn't
@@ -677,7 +687,8 @@ private:
   void searchEdge();
   // uiQ (the state, no wake), uiQk<keys> (pressed as taps press them, each
   // key's work done at once), uiQr (the results), uiQ- (the query cleared),
-  // uiQb<query> (a bench of each prefix's work, nothing drawn).
+  // uiQb<query> (a bench of each prefix's work, nothing drawn), uiQm<n>
+  // (the search keys; uiQm: which).
   void searchCommand(const char* a);
   void searchBench(const char* query);
   // The keys page shown for the console (openSearch()); false: refused.
@@ -783,7 +794,7 @@ private:
   LanguagePage languagePage_;
   AboutPage aboutPage_;
   DeviceInfoPage deviceInfoPage_;
-  // The Library's search, its letter grid (its results are libraryPage_'s).
+  // The Library's search, its keys (its results are libraryPage_'s).
   SearchPage searchPage_;
   NowPlayingPage glance_;  // the glance's (Mode::Glance): never page_, never given an event
   Page* page_ = nullptr;

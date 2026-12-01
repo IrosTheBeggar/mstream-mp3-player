@@ -164,6 +164,13 @@ enum class S : uint16_t {
   search_quoted,  // “{0}”
   search_results,  // {0} results
   search_more,  // {0} more: add a letter to narrow them
+  search_phone_hint,  // Tap each letter's key once
+  search_phone_example,  // G L A is 4 5 2
+  search_phone_clear,  // Clear
+  search_qwerty_hint,  // Touch a key, slide to the one you want, lift
+  search_kind_artist,  // Artist
+  search_kind_album,  // Album
+  search_kind_song,  // Song
   library_segment_artists,  // Artists
   library_segment_albums,  // Albums
   library_segment_folders,  // Folders
@@ -491,6 +498,15 @@ enum class S : uint16_t {
   settings_cal_remove,  // Remove
   settings_cal_removed,  // Calibration removed
   settings_language,  // Language
+  settings_search_keys,  // Search keys
+  settings_search_keys_letters,  // Letters
+  settings_search_keys_phone,  // Phone
+  settings_search_keys_smart,  // Smart
+  settings_search_keys_qwerty,  // QWERTY
+  settings_search_keys_letters_sub,  // A key for every letter
+  settings_search_keys_phone_sub,  // A key for 3 or 4 letters
+  settings_search_keys_smart_sub,  // Only letters with results
+  settings_search_keys_qwerty_sub,  // Touch, slide to a letter, lift
   language_title,  // Language
   language_subtitle,  // menus and messages
   language_first_boot_sub,  // later: Output > Language
@@ -760,7 +776,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 751;
+inline constexpr unsigned kStrings = 767;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

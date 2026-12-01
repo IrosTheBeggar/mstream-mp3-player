@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// Host tests for the Library's search (librarysearch::Search, the letter
-// grid's engine, lib/core/LibrarySearch.h): its words on hand-made names
+// Host tests for the Library's search (librarysearch::Search, the search
+// keys' engine, lib/core/LibrarySearch.h): its words on hand-made names
 // (accents, NFD, ß and Æ, "The ...", ’ and ' apostrophes, hyphens, digits,
 // empty names, a compilation and a song's own artists from tag records), the
-// live keys, the limits and refusals, rank()'s order and cap, highlight()'s
-// ranges (on the hand library's names and on exotic ones), the one block
-// from the hooks; and a brute-force oracle (the header's rule written
-// plainly, sharing nothing with the engine but textfold's replacement() and
-// decode() and librarytext's artist lines) over synthetic libraries, untagged
-// and tagged, in the builder's album order and interleaved, and over a small
+// live keys, the limits and refusals, rank()'s order and cap, rank(max),
+// highlight()'s ranges (on the hand library's names and on exotic ones), the
+// phone's keys (setPhone(), the keypad, matching and highlight() by key, a
+// digit no key's, the limits) and spell(), the one block from the hooks; and a
+// brute-force oracle (the header's rule written plainly, a typed word a
+// sequence of letter sets: a letter itself alone, a phone key its letters;
+// sharing nothing with the engine but textfold's replacement() and decode()
+// and librarytext's artist lines) over synthetic libraries, untagged and
+// tagged, in the builder's album order and interleaved, and over a small
 // library of exotic names (buildExotic()): counts by kind, the results and
 // their order, the leads, every key (each live one leaves a result, each dead
-// letter none) and highlight()'s exact range on the first rows' names (on
-// every name in the exotic library) at every step of random walks through the
-// live keys and of queries typed toward real words, under any step() budget.
-// MEASURED-HOST timings at 20k tracks are printed for information. Run: pio
-// test -e native -f test_library_search
+// letter none; on the phone's keys each key too, live exactly when the query
+// with it finds something), highlight()'s exact range on the first rows'
+// names (on every name in the exotic library) and spell() at every step of
+// random walks through the live keys and of queries typed toward real words,
+// in letters and on the phone's keys, under any step() budget. MEASURED-HOST
+// timings at 20k tracks are printed for information. Run: pio test -e native
+// -f test_library_search
 #include <unity.h>
 
 #include <algorithm>
@@ -441,10 +446,40 @@ struct Library {
   const Item& of(Kind k, uint32_t id) const { return items[base(k) + id]; }
 };
 
-bool starts(const std::string& word, const std::string& typed) {
-  return word.size() >= typed.size() && word.compare(0, typed.size(), typed) == 0;
+// A typed word: the letters each of its places takes (kKey bits). A letter
+// typed takes itself alone; a phone key ('2'-'9') its letters, from the
+// keypad here (the engine's phoneLetters() is held to it in
+// test_phone_letters_are_the_keypads). A text may mix them: a phone query
+// with a letter after it is that query with that letter, exactly, appended.
+using Typed = std::vector<uint32_t>;
+const char* const kKeypad[8] = {"abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"};  // '2'-'9'
+uint32_t lettersOf(char c) {
+  uint32_t m = 0;
+  if (c >= 'a' && c <= 'z') m = 1u << (c - 'a');
+  if (c >= '2' && c <= '9') {
+    for (const char* l = kKeypad[c - '2']; *l; ++l) m |= 1u << (*l - 'a');
+  }
+  return m;
 }
-bool anyStarts(const std::vector<std::string>& ws, const std::string& typed) {
+// The phone key a letter is on.
+char keyFor(char letter) {
+  for (int k = 0; k < 8; ++k) {
+    if (std::strchr(kKeypad[k], letter)) return static_cast<char>('2' + k);
+  }
+  return 0;
+}
+
+// A word starts with a typed word when each of its first letters is one
+// its place takes (a digit is none: no key types one).
+bool starts(const std::string& word, const Typed& typed) {
+  if (word.size() < typed.size()) return false;
+  for (size_t k = 0; k < typed.size(); ++k) {
+    const char c = word[k];
+    if (c < 'a' || c > 'z' || !(typed[k] >> (c - 'a') & 1u)) return false;
+  }
+  return true;
+}
+bool anyStarts(const std::vector<std::string>& ws, const Typed& typed) {
   for (const std::string& w : ws) {
     if (starts(w, typed)) return true;
   }
@@ -517,11 +552,11 @@ std::vector<Word> spans(const std::vector<Point>& pts) {
 // highlight() leaves a mark after it out: the header's words would take it
 // in, and the oracle follows the engine there (the exotic library has such
 // names).
-bool highlight(const std::string& name, const std::vector<std::string>& typed, size_t* from, size_t* to) {
+bool highlight(const std::string& name, const std::vector<Typed>& typed, size_t* from, size_t* to) {
   const std::vector<Point> pts = points(name.data(), name.data() + name.size());
   for (const Word& w : spans(pts)) {
     size_t longest = 0;
-    for (const std::string& t : typed) {
+    for (const Typed& t : typed) {
       if (starts(w.text, t)) longest = std::max(longest, t.size());
     }
     if (longest == 0) continue;
@@ -538,19 +573,19 @@ bool highlight(const std::string& name, const std::vector<std::string>& typed, s
 
 struct Query {
   std::string text;
-  std::vector<std::string> typed;
+  std::vector<Typed> typed;
   bool trailing = false;
 };
 Query parse(const std::string& q) {
   Query r;
   r.text = q;
-  std::string w;
+  Typed w;
   for (char c : q) {
     if (c == ' ') {
       if (!w.empty()) r.typed.push_back(w);
       w.clear();
     } else {
-      w += c;
+      w.push_back(lettersOf(c));
     }
   }
   if (!w.empty()) r.typed.push_back(w);
@@ -565,7 +600,7 @@ Verdict judge(const Item& it, const Query& q) {
   Verdict v;
   if (q.typed.empty()) return v;
   bool all = true, anyOwn = false;
-  for (const std::string& w : q.typed) {
+  for (const Typed& w : q.typed) {
     const bool o = anyStarts(it.own, w);
     const bool s = anyStarts(it.sec, w);
     all = all && (o || s);
@@ -573,7 +608,7 @@ Verdict judge(const Item& it, const Query& q) {
   }
   v.relaxed = all;
   v.result = all && anyOwn;
-  const std::string& first = q.typed[0];
+  const Typed& first = q.typed[0];
   v.lead = v.result && !it.own.empty() &&
            (starts(it.own[0], first) || (it.article && it.own.size() > 1 && starts(it.own[1], first)));
   return v;
@@ -582,45 +617,49 @@ Verdict judge(const Item& it, const Query& q) {
 struct Answer {
   uint32_t count[3] = {};
   uint32_t live = 0;
+  uint32_t keys = 0;  // with `phone`: the phone keys live, '2' + g as bit g
   std::vector<uint32_t> ranked;  // kind << 30 | id
   std::vector<uint32_t> results;  // the items (their places in items) that are results
 };
 
-Answer answer(const Library& lib, const std::string& text) {
+// `phone`: the keys too, each worked out on its own (not from the letters).
+Answer answer(const Library& lib, const std::string& text, bool phone = false) {
   Answer a;
   const Query q = parse(text);
-  if (text.empty()) {
-    for (const Item& it : lib.items) {
-      for (const std::string& w : it.own) {
-        if (w[0] >= 'a') a.live |= 1u << (w[0] - 'a');
-      }
-    }
-    return a;
-  }
   std::vector<uint32_t> relaxedSet;
   std::vector<Verdict> verdicts(lib.items.size());
   for (uint32_t i = 0; i < lib.items.size(); ++i) {
     verdicts[i] = judge(lib.items[i], q);
-    if (verdicts[i].relaxed) relaxedSet.push_back(i);
+    // (the empty query: every item, no typed word to start)
+    if (verdicts[i].relaxed || text.empty()) relaxedSet.push_back(i);
     if (verdicts[i].result) {
       a.count[static_cast<int>(lib.items[i].kind)]++;
       a.results.push_back(i);
     }
   }
   const uint32_t total = a.count[0] + a.count[1] + a.count[2];
-  // A letter is live when the query with it has a result (and there is
-  // room): only R's items can (R only narrows as a query grows).
+  // A letter is live when the query with it (that letter exactly, after a
+  // phone query's keys too) has a result, a phone key when the query with
+  // that key has one (and there is room): only R's items can (R only
+  // narrows as a query grows). The empty query's letters: own words'
+  // initials.
   if (text.size() + 1 <= static_cast<size_t>(kMaxQuery)) {
-    for (int c = 0; c < 26; ++c) {
-      const Query next = parse(text + static_cast<char>('a' + c));
+    for (int c = 0; c < 26 + (phone ? 8 : 0); ++c) {
+      const char key = c < 26 ? static_cast<char>('a' + c) : static_cast<char>('2' + (c - 26));
+      const Query next = parse(text + key);
       for (uint32_t i : relaxedSet) {
         if (judge(lib.items[i], next).result) {
-          a.live |= 1u << c;
+          if (c < 26) {
+            a.live |= 1u << c;
+          } else {
+            a.keys |= 1u << (c - 26);
+          }
           break;
         }
       }
     }
   }
+  if (text.empty()) return a;
   if (!q.trailing && q.typed.size() < static_cast<size_t>(kMaxWords) &&
       text.size() + 2 <= static_cast<size_t>(kMaxQuery) && total > 0) {
     a.live |= kKeySpace;
@@ -639,6 +678,35 @@ Answer answer(const Library& lib, const std::string& text) {
     }
   }
   return a;
+}
+
+// spell()'s rule: each typed word of `text` as the first letters (as many
+// as it has places) of the first of the item's words it starts, its own
+// words in order and then its secondary ones; one none starts as typed;
+// the spaces as typed.
+std::string spellWord(const Item& it, const std::string& word) {
+  const Typed t = parse(word).typed[0];
+  for (const std::string& w : it.own) {
+    if (starts(w, t)) return w.substr(0, t.size());
+  }
+  for (const std::string& w : it.sec) {
+    if (starts(w, t)) return w.substr(0, t.size());
+  }
+  return word;
+}
+std::string spell(const Item& it, const std::string& text) {
+  std::string out, word;
+  for (char c : text) {
+    if (c != ' ') {
+      word += c;
+      continue;
+    }
+    if (!word.empty()) out += spellWord(it, word);
+    word.clear();
+    out += ' ';
+  }
+  if (!word.empty()) out += spellWord(it, word);
+  return out;
 }
 
 }  // namespace oracle
@@ -708,7 +776,7 @@ Checked checked;
 // oracle's: the same answer, and the same range exactly. `result`: there is
 // one (a result's own word starts with a typed word). A range found starts
 // a word that folds to a typed word's start (the oracle's rule says so too).
-void expectHighlight(const Search& s, const std::vector<std::string>& typed, const oracle::Item& o, bool result,
+void expectHighlight(const Search& s, const std::vector<oracle::Typed>& typed, const oracle::Item& o, bool result,
                      const char* what) {
   size_t wantFrom = 0, wantTo = 0, from = 99, to = 99;
   const bool want = oracle::highlight(o.name, typed, &wantFrom, &wantTo);
@@ -726,37 +794,58 @@ void expectHighlight(const Search& s, const std::vector<std::string>& typed, con
   const std::vector<std::string> cut = oracle::words(o.name.c_str() + from, o.name.c_str() + to);
   TEST_ASSERT_FALSE_MESSAGE(cut.empty(), msg);
   bool shown = false;
-  for (const std::string& w : typed) shown = shown || oracle::starts(cut[0], w);
+  for (const oracle::Typed& w : typed) shown = shown || oracle::starts(cut[0], w);
   TEST_ASSERT_TRUE_MESSAGE(shown, msg);
 }
 
-// The engine's answers for its query against the oracle's: the keys, the
-// counts, the ranked rows (S and L through the order, and all of S when it
-// fits the cap), and highlight()'s exact range on the first rows' own names
-// (lib.everyName: on every row's, and on every item's whether a result or
-// not).
+// spell() into a buffer with room for any query, its return checked.
+std::string spelled(const Search& s) {
+  char out[kMaxQuery + 1];
+  std::memset(out, '#', sizeof(out));
+  const size_t n = s.spell(out, sizeof(out));
+  TEST_ASSERT_EQUAL_size_t(std::strlen(out), n);
+  return out;
+}
+
+// The engine's answers for its query against the oracle's: the keys (on the
+// phone's keys, each key too: live exactly when the query with it finds
+// something), the counts, the ranked rows (S and L through the order, and
+// all of S when it fits the cap), highlight()'s exact range on the first
+// rows' own names (lib.everyName: on every row's, and on every item's
+// whether a result or not), and spell() (the first row's letters on the
+// phone's keys; the query itself in letters, or with no row).
 void expectOracle(Search& s, const oracle::Library& lib, const char* what) {
   TEST_ASSERT_FALSE(s.busy());
   ++checked.states;
   if (s.count() <= kMaxRanked) ++checked.whole;
-  const oracle::Answer a = oracle::answer(lib, s.query());
+  const bool phone = s.phone();
+  const oracle::Answer a = oracle::answer(lib, s.query(), phone);
   char msg[200];
   snprintf(msg, sizeof(msg), "%s: \"%s\" keys %s, the oracle's %s", what, s.query(), keyNames(s.live()).c_str(),
            keyNames(a.live).c_str());
   TEST_ASSERT_EQUAL_HEX32_MESSAGE(a.live, s.live(), msg);
+  if (phone) {
+    for (char k = '2'; k <= '9'; ++k) {
+      char kmsg[240];
+      snprintf(kmsg, sizeof(kmsg), "%s: key %c", msg, k);
+      TEST_ASSERT_EQUAL_MESSAGE((a.keys >> (k - '2') & 1u) != 0, (s.live() & oracle::lettersOf(k)) != 0, kmsg);
+    }
+  }
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.count[0], s.count(Kind::Artist), msg);
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.count[1], s.count(Kind::Album), msg);
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.count[2], s.count(Kind::Song), msg);
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.count[0] + a.count[1] + a.count[2], s.count(), msg);
-  const std::vector<std::string> typed = oracle::parse(s.query()).typed;
+  const std::vector<oracle::Typed> typed = oracle::parse(s.query()).typed;
   if (lib.everyName) {
     for (const oracle::Item& o : lib.items) expectHighlight(s, typed, o, false, msg);
   }
   if (s.count() == 0) {
     TEST_ASSERT_FALSE_MESSAGE(s.rank(), msg);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, s.ranked(), msg);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(s.query(), spelled(s).c_str(), msg);
     return;
   }
+  if (s.ranked() == 0) TEST_ASSERT_EQUAL_STRING_MESSAGE(s.query(), spelled(s).c_str(), msg);  // no row: as typed
   TEST_ASSERT_TRUE_MESSAGE(s.rank(), msg);
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(a.ranked.size(), s.ranked(), msg);
   for (uint32_t r = 0; r < s.ranked(); ++r) {
@@ -764,6 +853,13 @@ void expectOracle(Search& s, const oracle::Library& lib, const char* what) {
     TEST_ASSERT_EQUAL_HEX32_MESSAGE(a.ranked[r], static_cast<uint32_t>(it.kind) << 30 | it.id, msg);
     // A result's own name shows the query: the oracle's range.
     if (r < 24 || lib.everyName) expectHighlight(s, typed, lib.of(it.kind, it.id), true, msg);
+  }
+  const Search::Item best = s.at(0);
+  const std::string spell = phone ? oracle::spell(lib.of(best.kind, best.id), s.query()) : std::string(s.query());
+  TEST_ASSERT_EQUAL_STRING_MESSAGE(spell.c_str(), spelled(s).c_str(), msg);
+  if (phone) {
+    // Every word spelled: a result's typed words each start one of its words.
+    for (const char* c = spell.c_str(); *c; ++c) TEST_ASSERT_TRUE_MESSAGE(*c == ' ' || (*c >= 'a' && *c <= 'z'), msg);
   }
 }
 
@@ -782,8 +878,20 @@ struct Rng {
 
 constexpr uint32_t kBudgets[] = {1, 7, 256, 1000, kAll};
 
-// Random walks through the live keys, each state checked against the
-// oracle; a dead letter tried now and then is refused and changes nothing.
+// The keys a query takes, the live ones and the dead: letters, or the
+// phone's keys (live when one of their letters is), in order.
+void keysOf(const Search& s, std::vector<char>* live, std::vector<char>* dead) {
+  const uint32_t bits = s.live();
+  if (s.phone()) {
+    for (char d = '2'; d <= '9'; ++d) (bits & oracle::lettersOf(d) ? live : dead)->push_back(d);
+  } else {
+    for (int c = 0; c < 26; ++c) (bits >> c & 1 ? live : dead)->push_back(static_cast<char>('a' + c));
+  }
+}
+
+// Random walks through the live keys (letters, or the phone's keys), each
+// state checked against the oracle; a dead key tried now and then is
+// refused and changes nothing, as is a key of the other kind.
 void walkLive(Search& s, const oracle::Library& lib, uint64_t seed, int walks, int steps, const char* what) {
   Rng rng(seed);
   for (int w = 0; w < walks; ++w) {
@@ -791,8 +899,10 @@ void walkLive(Search& s, const oracle::Library& lib, uint64_t seed, int walks, i
     TEST_ASSERT_FALSE(s.busy());
     for (int k = 0; k < steps; ++k) {
       const uint32_t live = s.live();
-      std::vector<char> letters, dead;
-      for (int c = 0; c < 26; ++c) (live >> c & 1 ? letters : dead).push_back(static_cast<char>('a' + c));
+      std::vector<char> keys, dead;
+      keysOf(s, &keys, &dead);
+      const char other = s.phone() ? static_cast<char>('a' + k % 26) : static_cast<char>('2' + k % 8);
+      TEST_ASSERT_FALSE(s.type(other));
       if (!dead.empty() && rng.below(4) == 0) {
         const char x = dead[rng.below(static_cast<uint32_t>(dead.size()))];
         const std::string q = s.query();
@@ -805,12 +915,12 @@ void walkLive(Search& s, const oracle::Library& lib, uint64_t seed, int walks, i
       }
       const uint32_t r = rng.below(100);
       char key = 0;
-      if ((live & kKeyDelete) && (r < 14 || (letters.empty() && !(live & kKeySpace)))) {
+      if ((live & kKeyDelete) && (r < 14 || (keys.empty() && !(live & kKeySpace)))) {
         key = '<';
-      } else if ((live & kKeySpace) && (r < 30 || letters.empty())) {
+      } else if ((live & kKeySpace) && (r < 30 || keys.empty())) {
         key = ' ';
-      } else if (!letters.empty()) {
-        key = letters[rng.below(static_cast<uint32_t>(letters.size()))];
+      } else if (!keys.empty()) {
+        key = keys[rng.below(static_cast<uint32_t>(keys.size()))];
       } else {
         break;  // nothing live (an empty library)
       }
@@ -826,10 +936,12 @@ void walkLive(Search& s, const oracle::Library& lib, uint64_t seed, int walks, i
 
 // Queries a listener types toward an item: a prefix of one of its own words
 // first (so every key on the way leaves it a result, every key is live),
-// then prefixes of its other words, own or secondary; a few dead letters
-// tried at the end (refused: the oracle's results for them are none).
+// then prefixes of its other words, own or secondary (on the phone's keys,
+// each letter's key); a few dead letters (keys) tried at the end (refused:
+// the oracle's results for them are none).
 void walkToward(Search& s, const oracle::Library& lib, uint64_t seed, int trials, const char* what) {
   Rng rng(seed);
+  const bool phone = s.phone();
   auto letters = [](const std::string& w) {
     size_t n = 0;
     while (n < w.size() && w[n] >= 'a') ++n;
@@ -857,9 +969,12 @@ void walkToward(Search& s, const oracle::Library& lib, uint64_t seed, int trials
       q += ' ';
       q += wm.substr(0, 1 + rng.below(static_cast<uint32_t>(std::min(wm.size(), room))));
     }
+    if (phone) {
+      for (char& c : q) c = c == ' ' ? c : oracle::keyFor(c);
+    }
     s.clear();
     for (char c : q) {
-      const uint32_t key = c == ' ' ? kKeySpace : 1u << (c - 'a');
+      const uint32_t key = c == ' ' ? kKeySpace : oracle::lettersOf(c);
       char msg[160];
       snprintf(msg, sizeof(msg), "%s: '%c' after \"%s\" toward \"%s\" (keys %s)", what, c, s.query(), it.name.c_str(),
                keyNames(s.live()).c_str());
@@ -871,13 +986,13 @@ void walkToward(Search& s, const oracle::Library& lib, uint64_t seed, int trials
     TEST_ASSERT_TRUE(oracle::judge(it, oracle::parse(q)).result);
     expectOracle(s, lib, what);
     if (s.count() <= kMaxRanked) TEST_ASSERT_TRUE(hasRow(s, it.kind, it.id));
-    // Dead ends: a letter the keys refuse has no results.
+    // Dead ends: a letter (a phone key) the keys refuse has no results.
     for (int d = 0; d < 3; ++d) {
-      const int c = static_cast<int>(rng.below(26));
-      if (s.live() >> c & 1) continue;
-      TEST_ASSERT_FALSE(s.type(static_cast<char>('a' + c)));
+      const char x = phone ? static_cast<char>('2' + rng.below(8)) : static_cast<char>('a' + rng.below(26));
+      if (s.live() & oracle::lettersOf(x)) continue;
+      TEST_ASSERT_FALSE(s.type(x));
       if (q.size() < static_cast<size_t>(kMaxQuery)) {
-        const oracle::Answer a = oracle::answer(lib, q + static_cast<char>('a' + c));
+        const oracle::Answer a = oracle::answer(lib, q + x);
         TEST_ASSERT_EQUAL_UINT32(0, a.count[0] + a.count[1] + a.count[2]);
       }
     }
@@ -917,7 +1032,8 @@ uint32_t trackNamed(const LibraryIndex& idx, const std::string& leaf) {
   return LibraryIndex::kNone;
 }
 
-uint32_t keyOf(char c) { return c == ' ' ? kKeySpace : 1u << (c - 'a'); }
+// A key's live() bits: a letter's, a phone key's letters, the space's.
+uint32_t keyOf(char c) { return c == ' ' ? kKeySpace : oracle::lettersOf(c); }
 
 }  // namespace
 
@@ -1247,6 +1363,45 @@ void test_limits_of_length_and_words() {
   expectOracle(s, lib, "five words and a space");
   // The query's bytes: 'a'-'z' and ' ', NUL-terminated.
   TEST_ASSERT_EQUAL_STRING("a b c d e ", s.query());
+  // On the phone's keys, the same limits. The word's first 24 keys: no
+  // room for a 25th key, nor a space; its 24 letters spelled, and
+  // highlighted to the 24th.
+  s.setPhone(true);
+  retype(s, "787372254372445478423974");  // supercalifragilisticexpi
+  TEST_ASSERT_EQUAL_INT(kMaxQuery, s.length());
+  TEST_ASSERT_EQUAL_UINT32(1, s.count());
+  TEST_ASSERT_EQUAL_UINT32(kKeyDelete, s.live());
+  for (char k = '2'; k <= '9'; ++k) TEST_ASSERT_FALSE(s.type(k));
+  TEST_ASSERT_FALSE(s.type(' '));
+  expectOracle(s, lib, "24 keys");
+  TEST_ASSERT_EQUAL_STRING("supercalifragilisticexpi", spelled(s).c_str());
+  size_t from = 99, to = 99;
+  TEST_ASSERT_TRUE(s.highlight("Supercalifragilisticexpialidocious", 34, &from, &to));
+  TEST_ASSERT_EQUAL_size_t(0, from);
+  TEST_ASSERT_EQUAL_size_t(24, to);
+  // 23: the 24th letter's key only (live() has its i; a space would leave
+  // no room for a key).
+  typeAll(s, "<");
+  TEST_ASSERT_EQUAL_UINT32(1u << ('i' - 'a') | kKeyDelete, s.live());
+  expectOracle(s, lib, "23 keys");
+  // Six words: no seventh. a b c d e f on the keys, 2 2 2 3 3 3, finds 7
+  // (two typed words may start one word): the first row, the album First
+  // Light, spells each 2 by its artist's Choir and each 3 by its First.
+  retype(s, "2 2 2 3 3 3");
+  TEST_ASSERT_EQUAL_UINT32(7, s.count());
+  TEST_ASSERT_FALSE(s.live() & kKeySpace);
+  TEST_ASSERT_TRUE(s.live() & oracle::lettersOf('3'));  // the sixth word goes on
+  TEST_ASSERT_FALSE(s.type(' '));
+  expectOracle(s, lib, "six words on the keys");
+  TEST_ASSERT_TRUE(s.rank(1));
+  TEST_ASSERT_TRUE(s.at(0).kind == Kind::Album && s.at(0).id == albumNamed(idx, "First Light"));
+  TEST_ASSERT_EQUAL_STRING("c c c f f f", spelled(s).c_str());
+  typeAll(s, "<");
+  TEST_ASSERT_FALSE(s.live() & kKeySpace);  // a trailing space: none twice
+  TEST_ASSERT_TRUE(s.live() & oracle::lettersOf('4'));
+  expectOracle(s, lib, "five words and a space, on the keys");
+  // The query's bytes: '2'-'9' and ' ', NUL-terminated.
+  TEST_ASSERT_EQUAL_STRING("2 2 2 3 3 ", s.query());
 }
 
 void test_type_refuses_what_isnt_live() {
@@ -1746,6 +1901,399 @@ void test_the_work_counts_its_items_and_names() {
   TEST_ASSERT_TRUE(s.lastItems() < items);
 }
 
+// ---- the phone's keys, rank(max) and spell() ----
+
+void test_phone_letters_are_the_keypads() {
+  // The keypad's letters (the oracle's own table): every letter on one key,
+  // nothing on any other byte.
+  uint32_t all = 0;
+  for (char k = '2'; k <= '9'; ++k) {
+    TEST_ASSERT_EQUAL_HEX32(oracle::lettersOf(k), librarysearch::phoneLetters(k));
+    TEST_ASSERT_EQUAL_HEX32(0, all & librarysearch::phoneLetters(k));
+    all |= librarysearch::phoneLetters(k);
+  }
+  TEST_ASSERT_EQUAL_HEX32(kKeyLetters, all);
+  for (int c = 0; c < 256; ++c) {
+    if (c < '2' || c > '9') TEST_ASSERT_EQUAL_HEX32(0, librarysearch::phoneLetters(static_cast<char>(c)));
+  }
+  TEST_ASSERT_EQUAL_HEX32(1u << ('p' - 'a') | 1u << ('q' - 'a') | 1u << ('r' - 'a') | 1u << ('s' - 'a'),
+                          librarysearch::phoneLetters('7'));
+  for (char l = 'a'; l <= 'z'; ++l) TEST_ASSERT_TRUE(librarysearch::phoneLetters(oracle::keyFor(l)) >> (l - 'a') & 1u);
+}
+
+void test_phone_keys_find_by_key() {
+  LibraryIndex idx;
+  buildHand(idx);
+  Search s;
+  openOver(s, idx);
+  oracle::Library lib;
+  lib.build(idx);
+  // "gla" in letters and 4 5 2 on the phone's keys: the same rows in the
+  // same order (no other word starts with g h or i, then j k or l, then a b
+  // or c); the query as typed.
+  retype(s, "gla");
+  TEST_ASSERT_TRUE(s.rank());
+  std::vector<uint32_t> gla;
+  for (uint32_t r = 0; r < s.ranked(); ++r) gla.push_back(static_cast<uint32_t>(s.at(r).kind) << 30 | s.at(r).id);
+  s.setPhone(true);
+  TEST_ASSERT_TRUE(s.phone());
+  typeAll(s, "452");
+  TEST_ASSERT_EQUAL_STRING("452", s.query());
+  TEST_ASSERT_EQUAL_INT(3, s.length());
+  TEST_ASSERT_EQUAL_UINT32(4, s.count());
+  TEST_ASSERT_TRUE(s.rank());
+  TEST_ASSERT_EQUAL_UINT32(gla.size(), s.ranked());
+  for (uint32_t r = 0; r < s.ranked(); ++r) {
+    TEST_ASSERT_EQUAL_HEX32(gla[r], static_cast<uint32_t>(s.at(r).kind) << 30 | s.at(r).id);
+  }
+  // live() is letters: Glass's s, the space, delete; so 7 alone of the keys.
+  TEST_ASSERT_EQUAL_STRING("s_<", keyNames(s.live()).c_str());
+  for (char k = '2'; k <= '9'; ++k) {
+    if (k != '7') TEST_ASSERT_FALSE(s.type(k));
+  }
+  // Letters, and the digits no key has, are refused on the phone's keys.
+  for (char c : {'s', 'g', 'S', '0', '1', '*', '#', '-'}) TEST_ASSERT_FALSE(s.type(c));
+  TEST_ASSERT_EQUAL_STRING("452", s.query());
+  expectOracle(s, lib, "452");
+  typeAll(s, "7");
+  expectOracle(s, lib, "4527");
+  // A digit is no key's: 7 finds R2D2 (its r), no two keys do (its 2).
+  const uint32_t r2d2 = artistNamed(idx, "R2D2");
+  retype(s, "7");
+  TEST_ASSERT_TRUE(hasRow(s, Kind::Artist, r2d2));
+  expectOracle(s, lib, "7");
+  int seconds = 0;
+  for (char k = '2'; k <= '9'; ++k) {
+    if (!(s.live() & oracle::lettersOf(k))) continue;
+    const char two[] = {k, 0};
+    typeAll(s, two);
+    TEST_ASSERT_FALSE(hasRow(s, Kind::Artist, r2d2));
+    expectOracle(s, lib, "7, a second key");
+    typeAll(s, "<");
+    ++seconds;
+  }
+  TEST_ASSERT_TRUE(seconds >= 4);
+  // A key is live exactly when one of its letters is: after 4, the letters
+  // after g, h and i at the start of own words.
+  retype(s, "4");
+  expectOracle(s, lib, "4");
+  TEST_ASSERT_TRUE(s.live() & 1u << ('l' - 'a'));  // Glass, Ilmar
+  TEST_ASSERT_TRUE(s.live() & 1u << ('a' - 'a'));  // Harbour
+  // Two words, a trailing space, an erase back: the oracle's answers.
+  for (const char* k : {" ", "4", "2", "7", "<", "<", "<", "<"}) {
+    typeAll(s, k);
+    expectOracle(s, lib, k);
+  }
+  // Keys of one byte each and a space after them, worked out again from
+  // every item's masks (two keys typed after the space and erased: no
+  // relaxed set of a prefix is held then): each typed word on its own, as
+  // an item with a word starting with g, h or i and none with j, k or l is
+  // no result of "4 5"; the trailing space adds nothing.
+  retype(s, "4 5");
+  const uint32_t both[3] = {s.count(Kind::Artist), s.count(Kind::Album), s.count(Kind::Song)};
+  typeAll(s, " ");
+  for (int k = 0; k < 2; ++k) {
+    std::vector<char> keys, dead;
+    keysOf(s, &keys, &dead);
+    TEST_ASSERT_FALSE(keys.empty());
+    const char one[] = {keys[0], 0};
+    typeAll(s, one);
+  }
+  typeAll(s, "<<");
+  TEST_ASSERT_EQUAL_STRING("4 5 ", s.query());
+  TEST_ASSERT_EQUAL_UINT32(idx.artistCount() + idx.albumCount() + idx.trackCount(), s.lastItems());
+  TEST_ASSERT_EQUAL_UINT32(both[0], s.count(Kind::Artist));
+  TEST_ASSERT_EQUAL_UINT32(both[1], s.count(Kind::Album));
+  TEST_ASSERT_EQUAL_UINT32(both[2], s.count(Kind::Song));
+  expectOracle(s, lib, "4 5 , from every item's masks");
+  // highlight() by key, its ranges as the letters' (an NFD accent with its
+  // letter, the whole ß, through an apostrophe).
+  struct Case {
+    const char* query;
+    const char* name;
+    bool found;
+    size_t from, to;
+  };
+  const Case cases[] = {
+      {"452", "Glass Harbour", true, 0, 3},
+      {"452", "Shattered Glass", true, 10, 13},
+      {"452 427", "Glass Harbour", true, 0, 3},  // the first word one starts
+      {"427 452", "Glass Harbour", true, 0, 3},
+      {"4 452", "Glass Harbour", true, 0, 3},  // two that start it: the longer
+      {"7", "R2D2", true, 0, 1},
+      {"72", "R2D2", false, 0, 0},  // a digit is no key's
+      {"78727", "Stra\xC3\x9F" "e", true, 0, 6},
+      {"7872773", "Stra\xC3\x9F" "e", true, 0, 7},
+      {"736", kNfdPenelope, true, 0, 5},
+      {"2268", "Can\xE2\x80\x99t Stop", true, 0, 7},
+      {"526", "10 Lanterns", true, 3, 6},
+      {"76", "'Round Midnight", true, 1, 3},
+  };
+  for (const Case& c : cases) {
+    retype(s, c.query);
+    expectRange(s, c.name, std::strlen(c.name), c.found, c.from, c.to);
+  }
+}
+
+void test_set_phone_empties_the_query_and_keeps_the_fold() {
+  LibraryIndex idx;
+  buildHand(idx);
+  oracle::Library lib;
+  lib.build(idx);
+  const uint32_t items = idx.artistCount() + idx.albumCount() + idx.trackCount();
+  Heap::reset();
+  {
+    Search s(Heap::alloc, Heap::release);
+    s.setPhone(true);  // nothing open: nothing to set
+    TEST_ASSERT_FALSE(s.phone());
+    TEST_ASSERT_EQUAL(Search::Open::Ok, s.open(idx));
+    TEST_ASSERT_FALSE(s.phone());  // open() starts with letters
+    // During the precompute: the keys change, the fold carries on from the
+    // item it was at (every item once: as many one-item slices after the
+    // change as there were items left; a fold begun again would take them
+    // all), and its answers at its end.
+    for (int k = 0; k < 10; ++k) TEST_ASSERT_FALSE(s.step(1));
+    uint32_t g = s.generation();
+    s.setPhone(true);
+    TEST_ASSERT_TRUE(s.phone());
+    TEST_ASSERT_TRUE(s.busy());
+    TEST_ASSERT_NOT_EQUAL(g, s.generation());
+    TEST_ASSERT_FALSE(s.type('4'));  // (busy)
+    uint32_t slices = 1;
+    while (!s.step(1)) ++slices;
+    TEST_ASSERT_EQUAL_UINT32(items - 10, slices);
+    TEST_ASSERT_EQUAL_UINT32(items, s.lastItems());
+    TEST_ASSERT_EQUAL_STRING("abcdefghilmnpqrstvw", keyNames(s.live()).c_str());  // letters either way
+    expectOracle(s, lib, "phone keys, the fold done");
+    TEST_ASSERT_FALSE(s.type('g'));
+    typeAll(s, "452");
+    // The same keys again: no change, the query and its rows kept.
+    TEST_ASSERT_TRUE(s.rank());
+    g = s.generation();
+    s.setPhone(true);
+    TEST_ASSERT_EQUAL_STRING("452", s.query());
+    TEST_ASSERT_EQUAL_UINT32(g, s.generation());
+    TEST_ASSERT_EQUAL_UINT32(4, s.ranked());
+    // Back to letters: the query emptied, its rows gone, the generation
+    // moved, no work (the precompute's answers: nothing folded again).
+    s.setPhone(false);
+    TEST_ASSERT_FALSE(s.phone());
+    TEST_ASSERT_FALSE(s.busy());
+    TEST_ASSERT_EQUAL_STRING("", s.query());
+    TEST_ASSERT_NOT_EQUAL(g, s.generation());
+    TEST_ASSERT_EQUAL_UINT32(0, s.ranked());
+    TEST_ASSERT_EQUAL_UINT32(0, s.count());
+    TEST_ASSERT_EQUAL_UINT32(0, s.lastItems());
+    TEST_ASSERT_EQUAL_STRING("abcdefghilmnpqrstvw", keyNames(s.live()).c_str());
+    expectOracle(s, lib, "letters again");
+    TEST_ASSERT_FALSE(s.type('4'));
+    // The empty query too: the generation moves (nothing else to drop).
+    g = s.generation();
+    s.setPhone(true);
+    TEST_ASSERT_NOT_EQUAL(g, s.generation());
+    TEST_ASSERT_FALSE(s.busy());
+    s.setPhone(false);
+    // A work running is dropped.
+    typeAll(s, "gl");
+    TEST_ASSERT_TRUE(s.type('a'));
+    TEST_ASSERT_TRUE(s.busy());
+    s.setPhone(true);
+    TEST_ASSERT_FALSE(s.busy());
+    TEST_ASSERT_EQUAL_STRING("", s.query());
+    // No relaxed set of one kind's query serves the other's: "g" in letters
+    // holds g's (the prefix of length 1 a 4 would start from), and 4 finds
+    // h and i words too (Hyphen‐Bound has no g word at all).
+    s.setPhone(false);
+    typeAll(s, "g");
+    s.setPhone(true);
+    for (const char* k : {"4", "5", "2", "<", "<", "<"}) {
+      typeAll(s, k);
+      expectOracle(s, lib, k);
+    }
+    // And back: letters after the phone's keys (their sets, all wider than
+    // the letters', would only cost work).
+    typeAll(s, "45");
+    s.setPhone(false);
+    for (const char* k : {"g", "l", "<", "<", "h", "a"}) {
+      typeAll(s, k);
+      expectOracle(s, lib, k);
+    }
+    // No allocation for any of it; open() again starts with letters.
+    TEST_ASSERT_EQUAL_size_t(1, Heap::allocs);
+    s.setPhone(true);
+    TEST_ASSERT_EQUAL(Search::Open::Ok, s.open(idx));
+    TEST_ASSERT_FALSE(s.phone());
+    finish(s);
+    s.close();
+    TEST_ASSERT_FALSE(s.phone());
+  }
+  TEST_ASSERT_EQUAL_size_t(0, Heap::live);
+  Heap::reset();
+}
+
+namespace {
+
+// Types the live key (a letter, or a phone key) that finds the most.
+void typeCommonest(Search& s) {
+  std::vector<char> keys, dead;
+  keysOf(s, &keys, &dead);
+  char best = 0;
+  uint32_t most = 0;
+  for (char k : keys) {
+    TEST_ASSERT_TRUE(s.type(k));
+    finish(s);
+    if (s.count() > most) {
+      most = s.count();
+      best = k;
+    }
+    TEST_ASSERT_TRUE(s.erase());
+    finish(s);
+  }
+  TEST_ASSERT_TRUE(best != 0);
+  TEST_ASSERT_TRUE(s.type(best));
+  finish(s);
+}
+
+}  // namespace
+
+void test_rank_max_gives_the_full_ranks_first_rows() {
+  LibraryIndex idx;
+  buildSynth(idx, synth::specFor(5000), false);
+  Search s;
+  TEST_ASSERT_FALSE(s.rank(1));  // nothing open
+  openOver(s, idx);
+  const uint32_t maxes[] = {0, 1, 2, 3, 7, 100, kMaxRanked - 1, kMaxRanked, kMaxRanked + 1, 0xFFFFFFFFu};
+  for (int phone = 0; phone < 2; ++phone) {
+    s.setPhone(phone == 1);
+    // The commonest first key (more results than rows), the commonest second
+    // one, a space, and the commonest key after it.
+    for (int k = 0; k < 4; ++k) {
+      if (k == 2) {
+        TEST_ASSERT_TRUE(s.type(' '));
+        finish(s);
+      } else {
+        typeCommonest(s);
+      }
+      char msg[64];
+      snprintf(msg, sizeof(msg), "\"%s\", %u results", s.query(), static_cast<unsigned>(s.count()));
+      TEST_ASSERT_TRUE_MESSAGE(s.rank(), msg);
+      if (k == 0) TEST_ASSERT_TRUE_MESSAGE(s.count() > kMaxRanked, msg);
+      std::vector<Search::Item> full;
+      for (uint32_t r = 0; r < s.ranked(); ++r) full.push_back(s.at(r));
+      // Each max in turn: the full rank's first rows, each rank() replacing
+      // the last one's under the same generation (fewer for a smaller max).
+      const uint32_t g = s.generation();
+      for (uint32_t max : maxes) {
+        const uint32_t want = std::min<uint32_t>(max, static_cast<uint32_t>(full.size()));
+        TEST_ASSERT_EQUAL_MESSAGE(want > 0, s.rank(max), msg);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(want, s.ranked(), msg);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(g, s.generation(), msg);
+        for (uint32_t r = 0; r < want; ++r) {
+          TEST_ASSERT_TRUE_MESSAGE(s.at(r).kind == full[r].kind && s.at(r).id == full[r].id, msg);
+        }
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(LibraryIndex::kNone, s.at(want).id, msg);  // past the rows
+      }
+    }
+    // Busy: none, whatever max.
+    TEST_ASSERT_TRUE(s.erase());
+    TEST_ASSERT_TRUE(s.busy());
+    TEST_ASSERT_FALSE(s.rank(1));
+    TEST_ASSERT_EQUAL_UINT32(0, s.ranked());
+    finish(s);
+    s.clear();
+  }
+}
+
+void test_spell_gives_the_first_rows_letters() {
+  LibraryIndex idx;
+  buildHand(idx);
+  Search s;
+  char out[kMaxQuery + 1] = {'#', 0};
+  TEST_ASSERT_EQUAL_size_t(0, s.spell(out, sizeof(out)));  // nothing open: ""
+  TEST_ASSERT_EQUAL_STRING("", out);
+  openOver(s, idx);
+  oracle::Library lib;
+  lib.build(idx);
+  const uint32_t harbour = albumNamed(idx, "Glass Harbour");
+  auto best = [&](Kind kind, uint32_t id) {
+    TEST_ASSERT_TRUE(s.rank(1));
+    TEST_ASSERT_EQUAL_UINT32(1, s.ranked());
+    TEST_ASSERT_TRUE(s.at(0).kind == kind);
+    TEST_ASSERT_EQUAL_UINT32(id, s.at(0).id);
+  };
+  // Letters: the query itself, ranked or not.
+  retype(s, "gla");
+  TEST_ASSERT_EQUAL_STRING("gla", spelled(s).c_str());
+  best(Kind::Album, harbour);
+  TEST_ASSERT_EQUAL_STRING("gla", spelled(s).c_str());
+  s.setPhone(true);
+  // No row yet: the keys as typed. The first row (the album Glass Harbour)
+  // spells them.
+  typeAll(s, "452");
+  TEST_ASSERT_EQUAL_STRING("452", spelled(s).c_str());
+  best(Kind::Album, harbour);
+  TEST_ASSERT_EQUAL_STRING("gla", spelled(s).c_str());
+  // Each typed word from the first word it starts; two may start one word;
+  // a secondary word spells one no own word starts (the album's artist).
+  const struct {
+    const char* query;
+    const char* spell;
+  } cases[] = {
+      {"452 427", "gla har"},
+      {"427 452", "har gla"},
+      {"4 452", "g gla"},
+      {"7332 45277", "sefa glass"},
+      {"452 ", "gla "},  // a trailing space as typed
+  };
+  for (const auto& c : cases) {
+    retype(s, c.query);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(c.query, spelled(s).c_str(), c.query);  // no row yet
+    best(Kind::Album, harbour);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(c.spell, spelled(s).c_str(), c.query);
+    expectOracle(s, lib, c.query);
+  }
+  // The cut: at size - 1 bytes, NUL-terminated; nothing written at size 0.
+  retype(s, "452 427");
+  best(Kind::Album, harbour);
+  char six[6];
+  TEST_ASSERT_EQUAL_size_t(5, s.spell(six, sizeof(six)));
+  TEST_ASSERT_EQUAL_STRING("gla h", six);
+  char three[3];
+  TEST_ASSERT_EQUAL_size_t(2, s.spell(three, sizeof(three)));
+  TEST_ASSERT_EQUAL_STRING("gl", three);
+  char one[1] = {'#'};
+  TEST_ASSERT_EQUAL_size_t(0, s.spell(one, sizeof(one)));
+  TEST_ASSERT_EQUAL_CHAR(0, one[0]);
+  one[0] = '#';
+  TEST_ASSERT_EQUAL_size_t(0, s.spell(one, 0));
+  TEST_ASSERT_EQUAL_CHAR('#', one[0]);
+  TEST_ASSERT_EQUAL_size_t(0, s.spell(nullptr, 8));
+  // A word no word of the row starts stays as typed: here the UI's words
+  // changed under the rows (a compilation's line is the UI's "Various
+  // Artists"; the page closes the search when a language is picked).
+  const uint32_t mix = albumNamed(idx, "Summer Mix");
+  retype(s, "786637 827");
+  TEST_ASSERT_EQUAL_UINT32(1, s.count());
+  best(Kind::Album, mix);
+  TEST_ASSERT_EQUAL_STRING("summer var", spelled(s).c_str());
+  uistr::setLang(uistr::Lang::De);  // "Verschiedene Künstler": no v, a or b, ...
+  TEST_ASSERT_EQUAL_STRING("summer 827", spelled(s).c_str());
+  uistr::setLang(uistr::Lang::En);
+  // The index changed under it: no name read, the query as typed.
+  LibraryIndex c;
+  buildHand(c);
+  Search t;
+  openOver(t, c);
+  t.setPhone(true);
+  typeAll(t, "452");
+  TEST_ASSERT_TRUE(t.rank(1));
+  TEST_ASSERT_EQUAL_STRING("gla", spelled(t).c_str());
+  TEST_ASSERT_TRUE(c.begin("/music"));
+  TEST_ASSERT_EQUAL(LibraryIndex::Add::Added, c.addFile("/music/Sefa Ilmar/Glass Harbour/01 - Glass Tide.mp3"));
+  TEST_ASSERT_TRUE(c.finish());
+  TEST_ASSERT_EQUAL_STRING("452", spelled(t).c_str());
+}
+
 // ---- the oracle, over synthetic libraries ----
 
 void test_oracle_hand_library_random_walks() {
@@ -1758,6 +2306,10 @@ void test_oracle_hand_library_random_walks() {
   walkLive(s, lib, 11, 60, 14, "hand walks");
   walkToward(s, lib, 12, 120, "hand toward");
   checked.print("the hand library");
+  s.setPhone(true);
+  walkLive(s, lib, 13, 60, 14, "hand walks, phone");
+  walkToward(s, lib, 14, 120, "hand toward, phone");
+  checked.print("the hand library, on the phone's keys");
 }
 
 void test_oracle_untagged_interleaved() {
@@ -1771,6 +2323,11 @@ void test_oracle_untagged_interleaved() {
   walkLive(s, lib, 21, 40, 12, "specFor(2000) walks");
   walkToward(s, lib, 22, 120, "specFor(2000) toward");
   checked.print("specFor(2000), interleaved");
+  s.setPhone(true);
+  expectOracle(s, lib, "specFor(2000), phone");
+  walkLive(s, lib, 23, 40, 12, "specFor(2000) walks, phone");
+  walkToward(s, lib, 24, 120, "specFor(2000) toward, phone");
+  checked.print("specFor(2000), interleaved, on the phone's keys");
 }
 
 void test_oracle_user_shape_in_album_order() {
@@ -1784,6 +2341,10 @@ void test_oracle_user_shape_in_album_order() {
   walkLive(s, lib, 31, 30, 12, "userShape(5000) walks");
   walkToward(s, lib, 32, 100, "userShape(5000) toward");
   checked.print("userShape(5000), album order");
+  s.setPhone(true);
+  walkLive(s, lib, 33, 30, 12, "userShape(5000) walks, phone");
+  walkToward(s, lib, 34, 100, "userShape(5000) toward, phone");
+  checked.print("userShape(5000), album order, on the phone's keys");
 }
 
 void test_oracle_tagged_in_album_order() {
@@ -1797,6 +2358,10 @@ void test_oracle_tagged_in_album_order() {
   walkLive(s, lib, 41, 30, 12, "tagged walks");
   walkToward(s, lib, 42, 120, "tagged toward");
   checked.print("tagged specFor(3000), album order");
+  s.setPhone(true);
+  walkLive(s, lib, 43, 30, 12, "tagged walks, phone");
+  walkToward(s, lib, 44, 120, "tagged toward, phone");
+  checked.print("tagged specFor(3000), album order, on the phone's keys");
 }
 
 void test_oracle_tagged_user_shape_interleaved() {
@@ -1809,6 +2374,10 @@ void test_oracle_tagged_user_shape_interleaved() {
   walkLive(s, lib, 51, 30, 12, "tagged userShape walks");
   walkToward(s, lib, 52, 100, "tagged userShape toward");
   checked.print("tagged userShape(2500), interleaved");
+  s.setPhone(true);
+  walkLive(s, lib, 53, 30, 12, "tagged userShape walks, phone");
+  walkToward(s, lib, 54, 100, "tagged userShape toward, phone");
+  checked.print("tagged userShape(2500), interleaved, on the phone's keys");
 }
 
 void test_oracle_exotic_library() {
@@ -1835,6 +2404,11 @@ void test_oracle_exotic_library() {
   walkLive(s, lib, 81, 80, 14, "exotic walks");
   walkToward(s, lib, 82, 200, "exotic toward");
   checked.print("the exotic library");
+  s.setPhone(true);
+  expectOracle(s, lib, "exotic, phone");
+  walkLive(s, lib, 83, 80, 14, "exotic walks, phone");
+  walkToward(s, lib, 84, 200, "exotic toward, phone");
+  checked.print("the exotic library, on the phone's keys");
 }
 
 // ---- slicing and narrowing ----
@@ -1846,41 +2420,43 @@ void test_every_budget_gives_the_same_answers() {
   Search s[kEngines];
   for (int e = 0; e < kEngines; ++e) openOver(s[e], idx, kBudgets[e]);
   // The same keys for each (chosen by the first engine's live keys), every
-  // answer compared, the work's items and names too.
+  // answer compared, the work's items and names too; in letters, then on
+  // the phone's keys.
   Rng rng(61);
-  for (int walk = 0; walk < 25; ++walk) {
-    for (Search& e : s) e.clear();
-    for (int k = 0; k < 12; ++k) {
-      const uint32_t live = s[0].live();
-      std::vector<char> keys;
-      for (int c = 0; c < 26; ++c) {
-        if (live >> c & 1) keys.push_back(static_cast<char>('a' + c));
-      }
-      if (live & kKeySpace) keys.push_back(' ');
-      if ((live & kKeyDelete) && rng.below(6) == 0) keys.assign(1, '<');
-      if (keys.empty()) break;
-      const char key = keys[rng.below(static_cast<uint32_t>(keys.size()))];
-      for (int e = 0; e < kEngines; ++e) {
-        TEST_ASSERT_TRUE(key == '<' ? s[e].erase() : s[e].type(key));
-        uint32_t steps = 0;
-        while (!s[e].step(kBudgets[e])) ++steps;
-        if (kBudgets[e] == 1) TEST_ASSERT_TRUE(steps + 1 >= s[e].lastItems());  // a slice of one item
-      }
-      s[0].rank();
-      for (int e = 1; e < kEngines; ++e) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "\"%s\" budget %u", s[0].query(), static_cast<unsigned>(kBudgets[e]));
-        TEST_ASSERT_EQUAL_STRING_MESSAGE(s[0].query(), s[e].query(), msg);
-        TEST_ASSERT_EQUAL_HEX32_MESSAGE(s[0].live(), s[e].live(), msg);
-        for (Kind kind : {Kind::Artist, Kind::Album, Kind::Song}) {
-          TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].count(kind), s[e].count(kind), msg);
+  for (int phone = 0; phone < 2; ++phone) {
+    for (Search& e : s) e.setPhone(phone == 1);
+    for (int walk = 0; walk < 25; ++walk) {
+      for (Search& e : s) e.clear();
+      for (int k = 0; k < 12; ++k) {
+        const uint32_t live = s[0].live();
+        std::vector<char> keys, dead;
+        keysOf(s[0], &keys, &dead);
+        if (live & kKeySpace) keys.push_back(' ');
+        if ((live & kKeyDelete) && rng.below(6) == 0) keys.assign(1, '<');
+        if (keys.empty()) break;
+        const char key = keys[rng.below(static_cast<uint32_t>(keys.size()))];
+        for (int e = 0; e < kEngines; ++e) {
+          TEST_ASSERT_TRUE(key == '<' ? s[e].erase() : s[e].type(key));
+          uint32_t steps = 0;
+          while (!s[e].step(kBudgets[e])) ++steps;
+          if (kBudgets[e] == 1) TEST_ASSERT_TRUE(steps + 1 >= s[e].lastItems());  // a slice of one item
         }
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].lastItems(), s[e].lastItems(), msg);
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].lastNames(), s[e].lastNames(), msg);
-        s[e].rank();
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].ranked(), s[e].ranked(), msg);
-        for (uint32_t r = 0; r < s[0].ranked(); ++r) {
-          TEST_ASSERT_TRUE_MESSAGE(s[0].at(r).kind == s[e].at(r).kind && s[0].at(r).id == s[e].at(r).id, msg);
+        s[0].rank();
+        for (int e = 1; e < kEngines; ++e) {
+          char msg[64];
+          snprintf(msg, sizeof(msg), "\"%s\" budget %u", s[0].query(), static_cast<unsigned>(kBudgets[e]));
+          TEST_ASSERT_EQUAL_STRING_MESSAGE(s[0].query(), s[e].query(), msg);
+          TEST_ASSERT_EQUAL_HEX32_MESSAGE(s[0].live(), s[e].live(), msg);
+          for (Kind kind : {Kind::Artist, Kind::Album, Kind::Song}) {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].count(kind), s[e].count(kind), msg);
+          }
+          TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].lastItems(), s[e].lastItems(), msg);
+          TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].lastNames(), s[e].lastNames(), msg);
+          s[e].rank();
+          TEST_ASSERT_EQUAL_UINT32_MESSAGE(s[0].ranked(), s[e].ranked(), msg);
+          for (uint32_t r = 0; r < s[0].ranked(); ++r) {
+            TEST_ASSERT_TRUE_MESSAGE(s[0].at(r).kind == s[e].at(r).kind && s[0].at(r).id == s[e].at(r).id, msg);
+          }
         }
       }
     }
@@ -1920,37 +2496,46 @@ void test_step_keeps_to_its_budget() {
 // before the last key had (exact); two erases (no set held: every item's
 // masks); a space typed (the masks of R) and erased (its keys given back);
 // a letter after a space erased (a trailing space's work); a space erased
-// whose keys aren't held (a later space took their place: from R).
+// whose keys aren't held (a later space took their place: from R). In
+// letters, then on the phone's keys (each letter's key: a key finds what
+// its letters find, so every key of them is live).
 void test_each_way_a_work_starts_matches_the_oracle() {
   // "the lan<< l<<..." erases the second space (its keys given back), then
   // "the " is a trailing space's work and erasing that space has no keys
   // held (the second space took their place).
   const char* const sequences[] = {"gla<<<",       "s m<<<", "s m <<<<", "the lan<< l<<<<<<<", "s s s<<<s<<<",
                                    "sil mir<<<<<<<"};
-  for (int library = 0; library < 2; ++library) {
-    LibraryIndex idx;
-    if (library == 0) {
-      buildHand(idx);
-    } else {
-      buildSynth(idx, synth::userShape(4000), true);
-    }
-    oracle::Library lib;
-    lib.build(idx);
-    Search s;
-    openOver(s, idx);
-    for (const char* keys : sequences) {
-      s.clear();
-      for (const char* k = keys; *k; ++k) {
-        char msg[80];
-        snprintf(msg, sizeof(msg), "library %d, \"%s\" at key %d", library, keys, static_cast<int>(k - keys));
-        TEST_ASSERT_TRUE_MESSAGE(*k == '<' ? s.erase() : s.type(*k), msg);
-        finish(s, 3);
-        expectOracle(s, lib, msg);
+  for (int phone = 0; phone < 2; ++phone) {
+    for (int library = 0; library < 2; ++library) {
+      LibraryIndex idx;
+      if (library == 0) {
+        buildHand(idx);
+      } else {
+        buildSynth(idx, synth::userShape(4000), true);
       }
-      TEST_ASSERT_EQUAL_STRING("", s.query());
+      oracle::Library lib;
+      lib.build(idx);
+      Search s;
+      openOver(s, idx);
+      s.setPhone(phone == 1);
+      for (const char* letters : sequences) {
+        std::string keys = letters;
+        if (phone) {
+          for (char& c : keys) c = c >= 'a' && c <= 'z' ? oracle::keyFor(c) : c;
+        }
+        s.clear();
+        for (size_t k = 0; k < keys.size(); ++k) {
+          char msg[80];
+          snprintf(msg, sizeof(msg), "library %d, \"%s\" at key %d", library, keys.c_str(), static_cast<int>(k));
+          TEST_ASSERT_TRUE_MESSAGE(keys[k] == '<' ? s.erase() : s.type(keys[k]), msg);
+          finish(s, 3);
+          expectOracle(s, lib, msg);
+        }
+        TEST_ASSERT_EQUAL_STRING("", s.query());
+      }
     }
+    checked.print(phone ? "each way a work starts, on the phone's keys" : "each way a work starts");
   }
-  checked.print("each way a work starts");
 }
 
 void test_narrowing_equals_from_scratch() {
@@ -1960,73 +2545,78 @@ void test_narrowing_equals_from_scratch() {
   lib.build(idx);
   // The same queries reached straight, through detours (keys typed and
   // erased: the relaxed sets the engine holds then), and after clear(): the
-  // same answers, the oracle's.
+  // same answers, the oracle's. In letters, then on the phone's keys.
   Search straight, detour;
   openOver(straight, idx);
   openOver(detour, idx);
+  // The keys typeable now: the live letters (phone keys), then the space.
+  auto typeable = [](const Search& e) {
+    std::vector<char> keys, dead;
+    keysOf(e, &keys, &dead);
+    if (e.live() & kKeySpace) keys.push_back(' ');
+    return keys;
+  };
   Rng rng(71);
-  int compared = 0;
-  for (int t = 0; t < 60; ++t) {
-    // A query the keys allow, straight.
-    straight.clear();
-    std::string q;
-    for (int k = 0; k < 8; ++k) {
-      const uint32_t live = straight.live() & (kKeyLetters | kKeySpace);
-      std::vector<char> keys;
-      for (int c = 0; c < 27; ++c) {
-        if (live >> c & 1) keys.push_back(c == 26 ? ' ' : static_cast<char>('a' + c));
+  for (int phone = 0; phone < 2; ++phone) {
+    straight.setPhone(phone == 1);
+    detour.setPhone(phone == 1);
+    int compared = 0;
+    for (int t = 0; t < 60; ++t) {
+      // A query the keys allow, straight.
+      straight.clear();
+      std::string q;
+      for (int k = 0; k < 8; ++k) {
+        const std::vector<char> keys = typeable(straight);
+        if (keys.empty()) break;
+        const char c = keys[rng.below(static_cast<uint32_t>(keys.size()))];
+        TEST_ASSERT_TRUE(straight.type(c));
+        finish(straight);
+        q += c;
       }
-      if (keys.empty()) break;
-      const char c = keys[rng.below(static_cast<uint32_t>(keys.size()))];
-      TEST_ASSERT_TRUE(straight.type(c));
-      finish(straight);
-      q += c;
-    }
-    if (q.empty()) continue;
-    // The detour: each key, then (at random) a live key typed and erased,
-    // or two keys erased and retyped.
-    detour.clear();
-    for (size_t i = 0; i < q.size(); ++i) {
-      TEST_ASSERT_TRUE(detour.type(q[i]));
-      finish(detour, 7);
-      const uint32_t r = rng.below(3);
-      if (r == 0) {
-        const uint32_t live = detour.live() & (kKeyLetters | kKeySpace);
-        for (int c = 0; c < 27; ++c) {
-          if (!(live >> c & 1)) continue;
-          TEST_ASSERT_TRUE(detour.type(c == 26 ? ' ' : static_cast<char>('a' + c)));
+      if (q.empty()) continue;
+      // The detour: each key, then (at random) a live key typed and erased,
+      // or two keys erased and retyped.
+      detour.clear();
+      for (size_t i = 0; i < q.size(); ++i) {
+        TEST_ASSERT_TRUE(detour.type(q[i]));
+        finish(detour, 7);
+        const uint32_t r = rng.below(3);
+        if (r == 0) {
+          const std::vector<char> keys = typeable(detour);
+          if (!keys.empty()) {
+            TEST_ASSERT_TRUE(detour.type(keys[0]));
+            finish(detour, 7);
+            TEST_ASSERT_TRUE(detour.erase());
+            finish(detour, 7);
+          }
+        } else if (r == 1 && i >= 1) {
+          TEST_ASSERT_TRUE(detour.erase());
           finish(detour, 7);
           TEST_ASSERT_TRUE(detour.erase());
           finish(detour, 7);
-          break;
+          TEST_ASSERT_TRUE(detour.type(q[i - 1]));
+          finish(detour, 7);
+          TEST_ASSERT_TRUE(detour.type(q[i]));
+          finish(detour, 7);
         }
-      } else if (r == 1 && i >= 1) {
-        TEST_ASSERT_TRUE(detour.erase());
-        finish(detour, 7);
-        TEST_ASSERT_TRUE(detour.erase());
-        finish(detour, 7);
-        TEST_ASSERT_TRUE(detour.type(q[i - 1]));
-        finish(detour, 7);
-        TEST_ASSERT_TRUE(detour.type(q[i]));
-        finish(detour, 7);
+        TEST_ASSERT_EQUAL_STRING(q.substr(0, i + 1).c_str(), detour.query());
       }
-      TEST_ASSERT_EQUAL_STRING(q.substr(0, i + 1).c_str(), detour.query());
+      TEST_ASSERT_EQUAL_STRING(q.c_str(), detour.query());
+      TEST_ASSERT_EQUAL_HEX32(straight.live(), detour.live());
+      TEST_ASSERT_EQUAL_UINT32(straight.count(), detour.count());
+      expectOracle(straight, lib, "straight");
+      expectOracle(detour, lib, "detour");
+      // Erased back to each prefix: the oracle's answers for it.
+      while (detour.length() > 0) {
+        TEST_ASSERT_TRUE(detour.erase());
+        finish(detour, 1000);
+        expectOracle(detour, lib, "erased");
+      }
+      ++compared;
     }
-    TEST_ASSERT_EQUAL_STRING(q.c_str(), detour.query());
-    TEST_ASSERT_EQUAL_HEX32(straight.live(), detour.live());
-    TEST_ASSERT_EQUAL_UINT32(straight.count(), detour.count());
-    expectOracle(straight, lib, "straight");
-    expectOracle(detour, lib, "detour");
-    // Erased back to each prefix: the oracle's answers for it.
-    while (detour.length() > 0) {
-      TEST_ASSERT_TRUE(detour.erase());
-      finish(detour, 1000);
-      expectOracle(detour, lib, "erased");
-    }
-    ++compared;
+    TEST_ASSERT_TRUE(compared > 40);
+    checked.print(phone ? "narrowing against from scratch, on the phone's keys" : "narrowing against from scratch");
   }
-  TEST_ASSERT_TRUE(compared > 40);
-  checked.print("narrowing against from scratch");
 }
 
 // ---- MEASURED-HOST timings (for information: the device is far slower) ----
@@ -2117,6 +2707,40 @@ void test_measured_host_20k_user_shape() {
       printf("[search]   slowest step(%u) over \"si\" and \"s m\": %.0f us\n", static_cast<unsigned>(budget),
              slowest);
     }
+    // On the phone's keys: the same words' keys ("sil mir" is 745 647), the
+    // keys page's rank(1), the heaviest slices.
+    s.setPhone(true);
+    printf("[search]   on the phone's keys:\n");
+    for (const char* q : {"7", "6", "45", "452", "4527", "643", "6436", "7458", "7 6", "745 647", "843 526", "465336 4",
+                          "6366 84337"}) {
+      timeKeys(s, q);
+    }
+    retype(s, "7");
+    t2 = Clock::now();
+    TEST_ASSERT_TRUE(s.rank(1));
+    const double rankFirst = usSince(t2);
+    t2 = Clock::now();
+    TEST_ASSERT_TRUE(s.rank());
+    printf("[search]   rank(1): \"7\" %u results, the first row in %.0f us (rank(): %u rows in %.0f us)\n",
+           static_cast<unsigned>(s.count()), rankFirst, static_cast<unsigned>(s.ranked()), usSince(t2));
+    for (uint32_t budget : {256u, 1024u}) {
+      double slowest = 0;
+      for (const char* q : {"74", "7 6"}) {
+        s.clear();
+        for (const char* k = q; *k; ++k) {
+          TEST_ASSERT_TRUE(s.type(*k));
+          for (;;) {
+            const Clock::time_point t3 = Clock::now();
+            const bool done = s.step(budget);
+            slowest = std::max(slowest, usSince(t3));
+            if (done) break;
+          }
+        }
+      }
+      printf("[search]   slowest step(%u) over \"74\" and \"7 6\": %.0f us\n", static_cast<unsigned>(budget),
+             slowest);
+    }
+    s.setPhone(false);
   }
 }
 
@@ -2142,6 +2766,11 @@ int main(int, char**) {
   RUN_TEST(test_one_block_from_the_hooks_and_every_byte_back);
   RUN_TEST(test_over_names_the_index_it_was_opened_on);
   RUN_TEST(test_the_work_counts_its_items_and_names);
+  RUN_TEST(test_phone_letters_are_the_keypads);
+  RUN_TEST(test_phone_keys_find_by_key);
+  RUN_TEST(test_set_phone_empties_the_query_and_keeps_the_fold);
+  RUN_TEST(test_rank_max_gives_the_full_ranks_first_rows);
+  RUN_TEST(test_spell_gives_the_first_rows_letters);
   RUN_TEST(test_oracle_hand_library_random_walks);
   RUN_TEST(test_oracle_untagged_interleaved);
   RUN_TEST(test_oracle_user_shape_in_album_order);

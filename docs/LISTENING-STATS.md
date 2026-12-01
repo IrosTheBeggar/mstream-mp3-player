@@ -508,7 +508,7 @@ All are the plan's, and the owner can overrule each.
 | Frames | Toasts follow the code: two lines only when the text is too wide for one Body line (`src/ui/Overlays.cpp:105`). "Needs a month of plays: Opens on 6 Dec" is 326 px, over the 284 px line, so it splits at ": " into two lines, as the EarlyDays frame draws it | A forced split |
 | Frames | The frames are browser renders (`.dc.html`): checked for layout and colour, not pixel for pixel | |
 | Console | `H` for the stats (history), `uiS…` for the screens (9.3) | |
-| Time zone | `@time`'s field 1, minutes east of UTC, kept in NVS `clock/tz` at schema 7 | In `stats.bin`'s HEAD |
+| Time zone | `@time`'s field 1, minutes east of UTC, kept in NVS `clock/tz` at the next schema number | In `stats.bin`'s HEAD |
 | Release | S1 may ship on its own: counting starts with it. S5a runs before any build carrying S1 boots the owner's music card (9.9). *Run 2026-11-25: passed; S1's pre-merge d4a5357 had booted the card first, on 18 Nov (9.9's "As run 2026-11-25")* | Hold until S3 |
 
 ## 4. The behaviour, precisely
@@ -964,9 +964,9 @@ Slots, files, ACKS and the transfer's reading are unchanged. `test_play_log`'s 3
 
 ### 5.10 NVS
 
-- No key for the stats, and no write a play (`src/app/NvsLater.h:19-21`). `plays` is untouched (`lib/core/NvsLayout.h:210-236`).
-- S6's `clock/tz` (an i16) is schema 7 (`kCurrent` at `lib/core/NvsLayout.h:77`), with a `migrate(6, 7)` that does nothing (`src/app/NvsSchema.cpp:42-53`): no key reads as UTC. Older firmware never reads it.
-- The Bluetooth EQ claims the next schema too (`docs/ARCHITECTURE.md:1866-1869`); whichever lands second takes the next number (10).
+- No key for the stats, and no write a play (`src/app/NvsLater.h:19-21`). `plays` is untouched (`lib/core/NvsLayout.h`, the play log's section).
+- S6's `clock/tz` (an i16) takes the next schema number (`kCurrent` in `lib/core/NvsLayout.h`: 8 after the search keys' 7 is released, 7 if it ships with them; ARCHITECTURE.md's "NVS: the rules" has the rule), with a `migrate()` step that does nothing (`src/app/NvsSchema.cpp`): no key reads as UTC. Older firmware never reads it.
+- The Bluetooth EQ claims a schema number too ([ARCHITECTURE.md](ARCHITECTURE.md), "NVS: the rules": the search keys took 7); whichever of the two lands second takes the number after the first's, unless they ship in one release and share it.
 
 ### 5.11 What the terminal may do
 
@@ -2114,7 +2114,7 @@ S0 --> S1 --> S2 --> S3 --> S4
   - The screens in a paragraph: the entry row, the hub, the shelves, Last 7 days; Most played opens on All time; days are UTC for now; the first month's states; once the card is in again, "The card is back" and Try again; with no clock, Recently played's plays of this session first.
   - The strings' provenance: the ARB words at d17c3fa5 in all ten languages, but 20 short forms where they didn't fit (8.1); the rest made by Claude agents in nine, each language reviewed by a second; native review owed.
 - S4: the NP sheet's first row.
-- S6: local days from the computer's time zone; NVS schema 7, nothing to do on the update; going back reads it as nothing (UTC).
+- S6: local days from the computer's time zone; NVS at the next schema number, nothing to do on the update; going back reads it as nothing (UTC).
 
 ### 9.3 Console, one list
 
@@ -3395,7 +3395,7 @@ Free-standing from S3 on; two repositories.
 
 - **C26, firmware:**
   - `HostLink::timeLine` reads an optional field 1 (−720 to +840; anything else: a range error) into `HostLink::Out`;
-  - NVS `clock/tz`, an i16, schema 7, `migrate(6, 7)` doing nothing;
+  - NVS `clock/tz`, an i16, at the next schema number, its `migrate()` step doing nothing;
   - `tzOffsetMin` from it into `statsview`/`statstext`; Week's sub drops "(UTC)". *As built (S3b, 89964d8):* one function takes it, `statstext::localDay(whenMin, tzOffsetMin)`, 0 until S6 (5.9).
   - Tests: `test_host_link`, `test_nvs_layout`, `test_ui_stats`.
   - Docs: `docs/HOST-STATUS.md`'s `@time` (`:304-320`, "Always UTC").
@@ -3409,7 +3409,7 @@ pio run -e core2 -e core2-dio
 ```
 and the terminal's `cargo test` for `desk.rs`.
 
-**Device** (the spare, silent mode): `@time <ms> 60`, then `@status`; Week's sub without "(UTC)"; a reset keeps `clock/tz`; `@time <ms>` with no field leaves it; `[nvs] schema 6 -> 7: ...` (`src/app/NvsSchema.cpp:85`) on the backed-up settings, then the settings put back (9.1).
+**Device** (the spare, silent mode): `@time <ms> 60`, then `@status`; Week's sub without "(UTC)"; a reset keeps `clock/tz`; `@time <ms>` with no field leaves it; `[nvs] schema N -> N+1: ...` (`src/app/NvsSchema.cpp`, N the schema before S6's) on the backed-up settings, then the settings put back (9.1).
 
 **Effort:** 1.5-2.5 (guess, both repositories).
 

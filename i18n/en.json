@@ -1886,7 +1886,7 @@
   },
   "search.placeholder": "Search",
   "@search.placeholder": {
-    "context": "The Library's search, its letter grid's page (from the magnifier on the Library's header, or the jump grid's last key): the field's dim word while nothing is typed, after the caret.",
+    "context": "The Library's search, its keys' page, whichever keys Output > Search keys picks (from the magnifier on the Library's header, or the jump grid's last key): the field's dim word while nothing is typed, after the caret.",
     "room": {
       "font": "Body",
       "px": 174,
@@ -1952,6 +1952,69 @@
     },
     "count": "0",
     "bytes": 160
+  },
+  "search.phone_hint": "Tap each letter's key once",
+  "@search.phone_hint": {
+    "context": "The Library's search on the phone keys (Output > Search keys: Phone): the row over the keys, before anything is typed: how to type, the key a letter is on tapped once, whichever of its three or four letters it is.",
+    "room": {
+      "font": "Body",
+      "px": 304,
+      "const": "uitext::kSearchHintW"
+    }
+  },
+  "search.phone_example": "G L A is 4 5 2",
+  "@search.phone_example": {
+    "context": "Under search.phone_hint: an example, the keys tapped for G, L and A (the start of a name such as Glass). The digits must be the keys of the letters written: 2 ABC, 3 DEF, 4 GHI, 5 JKL, 6 MNO, 7 PQRS, 8 TUV, 9 WXYZ.",
+    "room": {
+      "font": "Small",
+      "px": 304,
+      "const": "uitext::kSearchHintW"
+    }
+  },
+  "search.phone_clear": "Clear",
+  "@search.phone_clear": {
+    "context": "The Library's search on the phone keys: the key under delete, which empties what is typed.",
+    "room": {
+      "font": "Bold",
+      "px": 68,
+      "const": "uitext::kSearchClearW"
+    }
+  },
+  "search.qwerty_hint": "Touch a key, slide to the one you want, lift",
+  "@search.qwerty_hint": {
+    "context": "The Library's search on the QWERTY keys (Output > Search keys: QWERTY): the line over the keyboard, before anything is typed: how to type (the letter under the finger shows large above it; lifting the finger types it).",
+    "room": {
+      "font": "Small",
+      "px": 304,
+      "const": "uitext::kSearchHintW"
+    }
+  },
+  "search.kind_artist": "Artist",
+  "@search.kind_artist": {
+    "context": "The Library's search on the QWERTY keys: the small label before the best match on the line over the keyboard, saying it is an artist (Album and Song for the others).",
+    "room": {
+      "font": "Small",
+      "px": 56,
+      "const": "uitext::kSearchKindW"
+    }
+  },
+  "search.kind_album": "Album",
+  "@search.kind_album": {
+    "context": "The Library's search on the QWERTY keys: the small label before the best match on the line over the keyboard, saying it is an album.",
+    "room": {
+      "font": "Small",
+      "px": 56,
+      "const": "uitext::kSearchKindW"
+    }
+  },
+  "search.kind_song": "Song",
+  "@search.kind_song": {
+    "context": "The Library's search on the QWERTY keys: the small label before the best match on the line over the keyboard, saying it is a song (a track).",
+    "room": {
+      "font": "Small",
+      "px": 56,
+      "const": "uitext::kSearchKindW"
+    }
   },
   "library.segment_artists": "Artists",
   "@library.segment_artists": {
@@ -6130,6 +6193,88 @@
     "room": {
       "font": "Body",
       "px": 242
+    }
+  },
+  "settings.search_keys": "Search keys",
+  "@settings.search_keys": {
+    "context": "Output row (after Language): the keys the Library's search is typed with. Its value in a pill (a tap takes the next: Letters, Phone, Smart, QWERTY), what those keys are on the line under it.",
+    "room": {
+      "font": "Body",
+      "px": 174,
+      "const": "uitext::kSettingValueSubW"
+    }
+  },
+  "settings.search_keys_letters": "Letters",
+  "@settings.search_keys_letters": {
+    "context": "Search keys' value (a tap takes the next): the letter grid, every letter A to Z on a key of its own, in the places the Jump to grid has them.",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 74
+    }
+  },
+  "settings.search_keys_phone": "Phone",
+  "@settings.search_keys_phone": {
+    "context": "Search keys' value (a tap takes the next): a phone's keypad, the keys 2 to 9 with three or four letters each (2 ABC ... 9 WXYZ), tapped once whichever of its letters is meant.",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 74
+    }
+  },
+  "settings.search_keys_smart": "Smart",
+  "@settings.search_keys_smart": {
+    "context": "Search keys' value (a tap takes the next): only the keys that would still find something are shown (the letters, then the space and delete once something is typed), as large as their number allows, the best matches above them.",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 74
+    }
+  },
+  "settings.search_keys_qwerty": "QWERTY",
+  "@settings.search_keys_qwerty": {
+    "context": "Search keys' value (a tap takes the next): a computer keyboard's letters in QWERTY's rows; a finger touches the keys, slides to the letter (shown large above it) and lifts to type it. The keys are QWERTY's in every language: keep the name unless the language writes it otherwise.",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 74
+    },
+    "translate": "maybe"
+  },
+  "settings.search_keys_letters_sub": "A key for every letter",
+  "@settings.search_keys_letters_sub": {
+    "context": "Search keys' line when set to Letters: each letter, A to Z, has a key of its own.",
+    "room": {
+      "font": "Small",
+      "px": 174,
+      "const": "uitext::kSettingValueSubW"
+    }
+  },
+  "settings.search_keys_phone_sub": "A key for 3 or 4 letters",
+  "@settings.search_keys_phone_sub": {
+    "context": "Search keys' line when set to Phone: each key holds three or four letters, as on a phone's keypad.",
+    "room": {
+      "font": "Small",
+      "px": 174,
+      "const": "uitext::kSettingValueSubW"
+    }
+  },
+  "settings.search_keys_smart_sub": "Only letters with results",
+  "@settings.search_keys_smart_sub": {
+    "context": "Search keys' line when set to Smart: the keys are only those that would still find an artist, an album or a song (the letters, then the space and delete once something is typed).",
+    "room": {
+      "font": "Small",
+      "px": 174,
+      "const": "uitext::kSettingValueSubW"
+    }
+  },
+  "settings.search_keys_qwerty_sub": "Touch, slide to a letter, lift",
+  "@settings.search_keys_qwerty_sub": {
+    "context": "Search keys' line when set to QWERTY: how a letter is typed: a finger touches the keyboard, slides to the letter and lifts.",
+    "room": {
+      "font": "Small",
+      "px": 174,
+      "const": "uitext::kSettingValueSubW"
     }
   },
   "language.title": "Language",

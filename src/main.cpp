@@ -16,6 +16,7 @@
 
 #include <Arduino.h>
 #include <M5Unified.h>
+#include <Preferences.h>
 #include <esp_attr.h>
 #include <esp_chip_info.h>
 #include <esp_heap_caps.h>
@@ -37,6 +38,7 @@
 #include "IdlePolicy.h"
 #include "InputEvent.h"
 #include "LibraryText.h"
+#include "NvsLayout.h"
 #include "OrderlyEnd.h"
 #include "OutputModel.h"
 #include "PlayGate.h"
@@ -47,6 +49,7 @@
 #include "RateConverter.h"
 #include "RestartWait.h"
 #include "RingCutStress.h"
+#include "SearchBoards.h"
 #include "SleepTimer.h"
 #include "ToneTrack.h"
 #include "TrackCatalog.h"
@@ -395,6 +398,31 @@ bool mainparts::uiHeld = false;
 // The UI draws again once no other screen has the display.
 void mainparts::uiResume() {
   if (userInterface && !uiHeld && !screenTaken()) userInterface->resume();
+}
+
+// The search keys saved (Output > Search keys: "ui"/"search_keys", schema
+// 7), once the UI is up: none saved, or keys this firmware doesn't know (a
+// later one's), is Letters.
+static void loadSearchKeys() {
+  bool have = false;
+  uint8_t stored = 0;
+  Preferences p;
+  // (Read-write: a read-only open of a namespace never written logs an error.)
+  if (p.begin(nvslayout::kUiNamespace, false)) {
+    have = p.isKey(nvslayout::kSearchKeysKey);
+    if (have) stored = p.getUChar(nvslayout::kSearchKeysKey, 0);
+    p.end();
+  }
+  const uint8_t keys = nvslayout::searchKeysFrom(have, stored);
+  if (!have) {
+    Serial.printf("[ui] search keys: %s (none saved)\n", searchboards::name(keys));
+  } else if (keys != stored) {
+    Serial.printf("[ui] search keys: %s (the saved %u is a later firmware's)\n", searchboards::name(keys),
+                  static_cast<unsigned>(stored));
+  } else {
+    Serial.printf("[ui] search keys: %s\n", searchboards::name(keys));
+  }
+  userInterface->setSearchKeys(keys, false);
 }
 
 // Console d: the Dance tab, and back to where you were.
@@ -1057,6 +1085,11 @@ struct MainUiHost : ui::UiHost {
   void setIdleOff(int choice) override { idlePower.setChoice(choice); }
   bool setCpuSpeed(uint16_t mhz) override;
   void setBtPower(int choice) override { powerSettings.setBt(choice, audio.bluetooth()); }
+  // Output > Search keys (Ui::setSearchKeys() applied it): written once the
+  // taps rest; read back at the next boot (loadSearchKeys()).
+  void saveSearchKeys(int board) override {
+    nvslater::putU8(nvslayout::kUiNamespace, nvslayout::kSearchKeysKey, static_cast<uint8_t>(board));
+  }
   bool touchLandedUnattended() const override { return screen.landedUnattended(); }
   void idleKeepOn() override {
     idleInput = true;
@@ -3499,6 +3532,7 @@ void setup() {
   }
   Serial.printf("[ui] internal RAM %lu B free before the UI, %lu B after\n", (unsigned long)freeBeforeUi,
                 (unsigned long)diag::heap().internalFree);
+  if (userInterface) loadSearchKeys();
   if (!userInterface && cardTasks) cardTasks->armWalk(millis());  // no UI to wait for
   // The rescue hold's line on the start-up screen, now that there is a UI
   // to wait for (the fonts are BootScreen::begin()'s). A hold counts from
@@ -3524,7 +3558,8 @@ void setup() {
                  "set it, uiMa0 clear it, uiMe the editor), uiS the listening stats' pages (no wake), uiSh their "
                  "hub, uiS<shelf>[w] a shelf (0-4; Most played's window w 0-2), uiSw Last 7 days, uiSx<n> a "
                  "made-up stats view, look only: 1-9, uiSx0 the card's own), uiQ the Library's search (no wake; "
-                 "uiQk<keys> its keys as taps, a-z _ <, uiQr its results, uiQ- clear, uiQb<query> a bench); "
+                 "uiQk<keys> its keys as taps, a-z _ < (the phone's 2-9 too), uiQr its results, uiQ- clear, "
+                 "uiQb<query> a bench, uiQm<0-3> the search keys (uiQm: which)); "
                  "UI spike (with Enter): u input lab (u0-u3, us summary), w scroll lab (w0 interactive, w1-w3 stress, wm0/wm1 redraw/hw scroll, wp refill pacing), "
                  "g library index (g0 SD card, g<n> synthetic) and its tags (gs the scan's status, gt</music/...> a "
                  "file's tags, gr rescan tags, gc the sector cache, gl the card's bench, gm the mood words, gm<hex> a filter's "

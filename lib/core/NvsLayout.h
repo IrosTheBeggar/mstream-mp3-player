@@ -56,7 +56,13 @@
 // those keys and no "moods". It takes the step from 5 to 6 as a 0.13.0
 // unit does, and every key reads as it was written: its epoch, seq and
 // boot count and its phase are kept (the phase standing for "set", which
-// those builds didn't write), its mood filter is none. A unit that
+// those builds didn't write), its mood filter is none. Schema 7 is
+// schema 6's keys and "ui"/"search_keys", the keys the Library's search
+// types with (a u8, searchboards::Board's value: Output > Search keys);
+// its migrate(6, 7) step does nothing (an absent key reads as Letters,
+// the letter grid, the search's keys before the setting), and older
+// firmware leaves a schema-7 NVS as it is (it never reads the key: 0.15.0
+// has no search, and every other key reads as it wrote it). A unit that
 // ran the Opus work before it joined the queue modes (schema 1 with a
 // kind-3 resume blob, no repeat key) takes the same steps and keeps its
 // resume point: a blob's kinds are its own version's business
@@ -74,7 +80,7 @@ namespace nvslayout {
 
 inline constexpr const char* kMetaNamespace = "meta";
 inline constexpr const char* kSchemaKey = "schema";
-inline constexpr uint16_t kCurrent = 6;
+inline constexpr uint16_t kCurrent = 7;
 
 // What the boot does about the stored number.
 struct SchemaStep {
@@ -156,6 +162,18 @@ bool langPickerDue(bool haveLang, bool coachSeen);
 // schema before 3, when there is none (`haveLang`: a schema-3 firmware
 // was there before, and a downgrade left its choice).
 bool migrateWritesLang(uint16_t from, bool haveLang);
+
+// ---- the search keys ("ui"/"search_keys", schema 7) ----
+// A u8: the keys the Library's search types with, 0 Letters, 1 Phone, 2
+// Smart, 3 QWERTY (searchboards::Board's values), queued on a change
+// (Output > Search keys) and written once the taps rest (app/NvsLater);
+// read once at boot (main.cpp).
+inline constexpr const char* kSearchKeysKey = "search_keys";
+inline constexpr uint8_t kSearchBoards = 4;
+// The keys to use: `stored` if the key is there (`have`) and known; absent
+// or another value (a later firmware's keys, after a downgrade): 0
+// (Letters, the default).
+uint8_t searchKeysFrom(bool have, uint8_t stored);
 
 // ---- Auto DJ ("autodj", schema 4; "moods" schema 5) ----
 // Four u8s and a u16, all five queued whenever one changes and written

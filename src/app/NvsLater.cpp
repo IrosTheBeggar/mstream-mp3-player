@@ -22,7 +22,10 @@ struct Entry {
   uint8_t width = 1;  // bytes: 1 (putUChar) or 2 (putUShort)
 };
 
-constexpr int kMax = 12;  // more than the settings rows there are
+// As many as the keys queued (12: the screen's 3, idle_after, bt_tx,
+// repeat, Auto DJ's 5, ui/search_keys). A 13th key would flush the queue
+// early when every one is pending; more room is .bss (12 B an entry).
+constexpr int kMax = 12;
 Entry queue_[kMax];
 int n_ = 0;
 SaveLater later_;
@@ -36,7 +39,7 @@ void put(const char* ns, const char* key, uint16_t value, uint8_t width) {
       return;
     }
   }
-  if (n_ == kMax) flushNow();  // (never, with the keys there are)
+  if (n_ == kMax) flushNow();  // (never, with the keys there are: kMax is their count)
   queue_[n_].ns = ns;
   queue_[n_].key = key;
   queue_[n_].value = value;

@@ -36,7 +36,9 @@ bool langWritten = false;  // migrate()'s step to 3 wrote "ui"/"lang" "en"
 // draw one (app/PlayHistory), and the "clock" namespace, where no phase is
 // none until a @time (app/BoardClock). A unit that ran PR #27's builds
 // before it took schema 6 has "plays" and "clock" under the number 5
-// (nvslayout's comment): the same step, its keys read as they are.
+// (nvslayout's comment): the same step, its keys read as they are. The
+// step from 6 to 7 is nothing too: schema 7 only adds "ui"/"search_keys",
+// where no key is Letters (the letter grid: main.cpp's boot read).
 // False: a step failed; the number then stays where it was, so the next
 // boot tries again.
 bool migrate(uint16_t from, uint16_t to) {

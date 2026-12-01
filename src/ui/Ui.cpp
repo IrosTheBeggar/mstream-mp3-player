@@ -13,6 +13,7 @@
 
 #include "NvsLayout.h"
 #include "RateConverter.h"
+#include "SearchBoards.h"
 #include "SleepTimer.h"
 #include "TagText.h"
 #include "TextFit.h"
@@ -62,8 +63,11 @@ using uistr::S;
 // pointer to its block, which is PSRAM's, carved at the way in), the
 // page's clock, the keys' live bits as drawn and the work's time (12 B),
 // the finger, the keys waiting, their count and whether the work is the
-// precompute (7 B), 1 B of padding). A byte that isn't accounted for fails
-// here: it goes to the owner with the figure, not into the carve.
+// precompute (7 B), 1 B of padding). The search keys (Output > Search
+// keys) took that byte for their board, and one of OutputPage's padding
+// bytes (before drawnScreen_) for the board its row drew: no growth. A
+// byte that isn't accounted for fails here: it goes to the owner with the
+// figure, not into the carve.
 static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
@@ -251,8 +255,8 @@ void Ui::chooseLanguage(uistr::Lang l) {
   // English, nor for a language with no catalogue yet.
   const bool note = uistr::lang() != uistr::Lang::En && uistr::translated(S::language_machine_note);
   if (!started_ || suspended_) {
-    dropSearchForLanguage();  // (not shown: the stack alone)
-    return;                   // (resume() draws it all)
+    dropSearch("the language changed");  // (not shown: the stack alone)
+    return;                               // (resume() draws it all)
   }
   if (!first) {
     languageChanged();
@@ -269,7 +273,7 @@ void Ui::chooseLanguage(uistr::Lang l) {
   hud_.hide();
   if (page_) page_->leave();
   page_ = nullptr;
-  dropSearchForLanguage();  // (uiP's picker over a search: the stack alone, shown below)
+  dropSearch("the language changed");  // (uiP's picker over a search: the stack alone, shown below)
   nav_.popToRoot(NavModel::Tab::Output);
   nav_.select(NavModel::Tab::NowPlaying);
   tabBar_.invalidate();  // its labels in the language picked
@@ -284,7 +288,7 @@ void Ui::chooseLanguage(uistr::Lang l) {
 // again; then the tab bar, and the tips over the page if they are up.
 void Ui::languageChanged() {
   if (!started_ || suspended_) {
-    dropSearchForLanguage();  // (not shown: the stack alone)
+    dropSearch("the language changed");  // (not shown: the stack alone)
     return;
   }
   closeModal(true);
@@ -296,19 +300,20 @@ void Ui::languageChanged() {
   tabBar_.invalidate();
   if (page_) page_->leave();
   page_ = nullptr;
-  dropSearchForLanguage();  // (page_ left: the stack alone, the page shown below)
+  dropSearch("the language changed");  // (page_ left: the stack alone, the page shown below)
   showTop();
   if (coach_.up()) coach_.draw();
 }
 
 // The search's masks were made with the old language's words (a
-// compilation's artist line is the UI's "Various Artists"): its block goes,
-// and its pages with it, the Library tab at its root (the stack alone: the
-// caller has left page_ and draws). Every way a language changes comes
-// here (chooseLanguage()'s two, the console's uiL-).
-void Ui::dropSearchForLanguage() {
+// compilation's artist line is the UI's "Various Artists"), and its keys
+// are the board it was opened with: its block goes, and its pages with it,
+// the Library tab at its root (the stack alone: the caller has left page_
+// and draws). Every way a language changes comes here (chooseLanguage()'s
+// two, the console's uiL-), and setSearchKeys().
+void Ui::dropSearch(const char* why) {
   if (!searchPage_.engine().isOpen()) return;
-  Serial.println("[ui] search: the language changed: closed, the Library tab at its root");
+  Serial.printf("[ui] search: %s: closed, the Library tab at its root\n", why);
   searchPage_.close();
   setLibraryRoot();
 }
@@ -933,7 +938,7 @@ bool Ui::openSearch() {
   return true;
 }
 
-void Ui::openSearchResults() {
+void Ui::openSearchResults(int32_t open) {
   librarysearch::Search& s = searchPage_.engine();
   if (!s.isOpen() || !s.length()) return;
   const uint32_t t0 = micros();
@@ -948,12 +953,15 @@ void Ui::openSearchResults() {
   const uint32_t t1 = micros();
   const bool ranked = s.rank();
   const uint32_t t2 = micros();
-  push(ref(PageKind::SearchResults, s.generation()));
+  NavModel::PageRef results = ref(PageKind::SearchResults, s.generation());
+  if (open >= 0 && static_cast<uint32_t>(open) < s.ranked()) results.expanded = open;
+  push(results);
   Serial.printf("[ui] search: the results of \"%s\": %lu found, %lu ranked%s (the work left %lu us, the rank %lu us, "
-                "the page %.1f ms)\n",
+                "the page %.1f ms)%s\n",
                 s.query(), static_cast<unsigned long>(s.count()), static_cast<unsigned long>(s.ranked()),
                 ranked ? "" : " (NOTHING RANKED)", static_cast<unsigned long>(t1 - t0),
-                static_cast<unsigned long>(t2 - t1), (micros() - t2) / 1000.0f);
+                static_cast<unsigned long>(t2 - t1), (micros() - t2) / 1000.0f,
+                results.expanded >= 0 ? ", a song's bar open" : "");
 }
 
 size_t Ui::giveSearchBack() {
@@ -983,6 +991,32 @@ void Ui::dropSearchPages() {
       return;
     }
   }
+}
+
+uint8_t Ui::searchKeys() const { return searchPage_.board(); }
+
+// (Output > Search keys' tap, saved; the boot's read of the saved one.) The
+// keys page was drawn for the board it opened with, and the engine typed
+// its keys: an open search closes. From the Output tab's row the Library's
+// stack alone goes; over the Library tab (the console), its pages leave
+// first, what is over them with them, and its root is drawn.
+void Ui::setSearchKeys(uint8_t board, bool save) {
+  const uint8_t b = searchboards::clamp(board);
+  if (b == searchPage_.board()) return;
+  searchPage_.setBoard(b);
+  if (save) {
+    Serial.printf("[ui] search keys: %s\n", searchboards::name(b));
+    host_.saveSearchKeys(b);
+  }
+  if (!searchPage_.engine().isOpen()) return;
+  const bool shown = started_ && !suspended_ && nav_.tab() == NavModel::Tab::Library;
+  if (shown) {
+    closeModal(true);
+    if (page_) page_->leave();  // before its entries are replaced
+    page_ = nullptr;
+  }
+  dropSearch("the search keys changed");
+  if (shown) showTop();  // (under a glance, showTop() draws it again too)
 }
 
 // (A results page left without its keys under it, the oldest page a full

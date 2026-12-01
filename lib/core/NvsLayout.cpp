@@ -66,6 +66,8 @@ bool langPickerDue(bool haveLang, bool coachSeen) { return !haveLang && !coachSe
 
 bool migrateWritesLang(uint16_t from, bool haveLang) { return from < 3 && !haveLang; }
 
+uint8_t searchKeysFrom(bool have, uint8_t stored) { return have && stored < kSearchBoards ? stored : 0; }
+
 bool autoDjFloorValid(uint8_t pct) {
   return pct >= kAutoDjFloorMin && pct <= kAutoDjFloorMax && (pct - kAutoDjFloorMin) % kAutoDjFloorStep == 0;
 }

@@ -41,7 +41,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  WaveShape  WaveBar  WaveState (the waveform)                 |
               |  MoodFilter (the mood tail, the word, the filter's rules)     |
               |  FilterGrid  FilteredAlbums (the filters' editor, Albums)     |
-              |  LibrarySearch  SearchLayout (the Library's search)           |
+              |  LibrarySearch  SearchLayout  SearchBoards (the search)       |
               |  PlayLog (the play log: slot, files, tracker, outbox, gate)   |
               |  StatsFold  StatsFile  StatsGlue (the listening stats)        |
               |  StatsRank  StatsMap  PathHashWalk (their lists, their map)   |
@@ -69,7 +69,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         Fonts (VLW DejaVu + CJK store), Icons, Gfx, Thumbs,   |
               |         EmptyState, FilterSheet (the mood filters' editor)    |
               |         StatsPage (the Library tab's listening stats pages)   |
-              |         SearchPage (the Library's search: the letter grid)    |
+              |         SearchPage (the Library's search: its four keys)      |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
@@ -2170,9 +2170,21 @@ NVS with those keys and no `moods`. It takes the step from 5 to 6 as a
 0.13.0 unit does, and every key reads as it was written (its epoch, seq,
 boot count and phase kept, the phase standing for `set`, which those
 builds didn't write; no mood filter: `test_nvs_layout`'s matrix has
-it). The Bluetooth EQ, not merged yet, takes schema 6 too: whichever
-lands second takes 7, or, shipped in one release, they share 6 (as
-`touch_off`, `plays` and `clock` do).
+it). Schema 7 is schema 6's keys and `ui`/`search_keys`, **Search keys**
+(a u8, `searchboards::Board`'s number: 0 Letters, 1 Phone, 2 Smart, 3
+QWERTY), queued and written once the taps rest, read once at boot
+(main.cpp's `loadSearchKeys()`): no key (every unit before it), or a
+value this firmware doesn't know, reads as Letters
+(`nvslayout::searchKeysFrom()`), the letter grid the search had before
+the setting. Its `migrate(6, 7)` step does nothing; 0.15.0 leaves a
+schema-7 NVS as it is and never reads the key (it has no search), and
+back here the keys are as they were. The Bluetooth EQ and the listening
+stats' S6 (`clock`/`tz`, the time zone, an i16:
+[LISTENING-STATS.md](LISTENING-STATS.md) 5.10), neither merged yet, each
+need a number past 6 too. The search keys took 7, so each of the two
+takes the next number when it lands (8, then 9), unless it ships in one
+release with the search keys (it shares 7) or with the other (the two
+share one), as `touch_off`, `plays` and `clock` share 6.
 The rules:
 
 - **Never reuse a key name** (or a namespace) for anything else, even after
@@ -2201,7 +2213,8 @@ The rules:
   `app/NvsLater`; when, `lib/core/SaveLater`, host-tested in
   test_save_later). The screen's off-after, brightness and Touch when
   off, the idle
-  power-off, the Bluetooth power, the repeat mode and Auto DJ's keys are
+  power-off, the Bluetooth power, the repeat mode, Auto DJ's keys and the
+  search keys are
   queued (the value applies at once) and written 1.5 s after the last
   change, 6 s after the first at most, each namespace opened once, with
   one `[nvs] saved ...` line; a key queued again is written once, with its
@@ -2216,16 +2229,18 @@ The rules:
   position and resume point and the Bluetooth stack's keys are written as
   before.
 
-The keys of schema 6, by namespace: `meta` (schema); `input` (cal,
+The keys of schema 7, by namespace: `meta` (schema); `input` (cal,
 cal_ask, haptics, railtick); `player` (bt_name, bt_forgot, bt_fresh);
 ESP32-A2DP's `connected_bda` (last_bda: the remembered headphones); `power` (cpu_mhz,
 bt_tx, boot_cpu, idle_after, off_idle); `screen` (off_after, bright, and
 schema 6's touch_off); `ui`
-(coach, and schema 3's lang); `queue` (gen, pos, resume, and schema 2's
+(coach, schema 3's lang, and schema 7's search_keys); `queue` (gen, pos,
+resume, and schema 2's
 repeat); `autodj` (schema 4's on, mode, floor, match, and schema 5's
 moods); `plays` (schema 6's epoch, seq, boots); `clock` (schema 6's
-phase, an i32, and set, a u8). Schema 5's are the same without `touch_off`, `plays` and
-`clock` (a unit that ran PR #27's builds has the last two all the same,
+phase, an i32, and set, a u8). Schema 6's are the same without
+`search_keys`, schema 5's without `touch_off`, `plays` and
+`clock` too (a unit that ran PR #27's builds has the last two all the same,
 but for `clock`/`set`),
 schema 4's without `moods` too, schema 3's without
 `autodj`, schema 2's without `ui`/`lang` too, schema 1's without
@@ -4015,7 +4030,8 @@ Queue, Dance and Output (with its Pair and About pages).
   (`SearchResults`; "The Library's search", below). A found album's row,
   but the one that plays, is `LibraryPage`'s own copy of that inline piece,
   its name and line through `drawFound()` (`drawLibraryRow()`): a change
-  to the piece's look goes in the copy too.
+  to the piece's look goes in the copy too, and in the keys page's
+  previews (`drawPreviewRow()`: "The search keys", below).
   **`ui::Ui`'s size is the owner's call, byte for byte** (a `static_assert`,
   `src/ui/Ui.cpp`): 9,416 B until then (S3b's "Byte-exact", 2026-11-22: its
   new bytes in padding holes), and for the untangling one TLSF block up
@@ -4064,6 +4080,11 @@ Queue, Dance and Output (with its Pair and About pages).
   keys waiting and their count, whether the work is the fold, and 1 B of
   padding); IRAM, `.data` and `.bss` main's to the byte again, the image
   21,680 B larger (against main 8324f5d, 2026-11-30); not yet on a device.
+  The search keys (Output > Search keys) stayed in it: their board took
+  that byte of padding, and OutputPage's row's drawn board one of its own
+  (before `drawnScreen_`), so ui::Ui is still 9,608 B; IRAM, `.data` and
+  `.bss` main's again, the image 12,816 B larger than PR #82's (4,761,344 B
+  on `core2`, 2026-11-30); not yet on a device.
   **The console's commands have files of their own** (2026-11-29, the
   round's housekeeping; they are in every build still, the release's
   checks drive the device through them). The UI's (`ui...`:
@@ -4201,7 +4222,10 @@ Queue, Dance and Output (with its Pair and About pages).
   title) or cuts the name and keeps the rest (the hold sheet's title).
 - **The language**: the mobile app's ten (English, Deutsch, Español,
   Français, Italiano, 日本語, Polski, Português, Русский, 中文), each
-  named in itself; one whose catalogue isn't in `i18n/` yet draws English.
+  named in itself; one whose catalogue isn't in `i18n/` yet draws English,
+  and one whose catalogue lacks a text draws that text in English
+  (`uistr::tr()`; the Library's search's 20 in all nine, for now:
+  [I18N.md](I18N.md#still-to-do-in-phase-3)).
   Saved in NVS `ui`/`lang` (schema 3) and read at boot before any text is
   drawn (`app/UiLang`). **Output > Language** lists them (full-width rows
   hit by y); a tap uses one at once: saved, and everything drawn again in
@@ -5547,7 +5571,9 @@ Queue, Dance and Output (with its Pair and About pages).
   The lists are the visit's snapshot, asked as the pages come up and
   released as they go (Library and queue's Listening stats bullet).
 - **The Library's search** (the search canvas's letter grid, the owner's
-  pick of its five keyboards, 2026-11-27; built and host-tested, not yet
+  pick of its five keyboards, 2026-11-27, then on 2026-11-29 three more of
+  them, the setting Output > Search keys choosing: below; built and
+  host-tested, not yet
   on a device): two ways in, a magnifier at the left of the root's
   header (the segments narrowed beside it: Artists 100 px, Albums 99,
   Folders 73, measured in the ten languages first: Folders' 69 px of room
@@ -5559,63 +5585,161 @@ Queue, Dance and Output (with its Pair and About pages).
   the query in Bold, its end after "…" when long, the caret; "Search"
   dim while empty) and, with a query, the count pill (the last finished
   work's count, grouped, with a chevron: its tap the results); under them
+  the board's keys (the letters':
   A-Z, the space and delete at the jump grid's 7 x 4 places, drawn by its
-  painter (`ui::paintKey()`). A key that would leave nothing found is
-  faint and does nothing (no press, no tick), so a search never ends
+  painter, `ui::paintKey()`; the others: below). A key that would leave
+  nothing found is
+  faint and does nothing (no press, no tick; on Smart it is left out, on
+  QWERTY a finger on it shows, below), so a search never ends
   empty; a hold on delete clears the query. `lib/core/SearchLayout` holds
   the numbers and the hits (test_ui_library): on a calibrated panel the
   keys' and the root header's splits are the gaps' middles (every pixel
   of a key its own); with no correction saved they move right by
   `filtergrid::skew()`, for a panel that reads right as the lab's did. The
   engine is `lib/core/LibrarySearch` (test_library_search, against a
-  brute-force oracle over nine libraries): an item is found when every
-  typed word starts one of its words (an artist's name; an album's name
-  and its artist line; a song's title, its artist and its album's name)
-  and at least one starts a word of its own name, folded as the sort
-  folds (`textfold`'s Full replacements: "pene" finds Pénélope, an
-  apostrophe joins). The results are artists, then albums, then songs,
-  each led by the names whose first word, or the word after a leading
-  article, starts with the first typed word ("the" and "l" both lead
-  with The Lantern Choir), in their lists' own orders, 500 at most and then
-  "N more: add a letter to narrow them". They are `LibraryPage`'s
-  `SearchResults` (its id the engine's generation: a page of another
-  query shows nothing), the Library's own rows: an album's "Artist ·
-  2001", a song's note and "Artist · Album"; in a title the first of its
-  words a typed word starts is in the accent, as far as the longest typed
-  word that starts it goes (one part a row, the line under it dim: "lan
-  cho" lights the Lan of The Lantern Choir); an artist or an album opens,
-  a song's bar plays its album from it (Play next and + Queue: the song),
-  a hold gives its sheet; no top bar, crumb or rail. Memory: one PSRAM block
-  (two u32 masks an item, four bitmaps, the ranked rows and the state:
-  188,656 B at 21,889 items) carved at the way in and given back once no
-  Search or results page is left in the Library tab (`Ui::searchEdge()`, in
-  `showTop()`); at a rebuild, the update's fence, its memory check when the
-  new track table's block would not fit otherwise ("The loop's pass", the
-  give-back), a synthetic library and any language picked (a compilation's
-  "Various Artists" is the UI's words), its pages go too and the Library tab
-  starts at its root (its segment kept). The work is
-  resumable: the way in folds every name once (the masks: the first
-  letters of each item's words, its leads; the letters show live
-  meanwhile, a tap waiting for it), so a first letter answers from the
-  masks alone, a longer query reads only the names its masks and the last
-  relaxed set let through, and erasing the last space typed costs
-  nothing. `update()` runs it about 8 ms a pass in steps of 32 items;
-  keys tapped meanwhile wait (4 at most) and are checked against the keys
-  live at its end, when the keys whose look changed and the pill are
-  drawn (the field at once). While it works, or keys wait for it, the page
-  animates (`SearchPage::animating()`: the loop keeps its frame cadence),
-  and the loop takes that for a list moving (`Ui::listMoving()`, a page
-  with no list counting by its `animating()` too). The card worker starts
-  nothing but the library update's build and drops any other step under
-  way to 0 (a slice of the walk or the scan ends after its unit). The
-  walk, the scan and a compaction then wait the input's 500 ms of quiet.
-  The loop's own card writes (a play's slot, the stats' saves, the queue's
-  file, the Opus cache), Auto DJ's join and the listening stats' walk wait
-  for the work's end. MEASURED-HOST at 20,000 songs (Apple clang,
-  the native build's test_measured_host_20k_user_shape): the fold 4.5 ms
-  in album order and 8.7-9.2 ms interleaved, a first letter 0.1-0.25 ms, a
-  second 0.6-4.4 ms (the slowest the "h" of "th", interleaved); the
-  device's figures are `uiQb`'s to take.
+  brute-force oracle over nine libraries): an item is found when every typed
+  word starts one of its words (an artist's name; an album's name and its
+  artist line; a song's title, its artist and its album's name) and at least
+  one starts a word of its own name, folded as the sort folds (`textfold`'s
+  Full replacements: "pene" finds Pénélope, an apostrophe joins). The
+  results are artists, then albums, then songs, each led by the names whose
+  first word, or the word after a leading article, starts with the first
+  typed word ("the" and "l" both lead with The Lantern Choir), in their
+  lists' own orders, 500 at most and then "N more: add a letter to narrow
+  them". They are `LibraryPage`'s `SearchResults` (its id the engine's
+  generation: a page of another query shows nothing), the Library's own
+  rows: an album's "Artist · 2001", a song's note and "Artist · Album"; in a
+  title the first of its words a typed word starts is in the accent, as far
+  as the longest typed word that starts it goes (one part a row, the line
+  under it dim: "lan cho" lights the Lan of The Lantern Choir); an artist or
+  an album opens, a song's bar plays its album from it (Play next and +
+  Queue: the song), a hold gives its sheet; no top bar, crumb or rail.
+  Memory: one PSRAM block (two u32 masks an item, four bitmaps, the ranked
+  rows and the state: 188,656 B at 21,889 items) carved at the way in and
+  given back once no Search or results page is left in the Library tab
+  (`Ui::searchEdge()`, in `showTop()`); at a rebuild, the update's fence,
+  its memory check when the new track table's block would not fit otherwise
+  ("The loop's pass", the give-back), a synthetic library, any language
+  picked (a compilation's "Various Artists" is the UI's words) and other
+  search keys picked (below), its pages go too and the Library tab starts at
+  its root (its segment kept). The work is resumable: the way in folds every
+  name once (the masks: the first letters of each item's words, its leads;
+  the letters show live meanwhile, a tap waiting for it), so a first letter
+  answers from the masks alone, a longer query reads only the names its
+  masks and the last relaxed set let through, and erasing the last space
+  typed costs nothing. `update()` runs it about 8 ms a pass in steps of 32
+  items; keys tapped meanwhile wait (4 at most) and are checked against the
+  keys live at its end, when the keys whose look changed and the pill are
+  drawn (the field at once; the phone's at the work's end: below). While it
+  works, or keys wait for it, the page animates (`SearchPage::animating()`:
+  the loop keeps its frame cadence), and the loop takes that for a list
+  moving (`Ui::listMoving()`, a page with no list counting by its
+  `animating()` too).
+  The card worker starts nothing but the library update's build and drops
+  any other step under way to 0 (a slice of the walk or the scan ends after
+  its unit). The walk, the scan and a compaction then wait the input's 500
+  ms of quiet. The loop's own card writes (a play's slot, the stats' saves,
+  the queue's file, the Opus cache), Auto DJ's join and the listening stats'
+  walk wait for the work's end. MEASURED-HOST at 20,000 songs (Apple clang,
+  the native build's test_measured_host_20k_user_shape): the fold 4.5 ms in
+  album order and 8.7-9.2 ms interleaved, a first letter 0.1-0.25 ms, a
+  second 0.6-4.4 ms (the slowest the "h" of "th", interleaved); the device's
+  figures are `uiQb`'s to take.
+- **The search keys** (Output > Search keys: `lib/core/SearchBoards`'
+  four, saved as `ui`/`search_keys`, schema 7: "NVS: the rules"; the
+  letter grid the default; the canvas's letter slider left out, too small
+  a target on this screen). The row sits under Language, a keyboard drawn
+  in its icon's place; a tap takes the next board, and a search left open
+  closes (`Ui::setSearchKeys()`, `dropSearch()`: its page was drawn for
+  the board it opened with, and the engine types that board's keys). The
+  board lives in `SearchPage`'s last byte of padding. The page draws the
+  board's band from `SearchLayout`'s sections (test_search_keys: every
+  pixel of every key on a calibrated panel, each key's centre on three
+  uncorrected ones, QWERTY's on two: on the lab's its key or the next,
+  below), the header the same on all four:
+  - **Phone** (`searchlayout::phone`): the best match as a list row
+    (y 72-113; empty, "Tap each letter's key once" over "G L A is 4 5 2"),
+    then 4 x 3 keys, 76 x 38: 2 ABC to 9 WXYZ (the digit Small in the
+    corner, the letters Bold under it), delete, **Clear** (at once: a work
+    under way and the keys waiting go with the query) and the space
+    over two columns. No key for 0 or 1: a name's digits match no key. The
+    engine's phone mode (`Search::setPhone()`, set at every `open()`)
+    takes '2'-'9': a word starts with a typed word when each of its first
+    letters is on the matching key, and a key is live when one of its
+    letters is (`phoneLetters()`). The field shows `spell()`: each typed
+    word as the letters of the first word of the best match it starts
+    ("452" is "gla"), drawn first when the work ends (the field as it
+    was until then; a header drawn again while the work runs shows the
+    digits: at a toast's end, and when the page is drawn whole, entered
+    again after another tab or a dialog over it answered, or at the
+    wake, the work having waited meanwhile); the results' title too.
+  - **Smart** (`searchlayout::smart`): only the live keys, the letters in
+    order and then the space and delete, in the largest cells their
+    count allows (up to 4: one row of 80 x 42; 8: two; 14: 2 x 7 of 44 x
+    42; 21: three rows; else the letter grid's 4 x 7 itself), at the
+    band's bottom; the rows they leave show the first results, as list
+    rows. Its places move with what is live, so the band is drawn whole
+    at each work's end, its keys first (the next tap needs them), then
+    the result rows.
+  - **QWERTY** (`searchlayout::qwerty`): the best match on a line (y 72-94,
+    the canvas's: its kind's word on a chip, then the title as found and its
+    line, all in Small; empty, the hint; a tap opens it, as a result row), a
+    rule, then four 36 px rows (q to p, a to l, z to m and delete, the
+    space). A finger slides from wherever it lands on the key rows, on a key
+    or not: its key is the nearest in its row within 20 px, none further (as
+    left of x 28 on the last two rows: nothing shows there, and a lift types
+    nothing), y 46-95 counting as row 0 once it slides (a slide starts only
+    on the key rows, y 96 on: a Down is the header's above y 72, the line's
+    at y 72-94, nothing on the rule at y 95), and a letter under it shows in
+    a bubble (52 x 56, over the header for row 0) with a tip pointing at it;
+    lifting types it if it is live (a dead one shows on a ROW_SEL plate, its
+    bubble BTN and DIM, and types nothing). The canvas's bubble also said
+    how many lifting would find, and its line showed the best match with
+    that letter: both are left out, the engine knowing only whether a letter
+    finds something (each key crossed would cost a work, and the board's
+    keys must stay the typed query's). The touch is `Input::grab()`'s (a
+    drag past 2 px, never a hold), so the key follows the finger at once;
+    delete, live, keeps its hold. Each move draws again only what the old
+    and the new key and bubble cover (two boxes that share no row, a
+    letter's and the space's, one after the other), in the header's, the
+    line's and the key rows' strips, the strip clipped to those columns (the
+    line's and the key rows' from 4 px left of them, so the next piece of
+    the line's text erases a glyph's ink past its advance as a whole paint
+    does; only the columns pushed); while a work runs the line goes whole
+    (blank: its best match is the work's). With no touch correction saved
+    its right half has little room (o's centre reads as p on the lab's
+    panel, the right 13 px of m as delete): test_search_keys pins it; a
+    saved calibration ends it (on a panel that reads true too: Save, though
+    it says there's no need).
+  A result row (the phone's, the smart keys', QWERTY's line) opens its
+  artist or album as the results' rows do; a song's opens the results
+  with its row's bar open (Play, Play next, + Queue: the previews are the
+  results' first rows, `Ui::openSearchResults(row)`; the list opens at
+  its top, as any first visit, so under the Library's status line, a
+  148 px band, Smart's third row's bar opens 20 px under it). Unlike the
+  results' rows, a result row takes no hold (`Input::noHold()` at the
+  Down): a long press there is a tap. The previews,
+  in LibraryPage.cpp beside the results' `drawFound()`: `drawPreviewRow()`,
+  the results' rows at the band's full width (a results list longer than the
+  band is 312 wide, beside its scroll bar), an album's cover place left the
+  placeholder (no cover looked up while keys are typed) and nothing marked
+  as playing; and `drawPreviewLine()`, QWERTY's line: the title as found,
+  " · " and its line, DIM, after its kind's chip, all in Small from x 8
+  to 312. They are ranked for (`Search::rank(n)`, 1 to 3 rows: a walk of each
+  kind's view up to the last row asked for, a few us on the host when the
+  first rows come early; on the device, ESTIMATED, about 0.1-0.2 ms when an
+  artist leads and up to about 6-12 ms when only songs by late-sorting
+  artists match, not yet measured) at each work's end and at a repaint,
+  while the keys page shows, and only when fewer are ranked: rows ranked for
+  the query are its first rows, a results page's whole rank among them, so
+  the keys page never cuts them. The way in's fold ending with every letter
+  live, as drawn, draws nothing. The phone's work measured on the host
+  (MEASURED-HOST, interleaved at 20,000 songs): a first key 0.12-0.16 ms, a
+  second 0.8-2.5 ms, against the letters' 0.25-1.1 ms on that run's prefixes
+  (2-3 times; the letters' figures above are another run's). A double tap on
+  a song's preview row closes the bar its first tap opened (the second lands
+  on the results' same row); no settle guards it. Not yet on a device: how
+  each feels by hand, QWERTY's slide above all.
 - **The Queue** (spec §6.4, mockups 16-18, with the grafts): opened on the
   playing track (tinted, on top; there again with no row open when the
   queue changed while you were away); the header's summary "4 of 16 · 12
@@ -5687,7 +5811,10 @@ Queue, Dance and Output (with its Pair and About pages).
   chip, "Smoothest lists, dancing" / "Slower lists, saves a little"; a
   restart, asked first) and **Bluetooth power** (Low / Normal /
   High, signal bars), **Touch calibration**, **Language** (a globe, the
-  language in use in its own name; its page lists the ten: above), the
+  language in use in its own name; its page lists the ten: above),
+  **Search keys** (a keyboard, the board's line and its word in the pill:
+  Letters, Phone, Smart, QWERTY; a tap takes the next, and a search left
+  open closes: the Library's search, above), the
   **Library** row (the
   tracks, where their names come from, Rescan tags: METADATA.md 3.3.6),
   **About** (battery,
@@ -6121,19 +6248,25 @@ Queue, Dance and Output (with its Pair and About pages).
   Device info over About), so a session has no need of a finger on a list
   of settings. `uiQ` prints the Library's search (open or not, over which
   index, the query, what it found, the keys live, the last work's items,
-  names and time, its block; no wake); `uiQk<keys>` presses keys as taps
-  do (a-z, `_` the space, `<` delete; each key's work done at once and
+  names and time, its block, the board and, on the phone's keys, what the
+  query spells; no wake); `uiQk<keys>` presses keys as taps do (a-z, `_`
+  the space, `<` delete; on the phone's keys a letter presses its key, and
+  2-9 too; each key's work done at once and
   logged: `[ui] search: "gla" 10 (2 artists, 3 albums, 5 songs) live
   abcz_< in 3.2 ms`), bringing the keys up first (back to them, or
   pushed); `uiQr` the results, `uiQ-` the query cleared; `uiQb<query>`
   times each prefix's last key (5 runs, each erased and typed again; no
   prefix begun once it has held the loop 2 s, counted from the command
   with the way in and a fold still to finish, the prefix under way and the
-  typing back on top) and types the old query back. They are refused under
-  a dialog or a sheet over the keys, and each but `uiQ` first gives back a
+  typing back on top; on the phone's keys a letter is its key's digit) and
+  types the old query back. They are refused under
+  a dialog or a sheet over the keys, and each of `uiQk`, `uiQr`, `uiQ-` and
+  `uiQb` first gives back a
   boost a moving list kept for its next frame (its work runs at once, in
   that pass: below the decoder, not above it).
-  A stats page logs a `[ui] stats` line for each item it stages
+  `uiQm<n>` sets the search keys as the Output row's tap does (saved: 0
+  Letters, 1 Phone, 2 Smart, 3 QWERTY; an open search closes), `uiQm` says
+  which. A stats page logs a `[ui] stats` line for each item it stages
   in place and for each act or tap it refuses, and `[ui] slow pass`'s
   snapshot part counts the stats' news pass. The screenshot (`X`) reads the list band back through the scroll
   offset, as before. For tests without a hand on the device there is a

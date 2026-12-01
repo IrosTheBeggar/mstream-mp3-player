@@ -12,6 +12,8 @@
 #include "MoodFilter.h"
 #include "OutputModel.h"
 #include "PlaybackController.h"
+#include "SearchBoards.h"
+#include "SearchLayout.h"
 #include "SeekBar.h"
 #include "UiText.h"
 #include "WaveBar.h"
@@ -432,19 +434,19 @@ private:
 // move under it). Its tap opens the hub: the stats' pages are StatsPage's,
 // below.
 //
-// The search (SearchPage, the letter grid): the root's header has its
-// button, a magnifier at the plate's left (lib/core/SearchLayout: the
-// segments narrowed beside it, Folders the narrowest, from one set of
-// numbers with their hits and the dot), and the jump grid its last key; a
-// tap opens the keys (Ui::openSearch()). What it found is LibraryPage's
-// SearchResults: its ranked rows (500 at most) as the Library's own Artist,
-// Album and Track rows (an album's "Artist · 2001", a song's note and
-// "Artist · Album", the part of a title the query found in the accent),
-// then a line saying how many more there are. No top bar, no crumb (‹ goes
-// back to the keys), no rail. Taps as anywhere: an artist or an album
-// opens, a song its bar (Play: its album from it; Play next, + Queue: the
-// song), a hold its sheet. The engine's query changed since its push (or
-// its block gone): no rows.
+// The search (SearchPage: its keys, the board Output > Search keys picks):
+// the root's header has its button, a magnifier at the plate's left
+// (lib/core/SearchLayout: the segments narrowed beside it, Folders the
+// narrowest, from one set of numbers with their hits and the dot), and the
+// jump grid its last key; a tap opens the keys (Ui::openSearch()). What it
+// found is LibraryPage's SearchResults: its ranked rows (500 at most) as
+// the Library's own Artist, Album and Track rows (an album's
+// "Artist · 2001", a song's note and "Artist · Album", the part of a title
+// the query found in the accent), then a line saying how many more there
+// are. No top bar, no crumb (‹ goes back to the keys), no rail. Taps as
+// anywhere: an artist or an album opens, a song its bar (Play: its album
+// from it; Play next, + Queue: the song), a hold its sheet. The engine's
+// query changed since its push (or its block gone): no rows.
 //
 // The tab's pages are three objects (Ui::pageFor()): LibraryPage, these
 // lists (the search's results too), StatsPage, and SearchPage, the search's
@@ -665,11 +667,7 @@ private:
   // Nothing to show: the engine closed, its query changed since the push
   // (id_, its generation then), or over another index than `i`.
   bool searchStale(const LibraryIndex* i) const;
-  // ListView::lines() for a result: its title in Body with the part the
-  // query found in the accent (Search::highlight(); the "…" where the room
-  // runs out: in the found part, in the accent), its line under it.
-  __attribute__((noinline)) void drawFound(ListView::Row& r, int x, int right, const char* title, size_t len,
-                                           const char* sub, size_t subLen);
+  // (Its rows' titles: drawFound(), below StatsPage.)
   // A song's Play: its album from it (its place in tracksOfAlbum()), as on
   // the album's page.
   void playFound(uint32_t track);
@@ -965,21 +963,68 @@ private:
   uint8_t days_ = 0;
 };
 
-// ---- the Library's search: the letter grid (the owner's pick of the
-// design canvas's keyboards) ----
+// ---- the search's results as rows: the results page's, and the keys
+// page's previews of them (LibraryPage.cpp) ----
+//
+// A result's title in `font`, the part the query found in the accent
+// (Search::highlight(): the first word a typed word starts; a title too
+// wide is cut once, where the room runs out, its "…" in the accent inside
+// that part), from `x`, centred on `y`, to `right`, on `bg`. Returns the x
+// it ends at. The pieces' widths are measured as suffixes, so no piece is
+// copied anywhere.
+__attribute__((noinline)) int drawFoundTitle(M5Canvas& c, const librarysearch::Search& s, Font font, int x, int y,
+                                             int right, const char* title, size_t len, uint16_t bg);
+// ListView::lines() for a result: that title in Body over its line (Small,
+// DIM).
+__attribute__((noinline)) void drawFound(ListView::Row& r, const librarysearch::Search& s, int x, int right,
+                                         const char* title, size_t len, const char* sub, size_t subLen);
+// The keys page's previews of the engine's ranked rows (SearchPage: the
+// phone's best match and the smart keys' result rows, a list row each;
+// QWERTY's best match on its line): a result as the results page draws it
+// (an artist's disc, an album's cover place, a song's note; its title as
+// found, its line), at the band's full width (a results list longer than the
+// band is 312 wide, beside its scroll bar), the album's place the
+// placeholder (no cover is looked up while keys are typed) and nothing
+// marked as playing. A line (QWERTY's, the canvas's): its kind's word on a
+// chip (search.kind_artist, _album, _song), the title as found, then " · "
+// and its line (DIM), all in Small, from x 8 to 312, centred on `y`.
+// False: nothing drawn (no index browsed, or `it` none of its items).
+bool drawPreviewRow(Ui& ui, ListView::Row& r, librarysearch::Search::Item it);
+bool drawPreviewLine(Ui& ui, M5Canvas& c, int y, uint16_t bg, librarysearch::Search::Item it);
+
+// ---- the Library's search: the keys page (Output > Search keys picks
+// the board: the letter grid, the phone's keys, the smart keys or QWERTY;
+// the design canvas's, but its letter slider) ----
 //
 //   36-71    ‹  [(magnifier) gla|               ]  (10 >)
 //            the field: the query (Bold; its end, after "…", when it is
-//            too long), the caret in the accent after it; empty, the caret
-//            and "Search" dim. With a query, the count pill (the accent,
-//            DARK: the last finished work's count, never a count under way)
-//            ending at x 314, the field ending 4 px before it when it is
-//            wide. ‹ back (x 0-55), the pill from x 240 to the edge.
-//   72-239   the jump grid's keys (lib/core/SearchLayout: 7 x 4, 40 x 37):
-//            A-Z, the space, delete. A key that leaves something found is
-//            live (a BTN plate, the accent under a finger); one that would
-//            leave nothing is faint, no plate, and nothing happens on it
-//            (no press, no tick). A hold on delete clears the query.
+//            too long; on the phone's keys the letters its best match
+//            spells: "452" is "gla"), the caret in the accent after it;
+//            empty, the caret and "Search" dim. With a query, the count
+//            pill (the accent, DARK: the last finished work's count, never
+//            a count under way) ending at x 314, the field ending 4 px
+//            before it when it is wide. ‹ back (x 0-55), the pill from x
+//            240 to the edge.
+//   72-239   the board (lib/core/SearchLayout):
+//            Letters: the jump grid's keys (7 x 4, 40 x 37): A-Z, the
+//              space, delete.
+//            Phone: the best match (a list row; empty, the hint and its
+//              example), then 4 x 3 keys: 2 ABC to 9 WXYZ, delete, Clear,
+//              the space. A key finds what its letters find together.
+//            Smart: only the keys that find something, as large as their
+//              count allows, at the band's bottom; the rows they leave show
+//              the first results (list rows).
+//            QWERTY: the best match on a line (its kind's chip; empty,
+//              the hint), then the keyboard: touch a key, slide to the one
+//              wanted (it shows in a bubble above the finger), lift to type
+//              it.
+//            A key that leaves something found is live (a BTN plate, the
+//            accent under a finger); one that would leave nothing is faint,
+//            no plate, and nothing happens on it (no press, no tick: on
+//            QWERTY the finger shows on it, and lifting there types
+//            nothing). A hold on delete clears the query. A tap on a
+//            result row (QWERTY's line too) opens an artist or an album; a
+//            song's, the results with its bar open.
 // The query and everything it found are the engine's (lib/core
 // LibrarySearch, its block in PSRAM: carved at the way in, given back when
 // no Search page is left in the Library tab's stack, a rebuild, the
@@ -988,8 +1033,10 @@ private:
 // key's work is sliced over the loop's passes (update(): about 8 ms a pass);
 // a key tapped while it runs waits (4 at most, the oldest first) and is
 // applied when it ends, checked against the keys live then. The field is
-// drawn at once; the keys whose look changed and the pill when the work
-// ends, never the whole grid for a key.
+// drawn at once (the phone's when the work ends: the letters it spells
+// are the work's); the keys whose look changed, the result rows and the
+// pill when the work ends, never the whole board for a key (but the smart
+// keys', whose places move with it).
 class SearchPage : public Page {
 public:
   explicit SearchPage(Ui& ui);
@@ -1010,6 +1057,11 @@ public:
   // The engine (the results' rows read it: LibraryPage's SearchResults).
   librarysearch::Search& engine() { return search_; }
   const librarysearch::Search& engine() const { return search_; }
+  // The keys it types with (searchboards' number: Output > Search keys),
+  // kept here for ui::Ui, whose setSearchKeys() clamps it and closes an
+  // open search.
+  uint8_t board() const { return board_; }
+  void setBoard(uint8_t b) { board_ = b; }
   // Opens it over `index` (the precompute begun: update() runs it), the
   // page's own state forgotten (a press, the keys waiting); and lets it go.
   librarysearch::Search::Open open(const LibraryIndex& index);
@@ -1018,9 +1070,16 @@ public:
   // results, the console). `draw`: the keys and the header drawn as they
   // then are (the page shows).
   void finish(bool draw);
-  // Key `key` (0-27) as a tap presses it: applied now, or waiting while
-  // the work runs. False: a dead key (as drawn), refused.
+  // Key `key` as a tap presses it (SearchLayout's ids: a letter, the space
+  // or delete; on the phone's keys a group, '2'-'9', or Clear): applied now,
+  // or waiting while the work runs (Clear at once: it drops the work and
+  // the keys waiting). False: a dead key (as drawn) or none of this
+  // board's, refused.
   bool press(int key);
+  // The key that types letter `c` ('a'-'z') on this board: its own, on the
+  // phone's keys its group's ('g' is '4''s); -1 for any other character
+  // (the console's uiQk).
+  int keyFor(char c) const;
   // To "" (the console's uiQ-; a hold on delete), drawn when it shows.
   void clearQuery(bool draw);
   // The console's (uiQ): the engine's state, the last work.
@@ -1036,13 +1095,53 @@ private:
   // one step at most, a few hundred us on long titles).
   static constexpr uint32_t kStepItems = 32;
   static constexpr uint32_t kSliceUs = 8000;   // a pass's work, about
-  // What a finger is on (down_): a key, the pill, "‹", nothing.
-  static constexpr int8_t kDownNone = -1, kDownPill = 28, kDownBack = 29;
+  // What a finger is on (down_): a key or a result row (SearchLayout's
+  // ids), the pill, "‹", nothing; on QWERTY a slide over no key (off the
+  // keys' reach, or above them: lifted there, nothing is typed).
+  static constexpr int8_t kDownNone = -1, kDownSlide = -2, kDownPill = 28, kDownBack = 29;
+  // A key as the board draws it: its id (-1: an empty smart cell), its box,
+  // its corners' radius.
+  struct Face {
+    int key = -1;
+    searchlayout::Box box;
+    int radius = 0;
+  };
+  searchboards::Board kind() const;  // board_ as a board (clamped)
   bool pillShown() const;
-  // The keys as drawn live (drawGrid()): the engine's, every letter while
+  // Where the count pill starts (kW: none shown).
+  int pillLeft() const;
+  // The keys as drawn live (repaint()): the engine's, every letter while
   // the way in's fold runs.
   uint32_t shownLive() const;
-  // A key applied (typed, erased): the field drawn at once (`draw`).
+  // Whether key `key` leaves something found under live bits `live`: a
+  // letter's, the space's and delete's own bit; a phone key's, any of its
+  // letters'; Clear's, delete's (a query to clear).
+  static bool keyLive(int key, uint32_t live);
+  // The smart keys as drawn (drawnLive_'s: delete there with a query).
+  searchlayout::smart::Layout smartLayout() const;
+  // The board's i-th key (the phone's cells, the smart layout `l`'s,
+  // QWERTY's left to right, row by row; not the letter grid's: drawGrid()'s
+  // own); false past the last. And the face of key `key` (false: not drawn).
+  bool face(int i, const searchlayout::smart::Layout& l, Face* f) const;
+  bool faceOf(int key, const searchlayout::smart::Layout& l, Face* f) const;
+  // The band's region k (top-down, tiling y 72-239: the result rows or the
+  // line, then each row of keys); false past the last.
+  bool region(int k, const searchlayout::smart::Layout& l, int* top, int* h) const;
+  // The result rows the board shows (the phone's best match, QWERTY's line:
+  // 1; the rows the smart keys leave), the engine's rows ranked for them
+  // (after every work and at a repaint, when fewer are ranked: on the
+  // device up to several ms when only late-sorting songs match,
+  // ARCHITECTURE.md), and the row a Down at y is on (QWERTY's line too;
+  // -1: none shown there).
+  uint32_t previewRows(const searchlayout::smart::Layout& l) const;
+  void rankPreviews();
+  int previewAt(int y, const searchlayout::smart::Layout& l) const;
+  // A tap on result row r: an artist or an album opens; a song, the results
+  // with that row's bar open (Ui::openSearchResults(r)).
+  void openRow(int r);
+  // A key applied (typed, erased): the field drawn at once (`draw`; the
+  // phone's when the work ends: the letters it spells are the work's; with
+  // no work, workDone() draws the rest there and then).
   bool apply(int key, bool draw);
   // The oldest key waiting, applied if the work just ended left it live
   // (else dropped, said, and the next one tried). False: none applied.
@@ -1051,17 +1150,46 @@ private:
   // line.
   void step(uint32_t items);
   void logWork();
-  // Everything ended: the keys whose look changed and the header (`draw`).
-  void workDone(bool draw);
-  void drawHeader();
-  // The band: every key (with its margins), or those in `which` (bits).
+  // Everything ended: the keys whose look changed, the result rows and the
+  // header (`draw`; `header` false: the caller drew it, as it now is; the
+  // phone's is drawn first here whatever `header` says).
+  void workDone(bool draw, bool header = true);
+  // The header, its columns [x0, x1) pushed (QWERTY's bubble over a row 0
+  // letter reaches into it).
+  void drawHeader(int x0 = 0, int x1 = kW);
+  // The board's band whole.
+  void drawBand();
+  // The letter grid's band: every key (with its margins), or those in
+  // `which` (bits); one key alone, in place, as one picture (a press or its
+  // end); key `key` into `s` at (x, y) (ui/Overlays' paintKey(): the jump
+  // grid's look): its letter, the space's or delete's icon; live as drawn.
   void drawGrid();
   void drawKeys(uint32_t which);
-  // One key alone, in place, as one picture (a press or its end).
   void drawKey(int key);
-  // Key `key` into `s` at (x, y) (ui/Overlays' paintKey(): the jump grid's
-  // look): its letter, the space's or delete's icon; live as drawn.
   void paintCell(M5Canvas& s, int key, int x, int y) const;
+  // The other boards' (the phone's, the smart keys, QWERTY): rows [top, top
+  // + h) of the band into `s`, row `top` at its 0: every key in them, a
+  // result row, the line or a hint, QWERTY's bubble. Then its pieces: a
+  // key's face; the bubble; the result row, the line or the hint whose
+  // region starts at `top`.
+  void paintRows(M5Canvas& s, int top, int h, const searchlayout::smart::Layout& l);
+  void paintFace(M5Canvas& s, const Face& f, int top) const;
+  void paintBubble(M5Canvas& s, int top) const;
+  void paintPreview(M5Canvas& s, int top);
+  // Region k painted, its columns [x0, x1) pushed; false past the last.
+  bool drawRegion(int k, const searchlayout::smart::Layout& l, int x0, int x1);
+  // One key or result row alone, in place, as one picture (a press or its
+  // end), and the keys whose look changed between live bits `was` and
+  // `live`.
+  void drawFace(int key);
+  void drawChanged(uint32_t was, uint32_t live);
+  // QWERTY: the finger on key `key` now (kDownSlide: on none; kDownNone:
+  // lifted), the key it left and the one it is on drawn again, a letter's
+  // with its bubble, over the rows and columns either covers; and those of
+  // `b` drawn again (the header's, the line's, each key row's).
+  bool sliding() const;
+  void slideTo(int key);
+  void drawSpan(const searchlayout::Box& b);
   void unpress();
 
   librarysearch::Search search_;
@@ -1072,6 +1200,7 @@ private:
   uint8_t queuedN_ = 0;
   uint8_t queued_[kQueueMax] = {};
   bool opening_ = false;     // the work under way is the precompute (open())'s
+  uint8_t board_ = 0;        // the keys, searchboards::Board (the object's tail padding: no growth)
 };
 
 // ---- Queue (spec §6.4, mockups 16-18, with the review's grafts and the
@@ -1297,7 +1426,8 @@ private:
 //   Haptics (on / off), Screen off after (15 s ... Never), Brightness
 //   (Low ... Max), Touch when off (Nothing / Wake / Track), Turn off when
 //   idle (10 min ... Never), Touch calibration >, Language > (the one in
-//   use, in its own name), About >
+//   use, in its own name), Search keys (Letters / Phone / Smart / QWERTY),
+//   About >
 class OutputPage : public OutputTabPage {
 public:
   explicit OutputPage(Ui& ui) : OutputTabPage(ui) {}
@@ -1334,6 +1464,7 @@ private:
     BtPower,
     Calibrate,
     LanguageRow,
+    SearchKeysRow,
     LibraryRow,
     AboutRow,
     kRootRows
@@ -1366,6 +1497,9 @@ private:
   static uint32_t screenSig(const AppState& s);
   // "Language" on the list (a globe drawn here).
   void drawLanguageRow(ListView::Row& r);
+  // "Search keys" (lib/core/SearchBoards' boards, saved), as Touch when
+  // off's row; a tap takes the next (Ui::setSearchKeys()).
+  void drawSearchKeysRow(ListView::Row& r);
   // The card's buttons: how many, and each one's x and width.
   int buttonBoxes(const BtCardView& v, int* x, int* w) const;
   void onCardButton(BtButton b);
@@ -1379,6 +1513,7 @@ private:
   uint32_t drawnBt_ = 0, drawnSpeaker_ = 0;
   bool drawnHaptics_ = false;
   bool drawnCalibrated_ = false;
+  uint8_t drawnSearchKeys_ = 0;  // the board the Search keys row shows (in the padding before drawnScreen_)
   uint32_t drawnScreen_ = 0xFFFFFFFFu;  // the screen, idle and power settings drawn (screenSig())
   uint32_t drawnLibrary_ = 0xFFFFFFFFu;  // the Library row drawn (librarySig())
   uint32_t drawnAutoDj_ = 0xFFFFFFFFu;   // Auto DJ's row drawn (AutoDjPage::autoDjSig())

@@ -496,6 +496,19 @@ constexpr int jumpSubRoom(int titleW) { return kJumpSubRight - (12 + titleW + 8)
 inline constexpr int kSearchPlaceholderW = 174;
 inline constexpr int kSearchTitleW = headerRight(0) - 28;  // 282
 inline constexpr int kSearchMoreW = 312 - 16;              // 296
+// The other keys (Output > Search keys: lib/core/SearchBoards; their
+// geometry SearchLayout's phone, smart and qwerty sections). While
+// nothing is typed, a hint in the band's width less 8 px at each side: the
+// phone's in its result row (search.phone_hint, Body, over its example,
+// search.phone_example, Small), QWERTY's on its line over the keys
+// (search.qwerty_hint, Small). The phone's Clear (search.phone_clear,
+// Bold) centred in its key, 76 px, less 8. (SearchLayout checks both.)
+inline constexpr int kSearchHintW = 320 - 16;  // 304
+inline constexpr int kSearchClearW = 76 - 8;   // 68
+// QWERTY's best match on its line starts with its kind's word (search.
+// kind_artist, _album, _song; Small, on a plate 5 px wider each side): the
+// canvas's chip, at most this wide.
+inline constexpr int kSearchKindW = 56;
 
 // ---- the Library's names (ui/LibraryPage; librarytext, docs/METADATA.md 5.4) ----
 // An album of more than one disc: a divider row before each disc's first
@@ -582,12 +595,13 @@ inline constexpr int kSettingSubW = 204;
 // choices): the value (Body) in a pill at the row's right (8 px from its
 // right end), the title and its line (Small) up to 8 px before the pill.
 // "Turn off when idle" (IdlePolicy's choices, the same row: ENERGY.md item
-// 4). "CPU speed" and "Bluetooth power" (PowerChoices' choices, the same
-// row: ENERGY.md items 6 and 7); the CPU's line while the clock isn't the
-// saved choice yet (the console's Pcb): "240 MHz until a restart". 160's
-// line says what it costs: lists scrolled at about half the frame rate
-// with an MP3 playing (8 against 16 fps), the dancer at ~18 of 24, for ~5
-// mA (ENERGY.md step 6a).
+// 4). "Search keys" (SearchBoards' boards, the same row). "CPU speed" and
+// "Bluetooth power" (PowerChoices' choices, the same row: ENERGY.md items
+// 6 and 7); the CPU's line while the clock isn't the saved choice yet (the
+// console's Pcb): "240 MHz until a restart". 160's line says what it
+// costs: lists scrolled at about half the frame rate with an MP3 playing
+// (8 against 16 fps), the dancer at ~18 of 24, for ~5 mA (ENERGY.md step
+// 6a).
 inline constexpr int kSettingPillW = 78;  // "160 MHz" (69 px) in its pill
 inline constexpr int kSettingPillPad = 4;  // a value has the pill less this (centred), else Small
 inline constexpr int kSettingValueSubW = 312 - 8 - kSettingPillW - 8 - 44;  // from x 44, the row's right 312
