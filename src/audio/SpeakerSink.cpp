@@ -70,6 +70,10 @@ void SpeakerSink::begin(PcmRing& ring, AudioShared& shared) {
   auto cfg = M5.Speaker.config();
   cfg.sample_rate = AudioShared::kRingRate;  // the ring's: every track is converted to it
   cfg.task_pinned_core = APP_CPU_NUM;  // keep it off the Bluetooth core
+  // Above the loop's hold: M5Unified's default (2) is under it, and a list
+  // flung about then left the I2S dry (SpeakerSink.h). M5.Speaker makes its
+  // task anew at each begin() (switchAmp), from this.
+  cfg.task_priority = kMixerPriority;
   M5.Speaker.config(cfg);
   // The I2S DMA holds this much after M5.Speaker has mixed a buffer in.
   dmaUs_ = static_cast<uint32_t>(static_cast<uint64_t>(cfg.dma_buf_len) * cfg.dma_buf_count * 1000000u /
@@ -79,7 +83,7 @@ void SpeakerSink::begin(PcmRing& ring, AudioShared& shared) {
   // The amp's enable is the pump's to raise (switchAmp), after the clock.
   (M5.Speaker.*SpeakerCallbackAccess::setter())(nullptr, onSpeakerEnable);
 
-  xTaskCreatePinnedToCore(taskEntry, "speaker", 3072, this, 3, nullptr, APP_CPU_NUM);
+  xTaskCreatePinnedToCore(taskEntry, "speaker", 3072, this, kPumpPriority, nullptr, APP_CPU_NUM);
 }
 
 void SpeakerSink::setVolume(uint8_t percent) {

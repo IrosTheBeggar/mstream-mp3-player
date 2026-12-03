@@ -36,7 +36,13 @@
 namespace ui {
 
 // The loop task's priority for a frame's last wait and its hold: above the
-// audio decoder (2, on this core too), level with the speaker's pump.
+// audio decoder (2, on this core too), level with the speaker's pump, and
+// under M5.Speaker's own task (4), which feeds the I2S through any hold: 256
+// frames mixed and written each time the I2S has room, every 5.8 ms (by
+// reading M5Unified; what that takes from a hold is NOT MEASURED by itself:
+// a list's frames came no later with it, docs/ARCHITECTURE.md). Nothing of
+// the speaker's path may be under this priority (audio/SpeakerSink.h has
+// why; main.cpp stops the build if one is).
 constexpr UBaseType_t kHoldPriority = 3;
 
 // (The loop task goes there by PanelScan::raise(), below: for a list's

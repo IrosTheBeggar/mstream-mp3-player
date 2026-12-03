@@ -3271,6 +3271,17 @@ static_assert(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL == 4096,
 constexpr size_t kMallocInternalMax = 4095;
 static bool mallocLimitSet = false;  // kMallocInternalMax is malloc's limit (the [heap] line)
 
+// The speaker path's tasks against the priority the loop holds for a list's
+// frames (ui/PanelScan.h), which a moving list keeps from frame to frame
+// while a track plays: a task of that path under it is held off for as long
+// as a finger flings a list about, and M5.Speaker's has only the I2S's 46 ms
+// of DMA to live on (audio/SpeakerSink.h has what that sounded like, and the
+// figures). Neither file sees the other's constant: this one sees both.
+static_assert(SpeakerSink::kMixerPriority > ui::kHoldPriority,
+              "M5.Speaker's task must be above the loop's hold, or a moving list starves the I2S (SpeakerSink.h)");
+static_assert(SpeakerSink::kPumpPriority >= ui::kHoldPriority,
+              "the speaker's pump must not be under the loop's hold: a moving list would hold it off (SpeakerSink.h)");
+
 void setup() {
   haltOnOldChip();  // first: no PSRAM used yet
 #if CONFIG_SPIRAM_USE_MALLOC && !CONFIG_ARDUINO_ISR_IRAM

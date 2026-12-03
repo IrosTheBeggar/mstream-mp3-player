@@ -327,6 +327,12 @@ constexpr int64_t backAt(int64_t showsUs, int32_t opensUs) { return showsUs + op
 // gestures take (1,050 ms: the owner's call, 2026-11-28; never reached in
 // the fourteen), and 150 ms above the governor's first step (900 ms): a
 // list never comes to the governor's fewer frames by this rule.
+// (Reached since 2026-12-03, in three of four bursts of fast flings with a
+// track on the speaker, and the stall as measured: two of a fling's frames
+// 90 to 268 ms apart. Until then M5.Speaker's task ran under the loop's
+// hold and took its buffers late, in the fourteen too, which ran in silent
+// test mode: their ring emptied slower than a speaker that plays everything
+// empties it. docs/ARCHITECTURE.md, "And the guard is reached now".)
 constexpr uint32_t kKeepRingMs = 1050;
 constexpr bool keepAllowed(bool governorNormal, bool audioFlows, uint32_t ringMs) {
   return governorNormal && audioFlows && ringMs >= kKeepRingMs;

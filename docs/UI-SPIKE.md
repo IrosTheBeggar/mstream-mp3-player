@@ -1030,6 +1030,12 @@ while the loop sleeps: in its `delay(5)` per pass, while it waits for the
 frame cap, and in a guaranteed rest after each frame (below). The outputs
 and the speaker tasks keep their priorities.
 
+(2026-12-03: the loop goes to 3 for a list's frames since the frames
+follow the panel's scan, and since 2026-11-27 a list that moves keeps it
+there from one frame to the next. M5.Speaker's task starved as said here,
+through fast flings and not during every frame; it is at 4 now.
+ARCHITECTURE.md, "The speaker's own task was under the rule too".)
+
 At priority 0 the decoder shares core 1 with IDLE1: FreeRTOS time-slices
 equal priorities (`configUSE_TIME_SLICING` 1), and IDLE1 doesn't yield
 (`configIDLE_SHOULD_YIELD` 0) but waits for the next tick. So the decoder

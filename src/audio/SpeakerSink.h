@@ -33,6 +33,28 @@ class SpeakerSink {
 public:
   static constexpr uint8_t kConsumerId = 2;
 
+  // The speaker path's two tasks, on the UI's core, and what neither may be
+  // under: ui::kHoldPriority (3), where the loop is for a list's frame and,
+  // while a track plays, from one frame of a moving list to the next
+  // (lib/core ListFrames.h, "When a list may keep away"). A task under it
+  // runs in the loop's sleeps alone for as long as a finger flings a list
+  // about. The decoder is under it on purpose: the ring in front of it
+  // holds 1.4 s, and the rule watches that ring. M5.Speaker's own task has
+  // 46 ms: it mixes each queued buffer into the I2S's DMA, which plays
+  // silence when it runs dry. At M5Unified's default, 2, it was held off
+  // for up to 113 ms: gaps in the sound with the ring full and no underrun
+  // counted (the owner's ear first; MEASURED 2026-12-01: 28 of 684 buffers
+  // later than the DMA holds in 16.4 s of fast flings, half a second of
+  // silence in all). At 4: none of 984 in 22.7 s, 23.3 ms apart at the most
+  // (MEASURED 2026-12-03; docs/ARCHITECTURE.md, "The speaker's own task was
+  // under the rule too"). It preempts its callers now, the pump with them:
+  // M5Unified's usual order (a sketch plays from the loop, at 1). The pump
+  // is level with the hold, which is enough (none late with it there): it
+  // polls by the tick, and a tick's time slice lets it in. main.cpp checks
+  // both against the hold.
+  static constexpr uint8_t kMixerPriority = 4;  // M5.Speaker's task ("spk_task")
+  static constexpr uint8_t kPumpPriority = 3;   // this class's own ("speaker")
+
   void begin(PcmRing& ring, AudioShared& shared);
   void setVolume(uint8_t percent);
 
