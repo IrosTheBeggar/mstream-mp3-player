@@ -908,6 +908,7 @@ struct MainUiHost : ui::UiHost {
       s.btLost = true;
     }
   }
+  SpeakerPace::Taken takeSpeakerPace() override { return audio.speaker().takePace(SpeakerPace::Window::Motion); }
   void playPause() override { ::playPause(); }
   void play() override {
     if (player.state() == PlayState::Paused || player.state() == PlayState::Stopped) ::playPause();

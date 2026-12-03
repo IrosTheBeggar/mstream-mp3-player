@@ -2173,7 +2173,8 @@ void Ui::trackMotion(uint32_t nowMs) {
   const bool moving = page_ && !modalUp() && page_->animating() && !list_.stagingOnly();
   if (moving && !motion_.on) {
     motion_ = Motion{};
-    list_.takeScanStats();  // (counted from here)
+    list_.takeScanStats();           // (counted from here)
+    (void)host_.takeSpeakerPace();   // (and the speaker's buffers)
     motion_.on = true;
     motion_.list = list_.attached();
     motion_.startMs = nowMs;
@@ -2199,11 +2200,22 @@ void Ui::trackMotion(uint32_t nowMs) {
   char ring[24] = "n/a (not playing)";
   if (motion_.ringMin != UINT32_MAX) snprintf(ring, sizeof(ring), "%lu ms", (unsigned long)motion_.ringMin);
   const float meanMs = motion_.frames ? motion_.sumUs / 1000.0f / motion_.frames : 0.0f;
+  // The speaker's side of it, which no underrun shows: its buffers released
+  // later than the I2S holds, of those timed (none on Bluetooth), and the
+  // longest wait for one after another (SpeakerPace; 23.2 ms is the pace).
+  const SpeakerPace::Taken pace = host_.takeSpeakerPace();
+  char speaker[64];
+  if (pace.timed) {
+    snprintf(speaker, sizeof(speaker), "%lu late of %lu (%.1f ms apart at most)", (unsigned long)pace.late,
+             (unsigned long)pace.timed, pace.maxGapUs / 1000.0f);
+  } else {
+    snprintf(speaker, sizeof(speaker), "%lu late of 0", (unsigned long)pace.late);
+  }
   Serial.printf("[ui] %s: %lu ms, %lu frames (%.1f fps), draw mean %.1f max %.1f ms (%lu over 35), ring min %s, underruns +%lu, "
-                "governor %s\n",
+                "speaker %s, governor %s\n",
                 motion_.list ? "scroll" : "scrub", (unsigned long)ms, (unsigned long)motion_.frames,
                 ms ? motion_.frames * 1000.0f / ms : 0.0f, meanMs, motion_.maxUs / 1000.0f, (unsigned long)motion_.slow, ring,
-                (unsigned long)(state_.underruns - motion_.underruns), ScrollGovernor::name(budget_.level));
+                (unsigned long)(state_.underruns - motion_.underruns), speaker, ScrollGovernor::name(budget_.level));
   if (!motion_.list) return;
   // Its moves against the panel's scan, a fling's cadence, and the rows its
   // frames had to render themselves.

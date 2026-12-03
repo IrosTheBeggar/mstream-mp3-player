@@ -96,13 +96,18 @@ bool SpeakerSink::ampOn() { return M5.Speaker.isRunning(); }
 
 void SpeakerSink::onBufferReleased(void* self, const void* data, uint8_t) {
   auto* s = static_cast<SpeakerSink*>(self);
+  const auto nowUs = static_cast<uint32_t>(esp_timer_get_time());
   for (size_t i = 0; i < kBuffers; ++i) {
     if (data != s->buffers_[i]) continue;
+    // The speaker's pace: this release against the one before, where the
+    // pump said this buffer follows it (SpeakerPace: later than the DMA
+    // holds is a late one).
+    s->pace_.released(nowUs, s->follows_[i].load(std::memory_order_relaxed), s->dmaUs_);
     // Its wait in M5.Speaker's queue, smoothed (1/8 per buffer), for the
     // dancing figure's timing. The speaker task is the only writer.
     const uint32_t filled = s->filledUs_[i].exchange(0, std::memory_order_relaxed);
     if (filled != 0) {
-      const auto waited = static_cast<int32_t>(static_cast<uint32_t>(esp_timer_get_time()) - filled);
+      const auto waited = static_cast<int32_t>(nowUs - filled);
       const auto q = static_cast<int32_t>(s->queueUs_.load(std::memory_order_relaxed));
       if (waited > 0 && waited < 1000000) {
         s->queueUs_.store(q == 0 ? waited : q + (waited - q) / 8, std::memory_order_relaxed);
@@ -161,6 +166,7 @@ void SpeakerSink::pump() {
     const bool playing = ring_->consumer() == kConsumerId && !paused;
     // Idle once paused or handed to Bluetooth, and the fade-out is queued.
     if (!playing && reader_.silent()) {
+      pace_.quiet();
       quietPass();
       waited = 0;
       vTaskDelay(pdMS_TO_TICKS(10));
@@ -184,6 +190,7 @@ void SpeakerSink::pump() {
       waited = 0;
     }
     if (playing && have < kFrames && waited < kTopUpWaitMs) {
+      pace_.quiet();  // a wait for audio: the buffer after it is no measure of the speaker's pace
       ++waited;
       vTaskDelay(1);
       continue;
@@ -194,6 +201,12 @@ void SpeakerSink::pump() {
     // came up short, paused or lost the ring, then a fade to 0 after it.
     const DeclickReader::Result r = reader_.pull(buffers_[idx], kFrames, !paused);
     shared_->noteRead(playing && r.read < r.wanted && shared_->expectingAudio, &wasShort);
+    // Whether this buffer follows the last one queued: a full one behind a
+    // full one, with no wait for audio between. Only then does its release
+    // say how the speaker's path kept time (SpeakerPace). A pull that gave
+    // nothing (below: the ring busy among them) breaks the chain as a short
+    // one does.
+    const bool follows = pace_.pulled(r.read == kFrames);
     if (r.total == 0) {
       // Nothing to send (stopped with the speaker the output, an underrun):
       // as quiet as paused. Also yields when the ring was busy: the task
@@ -222,9 +235,11 @@ void SpeakerSink::pump() {
     // for both outputs. Moved only while the speaker is the consumer.
     shared_->fade.process(buffers_[idx], r.total, ring_->consumer() == kConsumerId);
     filledUs_[idx].store(r.read == kFrames ? (nowUs | 1u) : 0u, std::memory_order_relaxed);
+    follows_[idx].store(follows, std::memory_order_relaxed);
     busy_[idx] = true;  // before playRaw(): the release can only come after it's queued
     if (!M5.Speaker.playRaw(buffers_[idx], r.total * 2, AudioShared::kRingRate, true, 1, kChannel)) {
       busy_[idx] = false;
+      pace_.quiet();  // never queued, so never released: the next has nothing to be timed against
     }
     gate_.queued(millis());
     idx = (idx + 1) % kBuffers;
