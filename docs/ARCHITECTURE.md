@@ -4976,8 +4976,9 @@ Queue, Dance and Output (with its Pair and About pages).
   above), or what the decoder has of a boost that is kept. NOT MEASURED:
   Bluetooth (its callback is on the other core and takes from the ring at
   its own pace: none of the rule's sessions played over it either), the
-  rail's page buttons with a track on the speaker, a switch of output or
-  the volume keys in the middle of a fling. The trial's measuring code
+  rail's page buttons with a track on the speaker (five pages since, for
+  the speaker's pace alone: below), a switch of output or the volume
+  keys in the middle of a fling. The trial's measuring code
   (`audio/StutterTrace.h`, the `[ui] scroll audio:` and `[stats]
   speaker:` lines) is not in the tree. Its count of late buffers is, as
   `lib/core/SpeakerPace` (`spk_late=` and `spk_wait=` in the status line,
@@ -4988,9 +4989,28 @@ Queue, Dance and Output (with its Pair and About pages).
   timed every one but the first after the pump was idle: only a full
   buffer queued behind a full one with no wait for audio between, so a
   seek or a track's end inside a window is no late buffer. The figures
-  above are the trial's. NOT MEASURED: the new count on the device (its
-  lines not read off a Core2 yet; that it counts the stutter would take a
-  build with M5.Speaker's task back at 2).
+  above are the trial's. MEASURED on the Core2 with the count itself
+  (2026-12-03, a run by the owner's hand on this build: FLAC and MP3
+  tracks on the speaker at 30 to 90 in a hundred, flings on the Queue
+  and on a list of the Library's): `spk_late=0` in all ten status lines
+  with a track playing and `spk_wait=` 23.3 or 23.4 ms in each, 0.0 from
+  the first whole window paused; in the six motions, 22.9 s in all, none
+  late of 984 buffers timed, 23.3 ms apart at the most, where an even
+  pace gives 985 (each motion's count is its length at that pace to
+  within three buffers: in steady play none goes untimed). In the same
+  run, with no late buffer and no longer wait in the windows that held
+  them: the start from a resume point, three skips, a jump in the queue
+  and the pause, which the rule leaves untimed; twelve clicks of the
+  volume keys, seven changes of tab and 29 passes of the loop longer
+  than the DMA holds (398 ms the longest); and five pages of the A-Z
+  rail's arrows, their first with a track on the speaker (23.4 ms at the
+  most in the status window around them). The ring was at the guard
+  again in the three long bursts (1,050, 1,044 and 1,033 ms at its
+  lowest; under it, a fling's frames came 275 and 168 ms apart at the
+  most). NOT MEASURED: a late buffer on the device (that the count trips
+  there would take a build with M5.Speaker's task back at 2;
+  `test_speaker_pace` holds the rule), and the two lines with Bluetooth
+  the output (nothing is timed then, by the code).
   **What a finger does to a list** is `lib/core/ListTouch`'s since
   2026-11-28 (the third step of moving the list's decisions where a host
   test can hold them; nothing of what it does changed). `ListView` holds a
