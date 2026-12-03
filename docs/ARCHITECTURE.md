@@ -419,10 +419,10 @@ The rules that keep it deadlock- and glitch-free:
 | A2DP data callback | 0 (Bluedroid's BTC task, BTC_TASK) | high | 128 frames at a time, several per ~30 ms tick; applies the volume ramp; never blocks or logs. ESP-IDF 5.5's A2DP source has no media task of its own: this is the task that also runs the GAP and AVRCP callbacks, which queue their events to BtAppT (below). If BtAppT's queue (20 entries) is full, each such event blocks BTC_TASK, and the audio, for up to 10 ms |
 | ESP32-A2DP app task (BtAppT) | 0 | 15 | connection, stream and AVRCP handlers (`PlayerA2dp`); 6 KB stack; blocks 10 s at stack-up; must keep its queue drained (no long work in a handler) |
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
-| speaker pump | 1 | 3 | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
-| M5.Speaker | 1 | 2 | mixes to 44.1 kHz mono (its input is always 44.1 kHz now); runs only while the amp is on |
+| speaker pump | 1 | 3 (`SpeakerSink::kPumpPriority`: level with the loop's hold) | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
+| M5.Speaker | 1 | 4 (`SpeakerSink::kMixerPriority`; M5Unified's default, 2, until 2026-12-03) | mixes to 44.1 kHz mono (its input is always 44.1 kHz now) into the I2S's DMA, 256 frames a write (the DMA holds 8 such buffers, 46 ms, and plays silence when it runs dry); runs only while the amp is on, made anew at each `begin()`. **Above the loop's hold** (3), which a list that moves keeps from one frame to the next while a track plays: at 2 a list flung about held this task off for up to 113 ms, gaps in the sound with the ring full and no underrun counted ("The speaker's own task was under the rule too", below). `main.cpp` stops the build if this task is not above `ui::kHoldPriority`, or the pump is under it |
 | the card worker (`card`, app/CardWorker) | 1 | 1 for a cover or a waveform's read (0 while a list moves, and while the Library's search works on its page: `Ui::listMoving()`; "The Library's search" below), the library update's build, a slice of the walk, and while the screen is dark a slice of the tag scan, a compaction and the update's save (a slice drops to 0, and ends after its unit, when a list moves, the search works or the scan's yields apply; a compaction or a save drops to 0 when the screen lights); 0 for the tag scan, compactions and the save while the screen is lit | one step at a time, only the one the loop hands it (app/CardTasks, ScanScheduler: docs/METADATA.md 3.3.4, 3.3.9, 3.8, 3.9): a cover (ui/Thumbs), a waveform's read (app/Waves), a slice of the validation walk (its folders for 18 ms lit, 250 ms dark), a compaction of `tags.bin`, a file of the tag scan a loop source names or a slice of its rest's files, the update step's build of the index and its save of `library.idx` (lib/core LibraryUpdate); made for the first step, gone after 3 s without one; 7.5 KB internal stack while it lives (6 KB until METADATA.md 3.8's device check, the figures here its; 5.4 KB used at most there, a read failing inside the reopen of D; 2.3 KB used at most on the device as the covers' worker; the card's jobs about 3.0 KB on N11's card, 3,140 B least left over 5,190 steps, MEASURED on df92c01 by `gs`; the deepest, ESTIMATED from the image, a compaction's reopen of D under its folders: about 4.0 KB (3,916 B MEASURED on 6c2a928, 2,228 B left), about 5.0 KB with the SD driver's log line on top, about 1.1 KB left before an interrupt's frame, 512 B more than before the 2026-10-09 review's `Container::open()`; the build MEASURED at 5,360 B on 6c2a928, 784 B left, its views' `std::sort` at libstdc++'s depth limit on the records' byte order, about 3.3-3.6 KB since `lib/core/IdSort` bounds the recursion at lg(n/16) + 1 frames, METADATA.md 3.9); reads the card in 4 KB pieces and writes it in 4 KB pieces that end on the file's 4 KB boundaries; covers level with the loop while nothing moves (at 0 they shared what was left with the idle task: 2-2.5x slower), below it the moment a list moves; the tag scan, compactions and the update's save at 0 while the screen is lit, since the SD driver's reads busy-wait the CPU (the walk's slices, and while the screen is dark the scan's slices, a compaction and the save, at 1: above; at 0 the 2026-10-09 run measured a compaction about 1.75x its modelled card time, none having run at 1 there, and the save 2-4.5x its time on the loop at the boot); always below the decoder (below) |
-| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
+| Arduino loop (UI, console, input) | 1 | 1 | the input layer every pass (touch panel over I2C, the buttons); the UI (the one task that draws): what changed, and a moving list's frames on the panel's scan, one a refresh (71.5 a second; 60 on the frame clock's deadlines where the scan can't be read), each piece under its own short bus hold; **at priority 3 for a list frame's last wait and its hold** (`PanelScan::raise()`: a millisecond or two, then 4 ms at a fling's top speed, 12 at most; above the decoder, level with the speaker's pump, so a decoder pass can't fall on the frame's window or cut its hold; M5.Speaker's task, above it since 2026-12-03, can, for as long as 256 frames take to mix and write: NOT MEASURED by itself), **and from one hold to the next for a list that moves by itself or has a finger on its rows, while a track plays** (asleep for most of it; the row its next frame brings on, its pass and its plan are what runs there, and a pass with a finger at rest is away 3 ms before it ends: "between two holds" and "the whole of its gesture", below; all other rendering stays at 1); on the Dance tab, the beat tracker and the dancer's frames (10/s idle; dancing 30/s at 240 MHz, 24/s below: `DanceRate`); sleeps 1-5 ms every pass (less while a list frame is due), 20 ms while the UI is dark (the screen off, or the glance: `Ui::idleMs`; with no UI, main's own 20 ms), at most 2 ms while Auto DJ's join works; Auto DJ's step (below) |
 
 ### The loop's pass
 
@@ -4883,6 +4883,87 @@ Queue, Dance and Output (with its Pair and About pages).
   | ... the ring at its lowest in the drags | 1,416 ms | 1,387-1,410 ms |
   | The decoder's longest pass: flings; turns; drags | 30 ms | 41; 118; 46-48 ms |
   | Underruns; the governor | none; normal | none; normal |
+  **The speaker's own task was under the rule too** (2026-12-01: the
+  owner heard the speaker stutter while flinging the Artists list about
+  with a track playing). The speaker's path has two tasks on this core:
+  the pump (3, level with the loop's hold) and M5.Speaker's own, which
+  mixes each queued buffer into the I2S's DMA and was at M5Unified's
+  default, 2: under the hold, beside the decoder. The DMA holds 8 buffers
+  of 256 frames, 46.4 ms, and plays silence when it runs dry (its
+  auto-clear). A hold by itself is 12 ms at the most. But a list that
+  moves keeps the loop at the hold's priority from one frame to the next,
+  and through a run of fast flings, whose frames come back to back, that
+  is seconds in which the decoder and M5.Speaker's task have the loop's
+  sleeps alone, and share them. The decoder has its ring (1.42 s) and the
+  rule its guard on that ring; M5.Speaker's task had 46 ms and nothing
+  that watched it. UI-SPIKE.md's round 2 had said it of a loop raised to
+  3 ("would starve M5.Speaker's task during every frame"). The hold's 12
+  ms did not; and the rule's seven sessions ran in silent test mode (the
+  speaker's path at volume 0, nobody to hear it) and counted the ring's
+  underruns, of which there were none: the ring was full.
+  MEASURED on the Core2 (2026-12-01 and 2026-12-03, on a build that timed
+  each buffer's release in M5.Speaker's task: 1,024 frames, 23.2 ms apart
+  when nothing holds the task off. An MP3 on the speaker at 240 MHz,
+  bursts of fast flings by the owner's hand, a new fling every quarter of
+  a second or so, on Artists and, the last burst of the second day, on
+  Albums (by the taps in its log). The second day's build had
+  M5.Speaker's task at 4 and nothing else changed):
+
+  | Fast flings, an MP3 on the speaker | M5.Speaker's task at 2 (2026-12-01) | at 4 (2026-12-03) |
+  |---|---|---|
+  | The bursts | three, 16.4 s in all | four, 22.7 s |
+  | Buffers released; what an even pace gives | 684; 706 | 984; 976 |
+  | ... the longest wait for one after another | 89-113 ms a burst | 23.3 ms |
+  | ... later than the DMA holds (46.4 ms); later than that and a buffer (69.7 ms: the DMA dry for sure) | 28; 10 | none |
+  | ... with no list moving, the longest wait | 25-26 ms | 23.3-23.5 ms |
+  | The loop at the hold's priority with no sleep: the longest stretch; of a burst's time in all | 24-31 ms; not counted | 25-33 ms; 44-58 in a hundred |
+  | The ring at its lowest; underruns; the governor | 1,114-1,219 ms; none; normal | 1,027-1,207 ms; none; normal |
+  | Frames a second; moves begun late | 51.5; 281 of 844 (33 in a hundred) | 54.5; 310 of 1,234 (25) |
+  | The longest wait between two of a fling's frames | 24-28 ms a burst | 27 ms in the burst that stayed above the guard; 90, 183 and 268 ms in the three that reached it |
+  | The decoder's longest pass | 201 ms | 236 ms |
+
+  At 2, 22 buffers fewer than the pace gives: half a second of silence in
+  the 16.4 s (a wait of 113 ms is 67 ms of it or more) and the music that
+  much later, with no underrun counted and the governor at its normal
+  level throughout. At 4 (`SpeakerSink::kMixerPriority`) no buffer was
+  late in the bursts, nor in the 2 min 17 s that the track and the next
+  one played (5,913 buffers, 23.5 ms apart at the most, the change of
+  track among them), and there was nothing to hear (the owner's ear). The
+  task preempts the loop and the pump now, as it preempts its callers in
+  any M5Unified sketch (which plays from the loop, at 1): 256 frames
+  mixed and written each time the I2S has room, every 5.8 ms. What that
+  takes from a hold is NOT MEASURED by itself: the list's frames came no
+  later, and the two days' flings were not the same ones, so the figures
+  say no more than that. Outside the bursts the loop was at the hold's
+  priority with no sleep for 59 ms once on the first day and 78 ms once
+  on the second (not traced to what drew; a page put in place whole is
+  the likely one): longer than the DMA holds by themselves. `main.cpp`
+  stops the build if M5.Speaker's task is not above `ui::kHoldPriority`,
+  or the pump is under it.
+  **And the guard is reached now.** The ring was under 1,050 ms in three
+  of the second day's four bursts (3.0, 4.3 and 11.2 s long: 1,033, 1,039
+  and 1,027 ms at its lowest; the fourth, 4.2 s, kept 157 ms above it),
+  where the first day's had kept 64 ms or more above it and the sixth and
+  seventh sessions never came to it. In each of the three a fling's
+  frames came 90, 183 and 268 ms apart at the most: the stall measured
+  with the guard at 1.2 s, above. By reading, NOT MEASURED by a
+  like-for-like run: a starved M5.Speaker's task took its buffers late,
+  so the pump took less from the ring, 22 buffers in the first day's 16.4
+  s: 0.5 s of audio, more than the ring's whole margin above the guard
+  (0.37 s). Every session before had that task starved the same way, in
+  silent test mode: their ring emptied slower than a speaker that plays
+  everything empties it, and "never reached" was measured so. With a
+  track on the speaker, then, a long run of fast flings comes to the
+  guard, and the list stalls there for a tenth to a quarter of a second
+  while the decoder takes what it is owed; the sound goes on. Left to the
+  owner: the guard's level, giving way by halves below it (not built,
+  above), or what the decoder has of a boost that is kept. NOT MEASURED:
+  Bluetooth (its callback is on the other core and takes from the ring at
+  its own pace: none of the rule's sessions played over it either), the
+  rail's page buttons with a track on the speaker, a switch of output or
+  the volume keys in the middle of a fling. The measuring code
+  (`audio/StutterTrace.h`, the `[ui] scroll audio:` and `[stats]
+  speaker:` lines) is not in the tree.
   **What a finger does to a list** is `lib/core/ListTouch`'s since
   2026-11-28 (the third step of moving the list's decisions where a host
   test can hold them; nothing of what it does changed). `ListView` holds a
