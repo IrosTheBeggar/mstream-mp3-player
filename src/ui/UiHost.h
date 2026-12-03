@@ -13,6 +13,7 @@
 #include "PlayGate.h"
 #include "PlaybackController.h"
 #include "QueueView.h"
+#include "SpeakerPace.h"
 #include "StatsView.h"
 
 // What the UI reads of the rest of the firmware, and the few things it asks
@@ -381,6 +382,15 @@ public:
   // for 1-9 no view stands on a real snapshot. The default is a host with
   // no play log's (statsview::madeUpNoLog(), as app/PlayHistory's).
   virtual bool statsMadeUp(uint8_t n) { return statsview::madeUpNoLog(n); }
+
+  // ---- the speaker's pace, for a motion's line ----
+  // How the speaker's path kept time since this was last asked (lib/core
+  // SpeakerPace.h: its buffers timed, the late ones, the longest wait for
+  // one after another): asked as a motion begins, and dropped, and as it
+  // ends, for its "[ui] scroll:" line. The window is the host's, so no
+  // AppState field and no byte of the UI's. The default is a host with no
+  // speaker: nothing timed.
+  virtual SpeakerPace::Taken takeSpeakerPace() { return SpeakerPace::Taken{}; }
 
 protected:
   ~UiHost() = default;

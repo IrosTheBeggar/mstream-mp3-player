@@ -50,16 +50,22 @@ namespace mainparts {
 void printStats() {
   const auto& s = audio.stats();
   const diag::Heap h = diag::heap();
+  // The speaker's own count, which no underrun shows (SpeakerPace): its
+  // buffers released later than the I2S holds, since the boot, and the
+  // longest wait for one after another since the last line (23.2 ms is the
+  // pace; 0.0: none timed, as on Bluetooth).
+  const uint32_t spkLate = audio.speaker().lateBuffers();
+  const SpeakerPace::Taken spk = audio.speaker().takePace(SpeakerPace::Window::Status);
   Serial.printf(
-      "[stats] track=%d/%lu %s pos=%.1fs out=%s%s buf=%lums underruns=%lu breaks=%lu bt=%lufps load=%.1f%% "
-      "stack_free=%lu pass_max=%luus ram=%luK min=%luK psram=%luK pmin=%luK bat=%d%%\n",
+      "[stats] track=%d/%lu %s pos=%.1fs out=%s%s buf=%lums underruns=%lu breaks=%lu spk_late=%lu spk_wait=%.1fms "
+      "bt=%lufps load=%.1f%% stack_free=%lu pass_max=%luus ram=%luK min=%luK psram=%luK pmin=%luK bat=%d%%\n",
       player.currentIndex() + 1, (unsigned long)queue.size(), stateName(), audio.positionMs() / 1000.0f,
       audio.output() == Output::Bluetooth ? "bt" : "speaker",
       audio.output() == Output::Bluetooth ? (audio.bluetooth().connected() ? "(connected)" : "(searching)")
       : silent                            ? "(silent test mode)"
                                           : "",
-      (unsigned long)s.bufferedMs, (unsigned long)s.underruns, (unsigned long)s.breaks,
-      (unsigned long)s.btFramesPerSec,
+      (unsigned long)s.bufferedMs, (unsigned long)s.underruns, (unsigned long)s.breaks, (unsigned long)spkLate,
+      spk.maxGapUs / 1000.0f, (unsigned long)s.btFramesPerSec,
       s.decodeLoad * 100.0f, (unsigned long)s.decodeStackFree, (unsigned long)s.maxPassUs,
       (unsigned long)(h.internalFree / 1024), (unsigned long)(h.internalMin / 1024),
       (unsigned long)(h.psramFree / 1024), (unsigned long)(h.psramMin / 1024), (int)M5.Power.getBatteryLevel());

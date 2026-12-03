@@ -10,6 +10,7 @@
 #include "AudioTap.h"
 #include "DeclickReader.h"
 #include "PcmRing.h"
+#include "SpeakerPace.h"
 #include "audio/AudioShared.h"
 
 // Plays the ring through the Core2's internal speaker. M5.Speaker drives the
@@ -51,7 +52,8 @@ public:
   // M5Unified's usual order (a sketch plays from the loop, at 1). The pump
   // is level with the hold, which is enough (none late with it there): it
   // polls by the tick, and a tick's time slice lets it in. main.cpp checks
-  // both against the hold.
+  // both against the hold, and lateBuffers() counts what would show it
+  // again: `spk_late=` in the status line.
   static constexpr uint8_t kMixerPriority = 4;  // M5.Speaker's task ("spk_task")
   static constexpr uint8_t kPumpPriority = 3;   // this class's own ("speaker")
 
@@ -66,6 +68,15 @@ public:
   // into the I2S DMA), plus that DMA's depth. 0 until measured.
   uint32_t queueLatencyUs() const { return queueUs_.load(std::memory_order_relaxed); }
   uint32_t dmaLatencyUs() const { return dmaUs_; }
+
+  // Whether the speaker's path kept time (lib/core SpeakerPace.h): buffers
+  // M5.Speaker released later after the one before than the I2S's DMA
+  // holds, with the audio there to queue: a gap in the sound, or close to
+  // one, that no underrun counts. Since the boot, and a window's figures
+  // since it was last taken (the status line's, a list's motion's). The
+  // loop task.
+  uint32_t lateBuffers() const { return pace_.late(); }
+  SpeakerPace::Taken takePace(SpeakerPace::Window w) { return pace_.take(w); }
 
   // Whether the pump copies what it queues to its tap (only while the Dance
   // tab is up). Any task.
@@ -111,6 +122,8 @@ private:
   int16_t* buffers_[kBuffers] = {};
   std::atomic<bool> busy_[kBuffers] = {{false}, {false}, {false}};
   std::atomic<uint32_t> filledUs_[kBuffers] = {{0}, {0}, {0}};  // when the pump queued each; 0: not timed
+  std::atomic<bool> follows_[kBuffers] = {{false}, {false}, {false}};  // the pump's word on each (SpeakerPace)
+  SpeakerPace pace_;
   std::atomic<uint32_t> queueUs_{0};  // smoothed fill -> release time (speaker task)
   uint32_t dmaUs_ = 0;
   AudioTap* tap_ = nullptr;  // written only by the pump

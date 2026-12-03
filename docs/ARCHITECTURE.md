@@ -143,10 +143,26 @@ The rules that keep it deadlock- and glitch-free:
   out, then play silence without reading, so pause is near-instant and the
   buffered audio waits for resume, which fades back in.
 - **What the stats line can say about a stutter.** `[stats]`, every 5 s
-  (main.cpp's `printStats()`), carries `underruns=` (reads an output had to
-  pad with silence, ~2.9 ms each on Bluetooth) and `breaks=` (how many runs
-  of them: how often the audio broke off; `AudioShared::noteRead()`). Its
-  `bt` line carries `gap=` (the longest wait between two data callbacks of
+  (`printStats()`, app/MainConsole.cpp), carries `underruns=` (reads an
+  output had to pad with silence, ~2.9 ms each on Bluetooth) and `breaks=`
+  (how many runs of them: how often the audio broke off;
+  `AudioShared::noteRead()`). Both are the ring short of audio. The
+  speaker held off with the ring full shows in neither (the stutter of
+  2026-12-01: "The speaker's own task was under the rule too", below), and
+  has its own two since 2026-12-03: `spk_late=`, the buffers M5.Speaker
+  released later after the one before than the I2S's DMA holds (46.4 ms;
+  they come 23.2 ms apart while nothing holds the speaker's two tasks
+  off), since the boot, and `spk_wait=`, the longest such wait since the
+  last line (0.0: none timed, as on Bluetooth or paused). A late one is
+  the DMA run dry, which plays silence, or within a buffer's length of it:
+  every hold-off longer than the DMA covers gives one. Only a full buffer
+  queued behind a full one, with no wait for audio between, is timed, so a
+  start, a seek, a pause, a track's end and an underrun count nothing here
+  (`lib/core/SpeakerPace`, `test_speaker_pace`). Silent test mode is
+  counted like any other: the speaker's path runs at volume 0. A list's
+  motion logs the same of its own time in its `[ui] scroll:` line
+  (`speaker n late of m (x ms apart at most)`). The `[stats] bt` line
+  carries `gap=` (the longest wait between two data callbacks of
   a running stream since the last line: a stall of the Bluetooth task,
   whatever its length; healthy is 10-30 ms; `StreamRestart::statGapUs()`),
   `rssi=` (the link's signal against the controller's golden receive range,
@@ -4960,10 +4976,41 @@ Queue, Dance and Output (with its Pair and About pages).
   above), or what the decoder has of a boost that is kept. NOT MEASURED:
   Bluetooth (its callback is on the other core and takes from the ring at
   its own pace: none of the rule's sessions played over it either), the
-  rail's page buttons with a track on the speaker, a switch of output or
-  the volume keys in the middle of a fling. The measuring code
+  rail's page buttons with a track on the speaker (five pages since, for
+  the speaker's pace alone: below), a switch of output or the volume
+  keys in the middle of a fling. The trial's measuring code
   (`audio/StutterTrace.h`, the `[ui] scroll audio:` and `[stats]
-  speaker:` lines) is not in the tree.
+  speaker:` lines) is not in the tree. Its count of late buffers is, as
+  `lib/core/SpeakerPace` (`spk_late=` and `spk_wait=` in the status line,
+  `speaker n late of m` in a motion's: "What the stats line can say about
+  a stutter", above), so that the next task put under the hold, or the
+  next thing that holds the speaker off, shows in a log and not first in
+  the owner's ear. It times fewer releases than the trial did, which
+  timed every one but the first after the pump was idle: only a full
+  buffer queued behind a full one with no wait for audio between, so a
+  seek or a track's end inside a window is no late buffer. The figures
+  above are the trial's. MEASURED on the Core2 with the count itself
+  (2026-12-03, a run by the owner's hand on this build: FLAC and MP3
+  tracks on the speaker at 30 to 90 in a hundred, flings on the Queue
+  and on a list of the Library's): `spk_late=0` in all ten status lines
+  with a track playing and `spk_wait=` 23.3 or 23.4 ms in each, 0.0 from
+  the first whole window paused; in the six motions, 22.9 s in all, none
+  late of 984 buffers timed, 23.3 ms apart at the most, where an even
+  pace gives 985 (each motion's count is its length at that pace to
+  within three buffers: in steady play none goes untimed). In the same
+  run, with no late buffer and no longer wait in the windows that held
+  them: the start from a resume point, three skips, a jump in the queue
+  and the pause, which the rule leaves untimed; twelve clicks of the
+  volume keys, seven changes of tab and 29 passes of the loop longer
+  than the DMA holds (398 ms the longest); and five pages of the A-Z
+  rail's arrows, their first with a track on the speaker (23.4 ms at the
+  most in the status window around them). The ring was at the guard
+  again in the three long bursts (1,050, 1,044 and 1,033 ms at its
+  lowest; under it, a fling's frames came 275 and 168 ms apart at the
+  most). NOT MEASURED: a late buffer on the device (that the count trips
+  there would take a build with M5.Speaker's task back at 2;
+  `test_speaker_pace` holds the rule), and the two lines with Bluetooth
+  the output (nothing is timed then, by the code).
   **What a finger does to a list** is `lib/core/ListTouch`'s since
   2026-11-28 (the third step of moving the list's decisions where a host
   test can hold them; nothing of what it does changed). `ListView` holds a
@@ -6384,7 +6431,9 @@ Queue, Dance and Output (with its Pair and About pages).
   screen goes dark 15 s into a run of them, and a dark screen draws
   nothing (`Ps1` between them).
   Every list motion logs `[ui] scroll: <ms>, <frames> (<fps>), draw mean/max
-  (n over 35 ms), ring min, underruns +n, governor` when it settles, and
+  (n over 35 ms), ring min, underruns +n, speaker n late of m (x ms apart
+  at most), governor` when it settles (the speaker's buffers released
+  later than the I2S holds, of those timed: `lib/core/SpeakerPace`), and
   under it its moves against the panel's scan: `[ui] scroll moves: N in
   their window on the panel's scan (n of them with a strip row early), N
   late, N without the scan; the address a-b lines past the band (in the
