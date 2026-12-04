@@ -451,7 +451,7 @@ The rules that keep it deadlock- and glitch-free:
 | Task | Core | Priority | Notes |
 |---|---|---|---|
 | Bluetooth controller + host (Bluedroid) | 0 | high | ~70 KB internal RAM, claimed at boot |
-| A2DP data callback | 0 (Bluedroid's BTC task, BTC_TASK) | high | 128 frames at a time, several per ~30 ms tick; applies the volume ramp and the equalizer (docs/EQ.md: 4.99 % of core 0 at 240 MHz while Loudness streamed for 10 min, ~9-10 % for the ~93 ms of a change's ramp; the console's bench `Qb`, on core 1: 4.70 % / 7.83 % at 240 MHz, 7.06 % / 11.70 % at 160; nothing when flat); never blocks or logs. ESP-IDF 5.5's A2DP source has no media task of its own: this is the task that also runs the GAP and AVRCP callbacks, which queue their events to BtAppT (below). If BtAppT's queue (20 entries) is full, each such event blocks BTC_TASK, and the audio, for up to 10 ms |
+| A2DP data callback | 0 (Bluedroid's BTC task, BTC_TASK) | high | 128 frames at a time, several per ~30 ms tick; applies the volume ramp and the equalizer (docs/EQ.md: 4.99 % of core 0 at 240 MHz while Loudness streamed for 10 min on its first build, 5.57 % over 4 min on another track since, ~9-10 % for the ~93 ms of a change's ramp; the console's bench `Qb`, on core 1: 4.70 % / 7.83 % at 240 MHz, 7.06 % / 11.70 % at 160; nothing when flat); never blocks or logs. Its 8,192 B stack: 1,528 B used at most through a stream with the equalizer on (the stats line's `btc_stack_free=`, 2026-12-03). ESP-IDF 5.5's A2DP source has no media task of its own: this is the task that also runs the GAP and AVRCP callbacks, which queue their events to BtAppT (below). If BtAppT's queue (20 entries) is full, each such event blocks BTC_TASK, and the audio, for up to 10 ms |
 | ESP32-A2DP app task (BtAppT) | 0 | 15 | connection, stream and AVRCP handlers (`PlayerA2dp`); 6 KB stack; blocks 10 s at stack-up; must keep its queue drained (no long work in a handler) |
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
 | speaker pump | 1 | 3 (`SpeakerSink::kPumpPriority`: level with the loop's hold) | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
@@ -4141,7 +4141,11 @@ Queue, Dance and Output (with its Pair and About pages).
   main's to the byte; `.bss` is 1,352 B and `.data` 80 B over it, the
   audio's and the settings' (`EqStage` in `BtSink`, 1,324 B; EQ.md
   section 9), not the UI's; the image is 16,576 B larger (4,778,560 B on
-  `core2`); not on a device since it joined this tree.
+  `core2`). Run on the owner's Core2 by hand on 2026-12-03 (EQ.md section
+  10.1): 60 taps on the page acted on, 10 with nothing to do did nothing,
+  21 saves; a tap was never a slow event, and the pass after a preset's
+  tap, which draws up to seven rows again, was 42-43 ms without music
+  and up to 90 ms with it.
   A band's row there has controls of its own and room before them (its
   name, then [-] and [+]), which no list had: `ListView::Source` gained
   `pressableAt()` (a sixth hook one page alone answers; by default the

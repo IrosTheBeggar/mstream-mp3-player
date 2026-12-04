@@ -6,14 +6,29 @@ without a click, and saved. This document records what was built, why it
 is shaped as it is, what was measured, and what is left to check on the
 device.
 
-**Status: built and host-tested on main's tree (2026-12-03); run on a
-Core2 as it was first built (2026-11-09), not since; the listener's
-verdict on clicks pending.** The filters, the curve, the ramps, the
+**Status: built, host-tested and run on a Core2 on main's tree
+(2026-12-03, by the owner's hand: "working well"), as it was when first
+built (2026-11-09).** The filters, the curve, the ramps, the
 precut, the setting's word, the NVS key (schema 7), the Output tab's row
 and page in ten languages, the console's `Q` and its bench, and the stats
 line's `eq=` are all in the firmware, and `pio run -e core2` builds with
-every guard passing (IRAM unchanged). On the device (section 10), with
-the build of 2026-11-09, all passed:
+every guard passing (IRAM unchanged).
+
+On the device with this tree's build (section 10.1), by hand, the console
+only read:
+- the page: 40 taps acted on with no music and 20 with it; 10 that had
+  nothing to do (a + with its band at +12, the Level row) did nothing;
+  21 saves;
+- 4 min streamed to headphones with 20 changes on the way: no underrun,
+  nothing clipped, the callbacks' gap 24-27 ms, 5.57 % of core 0;
+- BTC_TASK's stack, read for the first time: 1,528 B of its 8,192 used;
+- a stream's start and a resume after a pause, each with a curve on.
+
+Not run on this tree's build: a restart with a curve saved, a band at
+-12, the bench (`Qb`), and section 10.2's note 3. No word on clicks was
+asked for apart from the run's verdict, and no click was reported.
+
+On the device with the build of 2026-11-09 (section 10.2), all passed:
 - the bench: 4.70 % of a core at 240 MHz with Loudness, 7.06 % at 160;
 - 10 min of Loudness streamed to headphones: 4.99 % of core 0, no
   underrun, the callbacks' gap as with the equalizer off, no clipping;
@@ -21,13 +36,14 @@ the build of 2026-11-09, all passed:
 - the 0.13.0 unit's migration and the save across a restart;
 - the console, and the page in German and Japanese.
 
-Not run on the device then (section 10 note 3): the page's - and + at
+Not run on the device then (section 10.2 note 3): the page's - and + at
 the ends, a resume with a curve on, and heavier loads (the page drawing,
 the Dance tab, a weak link, 160 MHz).
 
 **Brought onto main's tree on 2026-12-03** (it was built on 0.14.0's, 380
 commits back, and never committed there). What is not the code that ran
-on the device, and so is host-tested and built but NOT device-checked:
+on the device in November, host-tested and built first and then run by
+hand that evening (section 10.1 says what that run reached):
 - **The page** is an object of its own (`ui/EqPage`), as each page of the
   Output tab is since the pages' untangling; what a tap does and which
   rows a change draws again moved into `lib/core/EqView` (`tap()`,
@@ -243,7 +259,9 @@ libm call. (As first built it was 256 points 1/25 octave apart in the
 frequency itself, each with a `tanf` and an `expf`, and a `powf` and a
 `sqrtf` a band: 1,280 `powf` calls a curve, and the curve was packed
 twice a change, in `EqSettings` and again in `EqStage::set()`. Its cost
-on the device was never measured, nor is the new one's.)
+on the device was never measured, nor is the new one's by itself: in the
+run of 2026-12-03 no tap on the page, the sweep and its two log lines
+included, was a slow event, 35 ms.)
 
 So the response
 is at or below 0 dB everywhere: a boost
@@ -425,6 +443,15 @@ test_ui_strings fit every one, the labels in each language's numbers
   published direct form II biquad is 17,442 cycles a 1,024 samples (~17 a
   sample) on the ESP32: the SVF costs more a sample (~25 a sample and band
   here, the conversions included) and was chosen for section 4's 40-60 dB.
+
+  In a stream the stats line's `eq=` read a median 4.99 % of core 0 on
+  the first build (10 min of Loudness, 2026-11-09) and 5.57 % on this
+  tree's (4 min, 2026-12-03, another track, the page in use for part of
+  it): section 10.1 note 1 says what is and is not known of the 0.6
+  points. `Qb` has not been run on this tree's build; the kernel
+  (`runBand`, `runBandMoving`) and `filter()`'s two loops compile to the
+  first build's instructions (the two files built side by side with one
+  set of flags).
 - **RAM** (MEASURED on the build, 2026-12-03, against main without the
   equalizer): internal RAM 1,432 B more for good. `.bss` is 1,352 B
   larger: BtSink went from 608 B to 1,944, `EqStage` (1,324 B, most of it
@@ -450,7 +477,10 @@ test_ui_strings fit every one, the labels in each language's numbers
   frames under `process`; and a ramp's gain was a `powf`, two frames
   deeper than the `expf` it is now. The stage calls no other libm routine
   in the callback.) The stats line reads the task's high-water mark since
-  2026-12-03, `btc_stack_free=` (section 7): NOT yet read on a device.
+  2026-12-03, `btc_stack_free=` (section 7). MEASURED that day: 6,664 B
+  never used in every line of a 4 min stream with 20 changes and two
+  restarts, so BTC_TASK (SBC's encoder, Bluedroid and the equalizer) used
+  1,528 B of its 8,192 at most.
 
 `Qb` runs the filters on the loop's core in 128-frame calls on an
 internal-RAM block, as the callback does, with the scheduler held through
@@ -459,17 +489,57 @@ each, in cycles a frame and % of a core at the clock running.
 
 ## 10. Device checks
 
+### 10.1 This tree's build, 2026-12-03
+
+The pull request's head (v0.15.0-90-g63f40fd, ELF 812df3a9) flashed over
+main's build on the owner's Core2 (a 1 TB card, 19,671 tracks) and run by
+the owner's hand for 7 minutes; the console was only read (no command
+sent, no scripted touch). MEASURED, from its log:
+
+| Check | What happened |
+|---|---|
+| The first boot | `[nvs] schema 7`, no step. `[eq] off: flat, the audio as it is (saved)`: the key the first build wrote on 2026-11-09 was still in NVS, and read back as Off. Internal RAM before the UI: 70,988 B free, 1,328 B under main's last boot (72,316) |
+| The page, no music | 40 taps acted on, each with its two log lines: the presets round and round, bands stepped up and down (a - from just beside its pill, a + from the screen's edge, where the panel reads x short). 10 taps changed nothing and logged nothing: 7 on a + with its band at +12, 3 on the Level row. The listener's own curve came back as left after each round of presets |
+| Saved | 21 times, `[nvs] saved eq/setting (1 key, 3 ms)`, each once the taps had rested |
+| A tap's cost | No tap on the page was a slow event (35 ms). The pass after a preset's tap, which draws up to seven rows again, was a slow one 10 times: 42-43 ms three times with no music, 36-90 ms seven times with it (the page's own part 32-42 ms). After a band's step, never |
+| The stream | 4 min to the headphones of section 10.2 (SBC 44.1 kHz, bitpool 2-53; AVRCP absolute volume, so only the gain stage's 2 dB before the stage), an MP3 whose decode took 38-46 % of core 1: `underruns=0`, `breaks=0`, `clip=0`, `gap=` 24-27 ms in 47 lines of 48 |
+| Changes while it played | 20, all applied: the presets in turn; Less bass to the listener's own +1 +12 0 +1 -1 (the precut from 0 to 12.25 dB in one ramp); nine 1 dB steps of one band in 2.5 s, as little as 100 ms apart; four more steps |
+| `eq=` | With a curve steady, a median 5.57 % of core 0 (5.43-5.80, 31 lines); 7.08 % in the 5 s of a line with 12 changes in them |
+| `btc_stack_free=` | 6,664 B in every line of the stream: BTC_TASK used at most 1,528 B of its 8,192, through the ramps and two restarts |
+| `restart()` with a curve on | The stream's start with the listener's curve already set, and a resume after a 3.8 s pause (the stream stopped and started again, 318 ms after play was asked for; that line's `gap=` is 1,010 ms): no fault, nothing clipped |
+| A track's end | A gapless join with a curve on: nothing in the log but the join |
+| Errors | None: no Guru, panic, abort, backtrace or reset. The only `[E]` line is the known `esp_avrc_tg_set_psth_cmd_filter` one at the connection (RELEASE-0.7.0-CHECKS.md) |
+| The listener | "Working well", by hand and by ear. No click was reported; no verdict on clicks apart from that was asked for |
+
+1. **`eq=` is 0.6 points over the first build's 4.99 %** (section 10.2),
+   on another track and with the page in use for part of it. What is
+   known:
+   - The steady path's code is the first build's. The two `EqStage.cpp`
+     compiled side by side with one set of flags: `runBand` and
+     `runBandMoving` are the same instructions, and so are `filter()`'s
+     loop into float (16 a frame) and its loop back to int16.
+   - This track's decode took 38-46 % of core 1, and the figure rises
+     with core 1's load (section 10.2 note 1; that run's tracks' load is
+     not in its notes).
+   - Not known: the stage's own cycles on this build. `Qb` was not run.
+2. **Not covered by this run:**
+   - a restart with a curve saved (the boot read the first build's Off;
+     the setting left saved is the listener's own +4 +3 0 +2 -1, which
+     the next boot's `[eq]` line should say);
+   - a band at -12, and a touch on a band's name (none landed on one);
+   - the console: `uiOe`, `Q`, `Qb`;
+   - section 10.2 note 3's heavier loads: the Dance tab, a weak link,
+     160 MHz.
+
+### 10.2 The first build, 2026-11-09
+
 **These are the runs of 2026-11-09, on that day's build**: 0.14.0's tree
 with the equalizer as first built (schema 6, the page inside
-`ui/OutputPage`, the first peak grid). Nothing here has been run since
-the code was brought onto main (the status at the top says what changed):
-the filters and their place in the callback are the same code, the page,
-the list's touch rule, the peak's sweep and the schema's number are not.
-The log lines quoted are that build's (a 0.15.0 unit updated now would
-log `schema 6 -> 7`). Owed on the device before a release: the page (a
-tap on each row, a band at its ends, `uiOe`), the save and the boot's
-read under schema 7, a stream with a curve on (`eq=`, `gap=`,
-`btc_stack_free=`), and the listener's ears on a change.
+`ui/OutputPage`, the first peak grid). The filters' kernel and its place
+in the callback are the code of section 10.1's run; the page, the list's
+touch rule, the peak's sweep and the schema's number are not (the status
+at the top says what changed). The log lines quoted are that build's (a
+0.15.0 unit updated now logs `schema 6 -> 7`).
 
 Run on a Core2 on 2026-11-09 (a 1 TB card, 19,533 tracks; the build of
 EqStage.cpp at -O2), the stream to SPYDRONE headphones (SBC 44.1 kHz,
@@ -480,7 +550,7 @@ headroom before the equalizer: its hottest normal input):
 |---|---|---|---|
 | The CPU | `Qb` at 240 and 160 MHz (`Pcb160`, a restart) | the numbers, recorded here; under ~6 % at 240 steady | **passed** at -O2: 4.70 % (section 9; 6.67 % at -Os did not). The first `Qb` panicked: its block, asked of `MALLOC_CAP_INTERNAL` alone, came from IRAM, where an int16 store is a LoadStoreError; it asks for `MALLOC_CAP_8BIT` too now, and puts its stage in internal RAM the same way (a plain `new` only prefers it) |
 | Core 0 while streaming | Loudness on, 10 min of an MP3 to the headphones: the stats line | `eq=` near `Qb`'s, `underruns=0`, `gap=` as with Off (10-30 ms) | **passed** (note 1): `eq=` median 4.99 % (`Qb` 4.70 %), `underruns=0`, `gap=` 25-26 ms (26 with the equalizer off), `clip=0` |
-| No click | presets in turn while music plays, and Custom's - and + held at the ends | heard none | in part: the console's presets and fast steps, the device side **passed** (note 2); heard: the listener's verdict is pending. The page's - and + at the ends: not run on the device (note 3) |
+| No click | presets in turn while music plays, and Custom's - and + held at the ends | heard none | in part: the console's presets and fast steps, the device side **passed** (note 2); heard: the listener's verdict is pending. The page's - and + at the ends: not run on the device (note 3) *Since (10.1):* presets and steps by hand with music playing, on this tree's build: "working well", no click reported |
 | Off is off | `Qoff`, a track | `eq=off`; as before the equalizer | **passed**: 3 min of a track with the equalizer off, `eq=off`, `gap=` 26 ms, no underrun; after the click test's `Qoff`, `Q`: "the stage in its bypass" |
 | Saved | a change, then a restart | `[nvs] saved eq/setting`, then `[eq] ... (saved)` at boot | **passed**: `[nvs] saved eq/setting (1 key, 2 ms)`; `[eq] Loudness: +5 +2 0 +2 +4 dB, precut 5.25 dB (saved)` |
 | A 0.13.0 unit | flash over 0.13.0 | `[nvs] schema 5 -> 6: migrated`, the equalizer off | **passed** on a unit at fdd4585 (0.13.0's code: the tag adds only its release notes): `[nvs] schema 5 -> 6: migrated`, `[eq] off: ... (none saved: off)`; its CPU, repeat, Auto DJ, mood filter and touch calibration kept |
@@ -529,24 +599,30 @@ headroom before the equalizer: its hottest normal input):
    - The same schedule through the stage on the host makes no jump
      above the tone's own second difference (test_eq's
      `test_fast_changes_never_click`, worst 8 against the tone's ~4).
-3. **Not covered on the device** (host-tested where said):
+3. **Not covered on the device** in that run (host-tested where said;
+   what section 10.1's run reached since is said at each):
    - The page's - and + at +12 and -12: the screen was dark and the
      changes came from the console. On the host, a step there changes
      nothing (test_eq's `test_steps_and_presets`), and a tap there is on
      no control (`eqview::tap()`, test_ui_output's `test_eq_taps`; the
      list then neither lights the sign nor ticks: test_list_touch). The
      console's scripted finger (`uih`, `uit`) could run it with music
-     playing, on the page `uiOe` opens.
+     playing, on the page `uiOe` opens. *Since (10.1):* by hand, seven
+     taps on a + with its band at +12 changed nothing; -12 not reached.
    - `restart()` with a curve on: a resume after a pause of more than
      3 s, a reconnect, a boot's first stream with a curve saved. The
      2 s pause cue kept the stream going, and the one start and the one
      suspend ran with the equalizer off. Host: test_eq's
      `test_restart_snaps` and test_output_chain's restart from silence.
+     *Since (10.1):* a stream's start with a curve set and a resume after
+     a 3.8 s pause; a reconnect and a boot's first stream not.
    - Fast changes through flat, as quick taps on the Preset row make
      (it passes Off): host only (`test_changes_never_click`).
    - Heavier loads:
      - the Equalizer page drawing while its ramps run (core 1, the
-       shared bus);
+       shared bus). *Since (10.1):* seven presets tapped with music, the
+       page drawing its rows again as each ramp ran: `gap=` 24-27 ms,
+       no underrun;
      - the Dance tab's copy of every callback into PSRAM, on core 0;
      - a weak link (rssi was in the golden range throughout);
      - 160 MHz.
@@ -556,8 +632,8 @@ headroom before the equalizer: its hottest normal input):
    - Core 0's idle share and BTC_TASK's stack high-water mark. The
      framework as built can read both (FreeRTOS run-time stats are on;
      `uxTaskGetStackHighWaterMark` is included). The stack's mark is in
-     the stats line since 2026-12-03 (`btc_stack_free=`, not yet read on
-     a device); the idle share isn't (section 11).
+     the stats line since 2026-12-03 (`btc_stack_free=`: section 10.1
+     has its first reading); the idle share isn't (section 11).
 
 ## 11. Levers, and what is not done
 
@@ -577,8 +653,8 @@ headroom before the equalizer: its hottest normal input):
 - **Core 0 measured, not inferred**: at each stats line,
   `uxTaskGetSystemState()`'s run-time deltas for IDLE0 (core 0's spare
   share) and BTC_TASK (SBC, the equalizer, Bluedroid). (BTC_TASK's stack
-  high-water mark is done: `btc_stack_free=`, section 7.) Then section 10
-  note 3's streams: the Equalizer page open, the Dance tab up, a resume
+  high-water mark is done: `btc_stack_free=`, section 7.) Then section
+  10.2 note 3's streams: the Equalizer page open, the Dance tab up, a resume
   with a curve on.
 - **The stage's output checked on the device**: a hash of the block
   before and after `process()` while bypassed (equal), and the largest
