@@ -4,10 +4,10 @@
 // The Output tab (the tab bar spec §6.6, mockups 19-21 and 23, with the
 // review's grafts; the pages' shapes are in Pages.h): where the music plays,
 // each output's volume, the Pair screen, the settings, the language, About
-// and its Device info. Six pages, each a list on the hardware scroll, one
+// and its Device info. Seven pages, each a list on the hardware scroll, one
 // object each: what they share (OutputTabPage, and ui/OutputParts.h's
-// pieces) and the tab's root are here; Pair, Auto DJ, Language, and About
-// with its Device info have a file each.
+// pieces) and the tab's root are here; Pair, Equalizer, Auto DJ, Language,
+// and About with its Device info have a file each.
 //
 // What the Bluetooth card shows and offers is OutputModel's (host-tested);
 // what its buttons do goes through the UiHost to BtSink. The rules it keeps:
@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "EqView.h"
 #include "IdlePolicy.h"
 #include "LibraryIndex.h"
 #include "PowerChoices.h"
@@ -77,15 +78,6 @@ void card(M5Canvas& c, int part, int right, uint16_t bg, bool outline, uint16_t 
   }
 }
 
-// A setting's value (and the Library row's Rescan) in its pill at the row's
-// right, centred: Body, or Small when it doesn't fit (Russian's "Средняя").
-void valuePill(ListView::Row& r, int pillX, int pillW, const char* value, uint16_t ink, uint16_t pill) {
-  Fonts& f = Fonts::instance();
-  r.c.fillRoundRect(pillX, 9, pillW, 24, 8, pill);
-  const int room = pillW - uitext::kSettingPillPad;
-  f.draw(r.c, f.fitting(Font::Body, value, room), value, pillX + pillW / 2, 21, room, ink, pill, Fonts::Align::Centre);
-}
-
 }  // namespace
 
 // ---- what the tab's pages draw alike (ui/OutputParts.h) ----
@@ -123,6 +115,13 @@ void bars(M5Canvas& c, int x, int bottom, int lit, uint16_t ink) {
     const int h = 4 + i * 3;
     c.fillRect(x + i * 5, bottom - h, 3, h, i < lit ? ink : col::DIV);
   }
+}
+
+void valuePill(ListView::Row& r, int pillX, int pillW, const char* value, uint16_t ink, uint16_t pill) {
+  Fonts& f = Fonts::instance();
+  r.c.fillRoundRect(pillX, 9, pillW, 24, 8, pill);
+  const int room = pillW - uitext::kSettingPillPad;
+  f.draw(r.c, f.fitting(Font::Body, value, room), value, pillX + pillW / 2, 21, room, ink, pill, Fonts::Align::Centre);
 }
 
 NavModel::PageRef page(PageKind kind) {
@@ -220,6 +219,7 @@ void OutputPage::enter(NavModel::PageRef& ref) {
   drawnHaptics_ = ui_.input().hapticsOn();
   drawnCalibrated_ = ui_.input().calibrated();
   drawnSearchKeys_ = ui_.searchKeys();
+  drawnEqPreset_ = static_cast<uint8_t>(ui_.state().eq.preset);
   drawnScreen_ = screenSig(ui_.state());
   drawnAutoDj_ = AutoDjPage::autoDjSig(ui_.state().autoDj);
   show(ref);
@@ -292,6 +292,12 @@ bool OutputPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
     drawnLibrary_ = lib;
     list.refreshRow(LibraryRow);
   }
+  // (The console's Q: its own page's taps are drawn before it is back here.)
+  const auto eqPreset = static_cast<uint8_t>(ui_.state().eq.preset);
+  if (eqPreset != drawnEqPreset_ && still) {
+    drawnEqPreset_ = eqPreset;
+    list.refreshRow(EqRow);
+  }
   const uint32_t dj = AutoDjPage::autoDjSig(ui_.state().autoDj);
   if (dj != drawnAutoDj_ && still) {
     drawnAutoDj_ = dj;
@@ -341,6 +347,7 @@ void OutputPage::drawRow(ListView::Row& r) {
     case PairNew:
       drawSetting(r, icons::kPlus, tr(S::output_pair_new), "", accent::Output, true);
       break;
+    case EqRow: drawEqRow(r); break;
     case AutoDjRow: {
       // "Auto DJ", and under it "On · Follow the vibe" or "Off": the state
       // alone when the line with the Anchor doesn't fit whole (the Anchor
@@ -399,6 +406,24 @@ void OutputPage::drawLanguageRow(ListView::Row& r) {
   const int right = ListView::chevron(r);
   const char* title = tr(S::settings_language);
   const char* sub = uistr::autonym(uistr::lang());
+  ListView::lines(r, x, right, title, strlen(title), sub, strlen(sub), col::TXT);
+}
+
+// "Equalizer" and, under it, the preset that plays ("Bass boost", "Off"),
+// as Language's row. Its icon, three sliders, is drawn here (none of the
+// icons' is one): each a line with its knob at another height.
+void OutputPage::drawEqRow(ListView::Row& r) {
+  const int cx = r.x + 22;
+  static const int8_t kKnob[3] = {5, -4, 1};  // each slider's knob, from the row's middle
+  for (int i = 0; i < 3; ++i) {
+    const int sx = cx - 6 + i * 6;
+    r.c.drawFastVLine(sx, 12, 19, col::SOFT);
+    r.c.fillRect(sx - 2, 21 + kKnob[i] - 1, 5, 3, col::SOFT);
+  }
+  const int x = r.x + 44;
+  const int right = ListView::chevron(r);
+  const char* title = tr(S::output_eq);
+  const char* sub = tr(eqview::presetText(ui_.state().eq.preset));
   ListView::lines(r, x, right, title, strlen(title), sub, strlen(sub), col::TXT);
 }
 
@@ -788,6 +813,7 @@ ListView::Tap OutputPage::onTapAt(uint32_t row, int x, bool rightEdge) {
       break;
     case LineOut: ui_.warn(tr(S::output_line_out_note)); break;
     case PairNew: ui_.push(page(PageKind::Pair)); break;
+    case EqRow: ui_.push(page(PageKind::Eq)); break;
     case AutoDjRow: ui_.push(page(PageKind::AutoDj)); break;
     case Haptics: {
       Input& in = ui_.input();

@@ -468,7 +468,8 @@ what it took:
   (2026-09-21); the mood filters' words (its `mood*` keys and `clear`:
   the `mood.*` texts; its `autoDjSeedNoMatch` and `moodFilters`:
   `autodj.status_waits_fit`; its `autoDjMoodTitle`, `autoDjAny` and
-  `autoDjNoMoodData`: Auto DJ's Smart filters row) and the listening
+  `autoDjNoMoodData`: Auto DJ's Smart filters row), the equalizer's name
+  (its `eqTitle`: `output.eq`) and the listening
   stats' words (its `listeningTitle`, `listeningPeriodAll`,
   `listeningDays`, `listeningPlays`, `listeningEmptyTitle`,
   `listeningEmptyPeriod`, `listeningToday`, `listeningYesterday`,

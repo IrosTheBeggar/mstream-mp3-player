@@ -63,6 +63,7 @@
 #include "app/BoardGuard.h"
 #include "app/BoardPower.h"
 #include "app/Diagnostics.h"
+#include "app/EqSettings.h"
 #include "app/Haptics.h"
 #include "app/HostQuery.h"
 #include "app/IdlePower.h"
@@ -262,6 +263,9 @@ static IdlePower idlePower;
 // tab's, saved): the speed set at boot (a change restarts:
 // MainUiHost::setCpuSpeed()), the TX power handed to BtSink.
 static PowerSettings powerSettings;
+// The equalizer (docs/EQ.md; Output > Equalizer, the console's Q, saved):
+// its setting, handed to BtSink's data callback.
+static EqSettings eqSettings;
 // Input this pass that the screen doesn't see: a headphone key that acted,
 // the console, the idle warning's Keep on (the idle countdown starts again).
 static bool idleInput = false;
@@ -862,6 +866,8 @@ struct MainUiHost : ui::UiHost {
     s.cpuRunMhz = PowerSettings::cpuBootMhz();
     s.btPower = static_cast<uint8_t>(powerSettings.btChoice());
     s.btPowerPending = powerSettings.btPending();
+    s.eq = eqSettings.setting();
+    s.eqPrecutQ = eqcurve::precutQuartersOf(eqSettings.curveWord());
     if (autoDj) {
       autoDj->view(&s.autoDj);
     } else {
@@ -1086,6 +1092,7 @@ struct MainUiHost : ui::UiHost {
   void setIdleOff(int choice) override { idlePower.setChoice(choice); }
   bool setCpuSpeed(uint16_t mhz) override;
   void setBtPower(int choice) override { powerSettings.setBt(choice, audio.bluetooth()); }
+  void setEq(const eqcurve::EqSetting& e) override { eqSettings.set(e, "ui"); }
   // Output > Search keys (Ui::setSearchKeys() applied it): written once the
   // taps rest; read back at the next boot (loadSearchKeys()).
   void saveSearchKeys(int board) override {
@@ -1592,6 +1599,7 @@ static SerialConsole console({
       if (autoDj->takeUndoDropped() && userInterface) userInterface->queueUndoDropped();
     },
     [](const char* a) { playHistory.statsCommand(a); },
+    [](const char* a) { eqSettings.command(a); },
     [](char* line, HostLine::Byte kind) { usbViz.onLine(line, kind); },
 });
 
@@ -3371,6 +3379,8 @@ void setup() {
 
   // The Bluetooth power, applied as the controller comes up (before any page).
   powerSettings.beginBluetooth(audio.bluetooth());
+  // The equalizer's saved curve, for the first stream's first block.
+  eqSettings.begin(audio.bluetooth());
   if (!audio.begin(storage.available() ? &storage.fs() : nullptr, storage.available() ? storage.stateDir() : nullptr,
                    BT_SINK_NAME)) {
     Serial.println("[audio] failed to start");

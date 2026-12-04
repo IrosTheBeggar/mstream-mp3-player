@@ -8,6 +8,7 @@
 #include "ButtonPolicy.h"
 #include "CardFormat.h"
 #include "DeviceInfo.h"
+#include "EqCurve.h"
 #include "LibraryText.h"
 #include "OutputModel.h"
 #include "PlayGate.h"
@@ -156,6 +157,11 @@ struct AppState {
   uint16_t cpuRunMhz = 160;
   uint8_t btPower = 1;
   bool btPowerPending = false;
+  // The equalizer (docs/EQ.md; app/EqSettings): the preset and the
+  // listener's own curve, and the precut of the curve that plays, in
+  // quarter dB (eqcurve::precutQuartersOf()).
+  eqcurve::EqSetting eq;
+  uint8_t eqPrecutQ = 0;
   // Auto DJ (app/AutoDj::view(); lib/core/AutoDjView): on or off, its
   // settings, whether the card's index is usable (the empty states'
   // button, "Auto DJ from here", Output > Auto DJ's live rows), what holds
@@ -294,6 +300,9 @@ public:
   // "Bluetooth power": PowerChoices' choice, saved and applied at once (a
   // link that is up keeps its level until the next connection).
   virtual void setBtPower(int choice) = 0;
+  // Output > Equalizer: the setting, applied at once (ramped there on the
+  // headphones, no click) and saved once the taps rest.
+  virtual void setEq(const eqcurve::EqSetting& s) = 0;
 
   // ---- the search keys (Output > Search keys; saved) ----
   // searchboards' number (0-3), which Ui::setSearchKeys() has applied:

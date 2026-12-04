@@ -5045,6 +5045,20 @@
     },
     "bytes": 96
   },
+  "output.eq": "Equalizer",
+  "@output.eq": {
+    "context": "Output row (with a chevron): opens the Equalizer page, five bands of tone for the Bluetooth headphones. Also that page's title.",
+    "room": [
+      {
+        "font": "Body",
+        "px": 242
+      },
+      {
+        "font": "Bold",
+        "px": 282
+      }
+    ]
+  },
   "autodj.subtitle": "keeps the queue going",
   "@autodj.subtitle": {
     "context": "The Auto DJ page's header line after its title: what Auto DJ does (adds a track whenever the queue's last one starts).",
@@ -5493,6 +5507,200 @@
       "const": "uitext::kAutoDjLineW"
     },
     "bytes": 96
+  },
+  "eq.subtitle": "for headphones",
+  "@eq.subtitle": {
+    "context": "The Equalizer page's header line after its title: the equalizer works on the Bluetooth headphones only (the built-in speaker plays without it). Beside the title, whole or not at all: its room is English's: 310 - (28 + the title's 82 px in Bold + 8), beside \"Equalizer\".",
+    "room": {
+      "font": "Small",
+      "px": 192
+    }
+  },
+  "eq.preset": "Preset",
+  "@eq.preset": {
+    "context": "Output > Equalizer's first row: which preset plays (its name in a pill at the row's right; a tap takes the next preset).",
+    "room": {
+      "font": "Body",
+      "px": 172,
+      "const": "uitext::kEqTextW"
+    }
+  },
+  "eq.preset_off": "Off",
+  "@eq.preset_off": {
+    "context": "The preset that leaves the music as it is (the equalizer off). In the Preset row's pill, and the Output row's line under Equalizer.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_bass": "Bass boost",
+  "@eq.preset_bass": {
+    "context": "A preset: more bass (+6 dB at 60 Hz, +3 at 230 Hz). In the Preset row's pill, and the Output row's line under Equalizer.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_treble": "Treble boost",
+  "@eq.preset_treble": {
+    "context": "A preset: more treble (+3 dB at 3.6 kHz, +6 at 14 kHz). In the Preset row's pill, and the Output row's line.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_vocal": "Vocal",
+  "@eq.preset_vocal": {
+    "context": "A preset that brings voices forward (+3 dB at 910 Hz and 3.6 kHz, -2 at 60 Hz). In the Preset row's pill, and the Output row's line.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_loudness": "Loudness",
+  "@eq.preset_loudness": {
+    "context": "A preset: the 'loudness' curve, bass and treble up for listening quietly (+5, +2, 0, +2, +4 dB). In the Preset row's pill, and the Output row's line.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_less_bass": "Less bass",
+  "@eq.preset_less_bass": {
+    "context": "A preset: less bass (-6 dB at 60 Hz, -3 at 230 Hz), for headphones with too much of it. In the Preset row's pill, and the Output row's line.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.preset_custom": "Custom",
+  "@eq.preset_custom": {
+    "context": "The listener's own curve, set band by band with the rows' - and +. In the Preset row's pill, and the Output row's line.",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 108
+      },
+      {
+        "font": "Small",
+        "px": 242
+      }
+    ]
+  },
+  "eq.band_bass": "Bass",
+  "@eq.band_bass": {
+    "context": "The 60 Hz band's row: its line under \"60 Hz\" (what the band is).",
+    "room": {
+      "font": "Small",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    }
+  },
+  "eq.band_low_mids": "Low mids",
+  "@eq.band_low_mids": {
+    "context": "The 230 Hz band's row: its line under \"230 Hz\" (the low midrange: warmth, body).",
+    "room": {
+      "font": "Small",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    }
+  },
+  "eq.band_mids": "Mids",
+  "@eq.band_mids": {
+    "context": "The 910 Hz band's row: its line under \"910 Hz\" (the midrange).",
+    "room": {
+      "font": "Small",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    }
+  },
+  "eq.band_presence": "Presence",
+  "@eq.band_presence": {
+    "context": "The 3.6 kHz band's row: its line under \"3.6 kHz\" (presence: the clarity of voices and instruments).",
+    "room": {
+      "font": "Small",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    }
+  },
+  "eq.band_treble": "Treble",
+  "@eq.band_treble": {
+    "context": "The 14 kHz band's row: its line under \"14 kHz\" (the treble, the air).",
+    "room": {
+      "font": "Small",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    }
+  },
+  "eq.level": "Level",
+  "@eq.level": {
+    "context": "Output > Equalizer's last row (no control): how far the whole sound is lowered so the boosted bands can't clip; the level in dB at the row's right.",
+    "room": {
+      "font": "Body",
+      "px": 172,
+      "const": "uitext::kEqTextW"
+    }
+  },
+  "eq.level_cut": "Lowered so nothing clips",
+  "@eq.level_cut": {
+    "context": "The Level row's line when the curve rises above 0 dB somewhere (a boost): everything is lowered by that much, so the loudest band plays at the level it had (the volume makes up the rest).",
+    "room": {
+      "font": "Small",
+      "px": 172,
+      "const": "uitext::kEqTextW"
+    }
+  },
+  "eq.level_full": "Full: nothing to lower",
+  "@eq.level_full": {
+    "context": "The Level row's line when nothing needs lowering: the curve nowhere rises above 0 dB (no band boosted, or a small boost its neighbours' cuts outweigh), so the sound keeps its full level.",
+    "room": {
+      "font": "Small",
+      "px": 172,
+      "const": "uitext::kEqTextW"
+    }
   },
   "settings.screen_off": "Screen off after",
   "@settings.screen_off": {
@@ -9355,8 +9563,12 @@
   },
   "format.khz": "{0} kHz",
   "@format.khz": {
-    "context": "A sample rate in a skipped track's note (\"96 kHz\", \"37.8 kHz\"): toast.why_rate.",
-    "room": null,
+    "context": "A sample rate in a skipped track's note (\"96 kHz\", \"37.8 kHz\"): toast.why_rate. Also the titles of Output > Equalizer's band rows (\"3.6 kHz\", \"14 kHz\"), in Body before the row's stepper.",
+    "room": {
+      "font": "Body",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    },
     "placeholders": {
       "0": {
         "means": "the rate, in kHz",
@@ -9370,8 +9582,12 @@
   },
   "format.hz": "{0} Hz",
   "@format.hz": {
-    "context": "A sample rate that isn't a whole tenth of a kHz (\"44056 Hz\"): toast.why_rate.",
-    "room": null,
+    "context": "A sample rate that isn't a whole tenth of a kHz (\"44056 Hz\"): toast.why_rate. Also the titles of Output > Equalizer's band rows (\"60 Hz\", \"230 Hz\", \"910 Hz\"), in Body before the row's stepper.",
+    "room": {
+      "font": "Body",
+      "px": 132,
+      "const": "uitext::kEqBandTextW"
+    },
     "placeholders": {
       "0": {
         "means": "the rate, in Hz",

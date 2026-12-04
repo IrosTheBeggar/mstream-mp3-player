@@ -11,7 +11,8 @@
 // A Down that stops a moving list takes hold of it and is on nothing; one on
 // a list standing still presses what is under it (a row whole, a bar's
 // button, the source's own row, a button of the A-Z rail), unless that is a
-// divider or an inert row. A drag lifts the press and moves the list. A tap
+// divider, an inert row, or a place on a row that is none of its controls.
+// A drag lifts the press and moves the list. A tap
 // acts on what was pressed; a hold on a row that has one, and on an arrow of
 // the rail, which pages on while it is held. A list with nothing in it has
 // its empty state's buttons.
@@ -82,7 +83,11 @@ public:
   virtual bool topBarIsRow() = 0;
   // A bar's buttons: a row's inline bar, the top bar (its row: -1).
   virtual int actions(int32_t row) = 0;
-  virtual bool pressable(uint32_t row) = 0;  // not a divider
+  // The row is a control where the finger is: not a divider, and on a row
+  // with controls of its own and room between them (Output > Equalizer's
+  // bands: [-] and [+] after the band's name), `x` is on one that does
+  // something now (`rightEdge`: the reading was clamped at the screen's).
+  virtual bool pressable(uint32_t row, int x, bool rightEdge) = 0;
   virtual bool inert(uint32_t row) = 0;      // no press, no tick; its tap says why
   virtual bool holds(uint32_t row) = 0;      // a long press acts on it
   virtual bool selecting() = 0;              // taps tick rows off
@@ -185,7 +190,7 @@ inline void tapItem(int32_t item, const InputEvent& e, const ListLayout& layout,
     }
     case Kind::Row: {
       const auto row = static_cast<uint32_t>(it.row);
-      if (!h.pressable(row)) break;  // a divider: no control, no tick
+      if (!h.pressable(row, e.x, e.atRightEdge())) break;  // a divider, or no control there: no tick
       h.tapTick();
       if (h.selecting()) {
         h.tap(row);
@@ -313,10 +318,11 @@ inline void onEvent(State& s, const InputEvent& e, const ListLayout& layout, Kin
     s.pressedX = e.atRightEdge() ? kLastX : e.x;
     if (s.downItem >= 0) {
       const ListLayout::Item it = layout.item(static_cast<uint32_t>(s.downItem));
-      // A divider, or an inert row: no press look, no tick.
+      // A divider, an inert row, or a place on the row that is no control:
+      // no press look, no tick.
       if (it.kind == Kind::Row) {
         const auto row = static_cast<uint32_t>(it.row);
-        if (!h.pressable(row) || h.inert(row)) return;
+        if (!h.pressable(row, e.x, e.atRightEdge()) || h.inert(row)) return;
       }
       int button = -1;  // a row, or the source's own row at the head: pressed whole
       if (it.kind != Kind::Row && !sourceRow(it, h)) {

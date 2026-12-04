@@ -27,6 +27,7 @@
 #include "CardTags.h"
 #include "CjkGlyphs16.h"
 #include "DeviceInfo.h"
+#include "EqView.h"
 #include "FilterGrid.h"
 #include "GlyphStore.h"
 #include "HostStatus.h"
@@ -4089,6 +4090,7 @@ void test_header_subs_fit() {
         {"About", 28, S::about_title, tr(S::about_subtitle), 0, true},
         {"Language", 28, S::language_title, tr(S::language_subtitle), 0, true},
         {"Auto DJ", 28, S::output_autodj, tr(S::autodj_subtitle), 0, true},
+        {"Equalizer", 28, S::output_eq, tr(S::eq_subtitle), 0, true},
         {"first boot", 12, S::language_title, tr(S::language_first_boot_sub), 0, true},
         {"Queue (empty)", 12, S::queue_title, tr(S::queue_empty_sub), 0, true},
         {"Device info", 28, S::about_device_info, tr(S::device_info_subtitle), 0, false},
@@ -5384,6 +5386,52 @@ void test_search_texts_fit() {
   TEST_ASSERT_EQUAL_INT(312 - 16, uitext::kSearchMoreW);
 }
 
+// Output > Equalizer (lib/core EqView; docs/EQ.md section 8), in every
+// language: the Output row's title and line, the page's title, the Preset
+// row (its title, the curve under it at its widest, every preset's name in
+// the pill, Body else Small), each band's row (its frequency and name before
+// the stepper), the Level row (its title, both its lines, the widest level),
+// and every gain in the stepper (numbers and "dB": the same everywhere).
+void test_eq_texts_fit() {
+  using namespace uitext;
+  namespace ev = eqview;
+  const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16);
+  char buf[48];
+  for (uistr::Lang lang : kAllLangs) {
+    if (!uistr::hasCatalogue(lang)) continue;
+    uistr::setLang(lang);
+    fits(body, tr(S::output_eq), 242);  // the Output row: x 44 to the chevron
+    fits(bold, tr(S::output_eq), 310 - 28);  // the page's title (the header: after the back arrow)
+    fits(body, tr(S::eq_preset), kEqTextW);
+    fits(body, tr(S::eq_level), kEqTextW);
+    fits(small, tr(S::eq_level_cut), kEqTextW);
+    fits(small, tr(S::eq_level_full), kEqTextW);
+    for (int p = 0; p < eqcurve::kPresets; ++p) {
+      const char* name = tr(ev::presetText(static_cast<eqcurve::Preset>(p)));
+      fitsIn(body, small, name, kEqPillW - kSettingPillPad);
+      fits(small, name, 242);  // the Output row's line
+    }
+    for (int b = 0; b < eqcurve::kBands; ++b) {
+      ev::bandLabel(b, buf, sizeof(buf));
+      fits(body, buf, kEqBandTextW);
+      fits(small, tr(ev::bandText(b)), kEqBandTextW);
+    }
+    // The widest curve: "+12" on every band ('+' is the widest sign in Small:
+    // "+12 +12 +12 +12 +12 dB" takes the whole 172 px; all -12 takes 142).
+    eqcurve::Gains worst;
+    for (int8_t& d : worst.db) d = 12;
+    eqcurve::curveText(worst, buf, sizeof(buf));
+    fits(small, buf, kEqTextW);
+    ev::levelText(63, buf, sizeof(buf));  // (all five at +12: 15.66 dB, its quarter dB up: 15.75)
+    fits(body, buf, kEqPillW - kSettingPillPad);
+  }
+  uistr::setLang(uistr::Lang::En);
+  for (int db = eqcurve::kMinDb; db <= eqcurve::kMaxDb; ++db) {
+    ev::gainText(db, buf, sizeof(buf));
+    fits(body, buf, kEqValueW - 4);
+  }
+}
+
 // The Albums list's line when no album fits (Body, centred).
 void test_filter_empty_line_fits() {
   const Vlw body(kVlwSans16);
@@ -6177,6 +6225,7 @@ int main(int, char**) {
   RUN_TEST(test_sleep_timer_texts_fit);
   RUN_TEST(test_idle_power_off_texts_fit);
   RUN_TEST(test_power_settings_texts_fit);
+  RUN_TEST(test_eq_texts_fit);
   RUN_TEST(test_touch_calibration_texts_fit);
   RUN_TEST(test_dance_texts_fit);
   RUN_TEST(test_boot_texts_fit);

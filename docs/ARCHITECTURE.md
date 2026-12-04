@@ -47,6 +47,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  StatsRank  StatsMap  PathHashWalk (their lists, their map)   |
               |  StatsVisit (their pages' snapshot, its grades, the phase)    |
               |  StatsView  StatsText  IdView (their pages; the queue's view) |
+              |  EqCurve  EqStage  EqView (the equalizer: docs/EQ.md)         |
               +------------------------------+--------------------------------+
                                              |
               +------------------------------+--------------------------------+
@@ -78,6 +79,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  app/PlayHistory (the play log on the card: plays.jnl, NVS)   |
               |  app/ListeningStats (listening stats: stats.bin, console H)   |
               |  app/StatsLists (their lists, the pages' asks: console H)     |
+              |  app/EqSettings (the equalizer's setting: NVS, BtSink, Q)     |
               |  main.cpp: input events, Bluetooth events, UiHost             |  ESP8266Audio
               +---------------------------------------------------------------+
 ```
@@ -91,7 +93,8 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
  decode task (core 1, prio 2, 16 KB internal stack; GaplessEngine at a file's end)
    ─► RingOutput (TrimFeed: gapless trim; RingFeed: RateConverter to 44.1 kHz, a 256-frame stage)
    ─► PcmRing (PSRAM, 64k frames ≈ 1.5 s, always 44.1 kHz)
-        ├─► BtSink: ESP32-A2DP data callback (Bluedroid's BTC task, 44.1 kHz)
+        ├─► BtSink: ESP32-A2DP data callback (Bluedroid's BTC task, 44.1 kHz):
+        │     the volume, the equalizer (docs/EQ.md), the sleep timer's fade
         └─► SpeakerSink: pump task ─► M5.Speaker.playRaw (44.1 kHz in and out, mono)
 ```
 
@@ -412,6 +415,22 @@ The rules that keep it deadlock- and glitch-free:
   only while the outputs play silence (a confirmed pause). At 1.0 it is
   bit-exact. It is our gain only: no AVRCP absolute volume is ever sent
   for it.
+- **The equalizer is one more stage on Bluetooth, after the gain and before
+  the sleep timer's fade** (`EqStage`, in BtSink; [EQ.md](EQ.md); host-tested
+  in test_eq and test_output_chain). Five bands in float state-variable
+  filters (ESP-DSP's direct form II biquad was -60..-67 dBFS of noise on
+  bass), the curve played less its own peak (the precut), so its response
+  is at or below 0 dB at every frequency and the stages still never add
+  level. Its curve is an atomic word from the loop (Output > Equalizer, the
+  console's `Q`; app/EqSettings saves it in NVS `eq`); the callback ramps
+  to a new one in ~93 ms with its coefficients moved per frame (no click),
+  and restarts with the gain stage. A flat curve is a bypass, bit-exact.
+  EqStage.cpp's functions are compiled at -O2 (a pragma; GCC leaves its
+  constructor at -Os): at the build's -Os the stage took 42 % more cycles,
+  the output bit for bit the same (EQ.md sections 4 and 9).
+  After the tap, so the beat tracker hears the music as decoded; not on
+  the speaker. The stats line's `eq=` is by the setting: `off`, or its
+  share of a core there (`on/no-audio` with no stream).
 - **The speaker amp is on only while the speaker is used** (`AmpGate`,
   host-tested in test_output_chain; docs/ENERGY.md item 5). The pump
   switches the NS4168 (AXP192 GPIO2) and M5.Speaker's I2S off
@@ -432,7 +451,7 @@ The rules that keep it deadlock- and glitch-free:
 | Task | Core | Priority | Notes |
 |---|---|---|---|
 | Bluetooth controller + host (Bluedroid) | 0 | high | ~70 KB internal RAM, claimed at boot |
-| A2DP data callback | 0 (Bluedroid's BTC task, BTC_TASK) | high | 128 frames at a time, several per ~30 ms tick; applies the volume ramp; never blocks or logs. ESP-IDF 5.5's A2DP source has no media task of its own: this is the task that also runs the GAP and AVRCP callbacks, which queue their events to BtAppT (below). If BtAppT's queue (20 entries) is full, each such event blocks BTC_TASK, and the audio, for up to 10 ms |
+| A2DP data callback | 0 (Bluedroid's BTC task, BTC_TASK) | high | 128 frames at a time, several per ~30 ms tick; applies the volume ramp and the equalizer (docs/EQ.md: 4.99 % of core 0 at 240 MHz while Loudness streamed for 10 min on its first build, 5.57 % over 4 min on another track since, ~9-10 % for the ~93 ms of a change's ramp; the console's bench `Qb`, on core 1: 4.70 % / 7.83 % at 240 MHz, 7.06 % / 11.70 % at 160; nothing when flat); never blocks or logs. Its 8,192 B stack: 1,528 B used at most through a stream with the equalizer on (the stats line's `btc_stack_free=`, 2026-12-03). ESP-IDF 5.5's A2DP source has no media task of its own: this is the task that also runs the GAP and AVRCP callbacks, which queue their events to BtAppT (below). If BtAppT's queue (20 entries) is full, each such event blocks BTC_TASK, and the audio, for up to 10 ms |
 | ESP32-A2DP app task (BtAppT) | 0 | 15 | connection, stream and AVRCP handlers (`PlayerA2dp`); 6 KB stack; blocks 10 s at stack-up; must keep its queue drained (no long work in a handler) |
 | decode | 1 | 2 | 16 KB stack in internal RAM (flash reads can't use a PSRAM stack); decodes and converts to 44.1 kHz (the converter, measured with `Rb`: 1.4 M cycles per second of audio for 44.1 kHz's passthrough, the old path, 5 cycles a frame cheaper (an MP3 still measures 0.8 points above the build before the converter, its decoder's loop 2 % slower in the new image: RESAMPLER.md section 10b); 5.8-5.9 % of a core at 240 MHz for 48 kHz, 8.8 % at 160: RESAMPLER.md sections 10 and 10b); after a track start, once 500 ms are buffered, it sleeps after each pass so it refills at most 1.5x realtime (`RefillPacer`, on by default: it halved the UI's stall at every start); at a file's end it opens the next track with the ring still full (a gapless join: no refill from empty at natural ends, GAPLESS.md). Its rests are `ulTaskNotifyTake()`, so a request or a new word (`setNext()`) wakes it |
 | speaker pump | 1 | 3 (`SpeakerSink::kPumpPriority`: level with the loop's hold) | three 1024-frame buffers, release-callback handshake; switches the amp and I2S (M5.Speaker end/begin) off 2 s after it last queued audio and on again before the next buffer (`AmpGate`) |
@@ -2186,21 +2205,28 @@ NVS with those keys and no `moods`. It takes the step from 5 to 6 as a
 0.13.0 unit does, and every key reads as it was written (its epoch, seq,
 boot count and phase kept, the phase standing for `set`, which those
 builds didn't write; no mood filter: `test_nvs_layout`'s matrix has
-it). Schema 7 is schema 6's keys and `ui`/`search_keys`, **Search keys**
+it). Schema 7 is schema 6's keys and what the release after 0.15.0 adds,
+two things in one release, so they share the number as schema 6's three
+do. First, `ui`/`search_keys`, **Search keys**
 (a u8, `searchboards::Board`'s number: 0 Letters, 1 Phone, 2 Smart, 3
 QWERTY), queued and written once the taps rest, read once at boot
 (main.cpp's `loadSearchKeys()`): no key (every unit before it), or a
 value this firmware doesn't know, reads as Letters
 (`nvslayout::searchKeysFrom()`), the letter grid the search had before
-the setting. Its `migrate(6, 7)` step does nothing; 0.15.0 leaves a
-schema-7 NVS as it is and never reads the key (it has no search), and
-back here the keys are as they were. The Bluetooth EQ and the listening
+the setting. Second, `eq`/`setting`, the **Equalizer** (a u32,
+`eqcurve::packSetting()`: the preset in bits 0-3, the listener's own
+curve 5 bits a band from bit 4, a marker in bit 29; [EQ.md](EQ.md)
+section 7), queued with the other settings and read once at boot
+(`app/EqSettings`): no key, or a word this firmware can't read (a later
+one's preset or bits), reads as Off (`nvslayout::eqFrom()`). The
+`migrate(6, 7)` step does nothing for either; 0.15.0 leaves a schema-7
+NVS as it is and never reads the keys (it has no search and no
+equalizer), and back here they are as they were. The equalizer was merged
+after the search keys, so a build of main from between the two wrote 7
+with no `eq`: the same number, the equalizer off. The listening
 stats' S6 (`clock`/`tz`, the time zone, an i16:
-[LISTENING-STATS.md](LISTENING-STATS.md) 5.10), neither merged yet, each
-need a number past 6 too. The search keys took 7, so each of the two
-takes the next number when it lands (8, then 9), unless it ships in one
-release with the search keys (it shares 7) or with the other (the two
-share one), as `touch_off`, `plays` and `clock` share 6.
+[LISTENING-STATS.md](LISTENING-STATS.md) 5.10), not merged yet, needs a
+number too: 7 if it ships in this release as well, else the next one, 8.
 The rules:
 
 - **Never reuse a key name** (or a namespace) for anything else, even after
@@ -2229,8 +2255,8 @@ The rules:
   `app/NvsLater`; when, `lib/core/SaveLater`, host-tested in
   test_save_later). The screen's off-after, brightness and Touch when
   off, the idle
-  power-off, the Bluetooth power, the repeat mode, Auto DJ's keys and the
-  search keys are
+  power-off, the Bluetooth power, the repeat mode, Auto DJ's keys, the
+  search keys and the equalizer's setting are
   queued (the value applies at once) and written 1.5 s after the last
   change, 6 s after the first at most, each namespace opened once, with
   one `[nvs] saved ...` line; a key queued again is written once, with its
@@ -2254,8 +2280,9 @@ schema 6's touch_off); `ui`
 resume, and schema 2's
 repeat); `autodj` (schema 4's on, mode, floor, match, and schema 5's
 moods); `plays` (schema 6's epoch, seq, boots); `clock` (schema 6's
-phase, an i32, and set, a u8). Schema 6's are the same without
-`search_keys`, schema 5's without `touch_off`, `plays` and
+phase, an i32, and set, a u8); `eq` (schema 7's setting). Schema 6's are
+the same without `search_keys` and `eq`, schema 5's without `touch_off`,
+`plays` and
 `clock` too (a unit that ran PR #27's builds has the last two all the same,
 but for `clock`/`set`),
 schema 4's without `moods` too, schema 3's without
@@ -3332,8 +3359,9 @@ strings.
   are main's sizes (`ui::Ui` held at 9,416 B by a `static_assert` since
   S3b; 9,520 B since the pages' untangling, 9,584 B since `StatsPage`,
   9,608 B since the list's row source in parts, 9,560 B since the A-Z
-  rail's three buttons, 9,568 B since Now Playing's volume keys and
-  9,608 B since the Library's search: the UI
+  rail's three buttons, 9,568 B since Now Playing's volume keys,
+  9,608 B since the Library's search and 9,640 B since the equalizer's
+  page: the UI
   section's "The pages' objects"). S3a first
   carved the snapshot as a plain block, and the device's run 3a-4
   (2026-11-21) found that, held, it moved main's
@@ -4101,6 +4129,30 @@ Queue, Dance and Output (with its Pair and About pages).
   (before `drawnScreen_`), so ui::Ui is still 9,608 B; IRAM, `.data` and
   `.bss` main's again, the image 12,816 B larger than PR #82's (4,761,344 B
   on `core2`, 2026-11-30); not yet on a device.
+  The equalizer (Output > Equalizer, 2026-12-03; [EQ.md](EQ.md)) is the
+  Output tab's seventh object, `EqPage` (`src/ui/EqPage.cpp`): what its
+  rows show, what a tap does, where a row is a control and which rows a
+  change draws again are lib/core's `EqView`, host-tested. It made
+  `ui::Ui` **9,640 B** (+32 over main 74e4ca8's 9,608; gdb: `EqPage` 28 B,
+  the 20 B each page of the tab has and 7 B of what its rows show;
+  `AppState` 496 B to 504, the setting and its precut; less 4 B of
+  alignment the two took up; the root's Equalizer row's drawn preset is
+  `OutputPage`'s last padding byte, so that page is 60 B still). IRAM is
+  main's to the byte; `.bss` is 1,352 B and `.data` 80 B over it, the
+  audio's and the settings' (`EqStage` in `BtSink`, 1,324 B; EQ.md
+  section 9), not the UI's; the image is 16,576 B larger (4,778,560 B on
+  `core2`). Run on the owner's Core2 by hand on 2026-12-03 (EQ.md section
+  10.1): 60 taps on the page acted on, 10 with nothing to do did nothing,
+  21 saves; a tap was never a slow event, and the pass after a preset's
+  tap, which draws up to seven rows again, was 42-43 ms without music
+  and up to 90 ms with it.
+  A band's row there has controls of its own and room before them (its
+  name, then [-] and [+]), which no list had: `ListView::Source` gained
+  `pressableAt()` (a sixth hook one page alone answers; by default the
+  row's `pressable()`), and the touch rules ask it with the finger's place
+  (`listtouch::Host::pressable(row, x, rightEdge)`, test_list_touch), so a
+  touch on the name, or on a sign with the band at its end, neither lights
+  the row nor ticks, and its tap does nothing.
   **The console's commands have files of their own** (2026-11-29, the
   round's housekeeping; they are in every build still, the release's
   checks drive the device through them). The UI's (`ui...`:
@@ -5926,7 +5978,9 @@ Queue, Dance and Output (with its Pair and About pages).
   screen goes off, then "Search again", a tap on it), the audio devices found,
   their kind and 4 signal bars, in the order found so no row moves under a
   finger; a tap pairs, after a confirmation when it replaces the
-  remembered pair, and goes back to the card), **Auto DJ** (its page:
+  remembered pair, and goes back to the card), **Equalizer** (the preset
+  under it; its page: Preset, a row a band with [-] the gain [+], Level:
+  [EQ.md](EQ.md) section 8), **Auto DJ** (its page:
   below), **Haptics** on/off (the
   input layer's saved setting), **Screen off after** and **Brightness**
   (the screen policy's; the value in a pill, a tap takes the next choice,
@@ -6370,11 +6424,11 @@ Queue, Dance and Output (with its Pair and About pages).
   works); 1, 3 and 4 write their snapshot into the Dance tab's block
   (refused while that tab is up), and 1-9 are refused under `uil<n>`;
   `uiSx0` the card's own again, `uiSx` the list (LISTENING-STATS.md
-  9.3). `uiO<p|j|l|a|d>` shows a page of the Output tab over its root, as
+  9.3). `uiO<p|e|j|l|a|d>` shows a page of the Output tab over its root, as
   a tap on its row opens it (p Pair, whose search starts as a tap's does
-  and stops on the way out; j Auto DJ, l Language, a About, d About's
-  Device info over About), so a session has no need of a finger on a list
-  of settings. `uiQ` prints the Library's search (open or not, over which
+  and stops on the way out; e Equalizer, j Auto DJ, l Language, a About,
+  d About's Device info over About), so a session has no need of a finger
+  on a list of settings. `uiQ` prints the Library's search (open or not, over which
   index, the query, what it found, the keys live, the last work's items,
   names and time, its block, the board and, on the phone's keys, what the
   query spells; no wake); `uiQk<keys>` presses keys as taps do (a-z, `_`

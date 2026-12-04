@@ -56,6 +56,12 @@ uint8_t repeatFrom(bool have, uint8_t stored) { return have && stored < kRepeatM
 
 uint8_t offTouchFrom(bool have, uint8_t stored) { return have && stored < kOffTouches ? stored : 0; }
 
+eqcurve::EqSetting eqFrom(bool have, uint32_t stored) {
+  eqcurve::EqSetting s;  // Off, a flat curve of their own
+  if (have) eqcurve::unpackSetting(stored, s);  // (refused: s untouched)
+  return s;
+}
+
 uistr::Lang langFrom(bool have, const char* stored) {
   uistr::Lang l = uistr::Lang::En;
   if (!have || !stored || !uistr::langOf(stored, &l)) return uistr::Lang::En;

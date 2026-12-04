@@ -91,6 +91,14 @@ void printStats() {
   // change is logged as "[bt] link mode:"). search: how
   // the Core2 looks for them while unlinked (burst, backoff, resting, scan,
   // idle); radio: the share of the last minute spent paging or scanning.
+  // btc_stack_free: the same of the data callback's task (Bluedroid's
+  // BTC_TASK, 8,192 B: SBC's encoder and the equalizer run on it; 0 before
+  // the first callback).
+  // eq: the equalizer (docs/EQ.md), by its setting: off (a flat curve: its
+  // bypass, after any ramp back); with a curve, its share of a core in the
+  // data callback since the last line and the samples it held at full scale
+  // since boot (clip), or on/no-audio when no callback ran since the last
+  // line (no stream: it applies at the next one).
   const BtSink::Stats b = bt.stats();
   char gain[12] = "mute";
   if (b.gainQ15 > 0) snprintf(gain, sizeof(gain), "%.1fdB", 20.0f * log10f(b.gainQ15 / 32768.0f));
@@ -102,11 +110,21 @@ void printStats() {
   } else if (b.rssiKnown) {
     snprintf(rssi, sizeof(rssi), "%+ddB", b.rssiDelta);
   }
+  char eq[32] = "off";
+  if (b.eqOn && b.eqFrames > 0) {
+    const float load = 100.0f * static_cast<float>(b.eqCycles) * 44100.0f /
+                       (static_cast<float>(b.eqFrames) * static_cast<float>(getCpuFrequencyMhz()) * 1e6f);
+    snprintf(eq, sizeof(eq), "%.2f%%/clip=%lu", load, (unsigned long)b.eqClipped);
+  } else if (b.eqOn) {
+    strlcpy(eq, "on/no-audio", sizeof(eq));
+  }
   Serial.printf("[stats] bt vol=%u%% control=%s headphones=%s/127 gain=%s headroom=%.1fdB stream=%s gap=%lums "
-                "rssi=%s mode=%s events_dropped=%lu btapp_stack_free=%lu search=%s radio=%d%%/min\n",
+                "rssi=%s mode=%s events_dropped=%lu btapp_stack_free=%lu btc_stack_free=%lu search=%s "
+                "radio=%d%%/min eq=%s\n",
                 (unsigned)b.volume, b.volumeControl, headset, gain, 20.0f * log10f(b.headroomQ15 / 32768.0f),
                 b.stream, (unsigned long)b.maxGapMs, rssi, b.linkMode, (unsigned long)b.eventsDropped,
-                (unsigned long)b.appTaskStackFree, b.reconnect, b.radioBusyPercent);
+                (unsigned long)b.appTaskStackFree, (unsigned long)b.dataTaskStackFree, b.reconnect,
+                b.radioBusyPercent, eq);
 }
 
 void listTracks() {

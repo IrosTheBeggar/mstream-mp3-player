@@ -678,7 +678,7 @@ private:
   // hub: statsview::shelfArg(); its push's ms).
   void statsPrint();
   void statsCommand(const char* a);
-  // The console's uiO<p|j|l|a|d>: a page of the Output tab pushed over its root.
+  // The console's uiO<p|e|j|l|a|d>: a page of the Output tab pushed over its root.
   void outputCommand(char which);
   // ---- the Library's search ----
   // Its block given back when no Search page (nor a results page) is left
@@ -787,9 +787,10 @@ private:
   StatsPage statsPage_;
   QueuePage queuePage_;
   DancePage dancePage_;
-  // The Output tab's six pages: its root, and what its rows open.
+  // The Output tab's seven pages: its root, and what its rows open.
   OutputPage outputPage_;
   PairPage pairPage_;
+  EqPage eqPage_;
   AutoDjPage autoDjPage_;
   LanguagePage languagePage_;
   AboutPage aboutPage_;

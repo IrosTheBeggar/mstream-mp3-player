@@ -3,12 +3,14 @@
 
 // Host test of the Bluetooth output chain as BtSink::onData composes it: the
 // DeclickReader (pause/skip/underrun/output-switch fades), the GainRamp
-// (volume), then the sleep timer's FadeStage, 128 frames per call; and the
+// (volume), the equalizer (EqStage: flat unless a test sets a curve), then
+// the sleep timer's FadeStage, 128 frames per call; and the
 // speaker pump's amp gate (AmpGate: the amp and I2S off 2 s after the
 // speaker goes quiet).
 // Run: pio test -e native
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -17,6 +19,7 @@
 
 #include "AmpGate.h"
 #include "DeclickReader.h"
+#include "EqStage.h"
 #include "FadeStage.h"
 #include "GainRamp.h"
 #include "PcmRing.h"
@@ -32,6 +35,8 @@ struct Chain {
   PcmRing ring{buf.data(), 4096};
   DeclickReader reader{kBt};
   GainRamp gain{vol::kHeadroomQ15};
+  EqStage eq;
+  bool withEq = true;  // false: the chain as it was before the equalizer
   FadeStage fade;
   Chain() {
     ring.setConsumer(kBt);
@@ -42,10 +47,12 @@ struct Chain {
     if (restart) {
       gain.restart();
       reader.reset();
+      if (withEq) eq.restart();
     }
     std::vector<int16_t> out(kCall * 2, 12345);  // garbage: all of it must be overwritten
     reader.fill(out.data(), kCall, playing);
     gain.process(out.data(), kCall);
+    if (withEq) eq.process(out.data(), kCall);
     fade.process(out.data(), kCall, ring.consumer() == kBt);
     return out;
   }
@@ -340,9 +347,87 @@ void test_fade_moves_only_for_the_consumer_and_restore_snaps() {
   TEST_ASSERT_EQUAL_INT16(10000, buf[0]);
 }
 
+// The equalizer in the chain. Flat (its bypass), the chain is the chain
+// without it, bit for bit, through every kind of event: before any curve,
+// and again once a curve that played (through the same events) has ramped
+// back to flat. With a curve, a steady tone at the curve's peak comes out
+// no louder than with none, and a restart still starts from silence.
+void test_eq_in_the_chain() {
+  constexpr int kAmp = 30000;
+  std::mt19937 rng(11);
+  Chain a, b;
+  b.withEq = false;
+  bool playing = true;
+  for (int i = 0; i < 30000; ++i) {
+    // A curve plays from event 10000 (the outputs then differ), and goes
+    // back to flat at 18000: after its ramp (well within 2000 events of
+    // ~150 frames each) the chains are the same again.
+    if (i == 10000) a.eq.set(eqcurve::presetGains(eqcurve::Preset::Loudness));
+    if (i == 18000) a.eq.set(eqcurve::Gains{});
+    const uint32_t op = rng() % 12;
+    const bool restart = rng() % 50 == 0;
+    std::vector<int16_t> in;
+    if (op >= 5) {
+      in.resize(2 * (rng() % 300));
+      for (auto& v : in) v = static_cast<int16_t>(static_cast<int>(rng() % (2 * kAmp + 1)) - kAmp);
+    }
+    const uint16_t gain = static_cast<uint16_t>(rng() % 32769);
+    const bool snap = rng() % 3 == 0;
+    const uint16_t fade = static_cast<uint16_t>(rng() % 40000);
+    for (Chain* c : {&a, &b}) {
+      switch (op) {
+        case 0: break;
+        case 1: c->ring.discardAll(); break;
+        case 2: c->ring.setConsumer(i % 2 ? kBt : kSpeaker); break;
+        case 3: c->gain.request(gain, snap); break;
+        case 4: c->fade.setTarget(fade); break;
+        default: c->ring.write(in.data(), static_cast<uint32_t>(in.size() / 2)); break;
+      }
+    }
+    if (op == 0) playing = !playing;
+    const bool same = a.pull(playing, restart) == b.pull(playing, restart);
+    if (i < 10000 || i >= 20000) TEST_ASSERT_TRUE(same);
+    if (i == 17999) TEST_ASSERT_TRUE(a.eq.engaged());
+  }
+  TEST_ASSERT_FALSE(a.eq.engaged());
+  // Bass boost: +6 dB at 60 Hz, the rest 6.25 dB down (its precut). A tone
+  // near full scale at the curve's peak (found on the curve itself: 44 Hz),
+  // steady: never louder than the chain without it.
+  double peakHz = 20.0, peakDb = -1e9;
+  for (double hz = 20.0; hz < 200.0; hz += 0.5) {
+    const double r = eqcurve::responseDb(eqcurve::presetGains(eqcurve::Preset::Bass), static_cast<float>(hz));
+    if (r > peakDb) peakDb = r, peakHz = hz;
+  }
+  TEST_ASSERT_TRUE(peakHz > 40.0 && peakHz < 48.0);
+  Chain c, d;
+  d.withEq = false;
+  c.eq.set(eqcurve::presetGains(eqcurve::Preset::Bass));
+  c.eq.restart();
+  const uint32_t frames = 44100;
+  std::vector<int16_t> tone(2 * frames);
+  for (uint32_t k = 0; k < frames; ++k)
+    tone[2 * k] = tone[2 * k + 1] = static_cast<int16_t>(std::lround(kAmp * std::sin(2 * M_PI * peakHz * k / 44100.0)));
+  int peakC = 0, peakD = 0;
+  for (uint32_t k = 0; k + kCall <= frames; k += kCall) {
+    for (Chain* x : {&c, &d}) x->ring.write(&tone[2 * k], kCall);
+    const auto oc = c.pull(true, false), od = d.pull(true, false);
+    if (k < frames / 2) continue;  // past the start (the gain's slow rise, the filters' settling)
+    for (int16_t v : oc) peakC = std::max(peakC, std::abs(static_cast<int>(v)));
+    for (int16_t v : od) peakD = std::max(peakD, std::abs(static_cast<int>(v)));
+  }
+  TEST_ASSERT_TRUE(peakD > 20000);
+  TEST_ASSERT_TRUE(peakC <= peakD + 2);
+  // A restart from silence with the curve on: the first frames rise from 0.
+  std::vector<int16_t> loud(2 * 4000, 32000);
+  c.ring.write(loud.data(), 4000);
+  const auto first = c.pull(true, true);
+  TEST_ASSERT_TRUE(std::abs(static_cast<int>(first[0])) < 2000);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_never_adds_level);
+  RUN_TEST(test_eq_in_the_chain);
   RUN_TEST(test_restart_starts_from_silence);
   RUN_TEST(test_pause_keeps_the_ring_and_is_silent);
   RUN_TEST(test_amp_stays_off_until_audio);
