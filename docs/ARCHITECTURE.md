@@ -4140,7 +4140,7 @@ Queue, Dance and Output (with its Pair and About pages).
   `OutputPage`'s last padding byte, so that page is 60 B still). IRAM is
   main's to the byte; `.bss` is 1,352 B and `.data` 80 B over it, the
   audio's and the settings' (`EqStage` in `BtSink`, 1,324 B; EQ.md
-  section 9), not the UI's; the image is 16,592 B larger (4,778,576 B on
+  section 9), not the UI's; the image is 16,576 B larger (4,778,560 B on
   `core2`); not on a device since it joined this tree.
   A band's row there has controls of its own and room before them (its
   name, then [-] and [+]), which no list had: `ListView::Source` gained

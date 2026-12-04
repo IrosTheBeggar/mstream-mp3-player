@@ -436,7 +436,7 @@ test_ui_strings fit every one, the labels in each language's numbers
   allows 9,716). `Qb` borrows 1.3 KB and 512 B while it runs.
 - **IRAM**: none (125,915 of 131,072 B used, main's to the byte: the
   kernel runs from flash, as the rest of the callback always has).
-- **Flash**: the image is 16.6 KB larger (4,778,576 B on `core2`, 76 % of
+- **Flash**: the image is 16.6 KB larger (4,778,560 B on `core2`, 76 % of
   its slot).
 - **Stack** (BTC_TASK, 8,192 B in the framework's sdkconfig, runs the
   callback): at most ~370 B more, from the build's `entry` frame sizes
