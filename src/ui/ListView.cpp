@@ -1455,7 +1455,7 @@ struct ListView::TouchHost final : listtouch::Host {
     const char* labels[3] = {"", "", ""};
     return v.src_->actions(row, labels);
   }
-  bool pressable(uint32_t row) override { return v.src_->pressable(row); }
+  bool pressable(uint32_t row, int x, bool rightEdge) override { return v.src_->pressableAt(row, x, rightEdge); }
   bool inert(uint32_t row) override { return v.src_->inert(row); }
   bool holds(uint32_t row) override { return v.src_->holds(row); }
   bool selecting() override {

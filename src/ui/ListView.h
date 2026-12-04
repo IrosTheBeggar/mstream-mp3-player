@@ -271,6 +271,15 @@ public:
       (void)row;
       return true;
     }
+    // The same, by where the finger is on the row: for a row with controls
+    // of its own and room between them (Output > Equalizer's bands, whose
+    // name is no control, nor a sign at its end). `x` and `rightEdge` as
+    // onTapAt() has them.
+    virtual bool pressableAt(uint32_t row, int x, bool rightEdge) {
+      (void)x;
+      (void)rightEdge;
+      return pressable(row);
+    }
     // A row that is no control but says why when tapped (7.2 item 2: the
     // stats hub's disabled rows). A touch on it neither highlights it nor
     // ticks, and a tap there with the list still at the touch (not one that
@@ -342,6 +351,9 @@ public:
   void refreshAll();
   // One row's look changed: drawn again in place.
   void refreshRow(uint32_t row);
+  // The rows' right edge as drawRow() gets it (Row::right): before the
+  // scrollbar's or the rail's column. For a tap's x against a row's controls.
+  int rowRight() const { return layoutWidth(); }
   // Item 0's look changed, a lead item (the tray's picked cell, the entry
   // row's line: 7.2 item 3): drawn again in place, as refreshRow() draws a
   // data row.

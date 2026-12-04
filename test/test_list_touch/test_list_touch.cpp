@@ -8,7 +8,9 @@
 // what the rules had it do. Each rule by itself, then every one of them
 // against the code as it was in ListView, on random lists and touches (but
 // the A-Z rail's, which have changed since: its three buttons are held to
-// what must be true of them after any touch).
+// what must be true of them after any touch; and a row that is a control
+// only where the finger is on one, added since: both ask the list the same
+// question, with the finger's place).
 // Run: pio test -e native -f test_list_touch
 #include <unity.h>
 
@@ -37,6 +39,7 @@ using T = InputEvent::Type;
 constexpr int kTop = 72;       // the band's first row on the glass (ui/ListView::kTop)
 constexpr int kBand = 168;     // ... and its height: four rows
 constexpr int kRailHitX = 280; // the rail's zone (ui::kEdgeHitX)
+constexpr int kControlsX = 160; // where a row with controls of its own has them (the Fake's every eleventh)
 
 // A list for the rules: what ui/ListView says and does for them, with no
 // glass. What its source says of a row is a rule of the row's number, so a
@@ -108,7 +111,12 @@ struct Fake : listtouch::Host {
   int rowsWidth() override { return width; }
   bool topBarIsRow() override { return barIsRow; }
   int actions(int32_t row) override { return row < 0 ? barButtons : 1 + row % 3; }
-  bool pressable(uint32_t row) override { return row % 5 != 4; }  // every fifth row is a divider
+  // Every fifth row is a divider. Every eleventh has controls of its own at
+  // its right and room before them: no control left of kControlsX.
+  bool pressable(uint32_t row, int x, bool rightEdge) override {
+    if (row % 5 == 4) return false;
+    return row % 11 != 10 || rightEdge || x >= kControlsX;
+  }
   bool inert(uint32_t row) override { return row % 7 == 6; }      // every seventh is inert
   bool holds(uint32_t row) override { return row % 2 == 0; }      // the even rows have a hold
   bool selecting() override { return select; }
@@ -281,6 +289,50 @@ void test_dividers_and_inert_rows() {
   on(f, s, ev(T::Down, 100, rowY(2), 200));
   on(f, s, ev(T::DragStart, 100, rowY(2) - 20, 230));
   on(f, s, ev(T::Tap, 100, rowY(2), 260));
+  EXPECT_NOTHING(f);
+}
+
+// A row with controls of its own and room before them (Output >
+// Equalizer's bands: the band's name, then [-] and [+]): a touch on the room
+// is on nothing, as on a divider: no press, no tick, no tap, and the list
+// still scrolls from it. On a control the row presses and its tap acts, with
+// the finger's place; from the screen's edge too, whatever x the panel read.
+void test_a_row_with_room_before_its_controls() {
+  Fake f(40, false, false);
+  State s;
+  f.scroll.jumpTo(32.0f * ListLayout::kPitch);  // row 32 first on screen: such a row, with a hold, no bar
+  on(f, s, ev(T::Down, kControlsX - 1, rowY(0), 10));
+  TEST_ASSERT_EQUAL_INT32(32, s.downItem);
+  TEST_ASSERT_EQUAL_INT32(-1, s.pressedItem);
+  EXPECT_NOTHING(f);
+  on(f, s, ev(T::Tap, kControlsX - 1, rowY(0), 50));
+  EXPECT_NOTHING(f);
+  TEST_ASSERT_TRUE(s.on == Touch::None);
+  // The list moves from there all the same.
+  on(f, s, ev(T::Down, kControlsX - 1, rowY(0), 100));
+  on(f, s, ev(T::DragStart, kControlsX - 1, rowY(0) - 20, 130));
+  TEST_ASSERT_TRUE(s.dragged);
+  TEST_ASSERT_TRUE(f.scroll.phase() == KineticScroll::Phase::Dragging);
+  on(f, s, ev(T::DragEnd, kControlsX - 1, rowY(0) - 20, 160));
+  f.scroll.jumpTo(32.0f * ListLayout::kPitch);
+  f.did.clear();
+  // On a control.
+  on(f, s, ev(T::Down, kControlsX, rowY(0), 200));
+  TEST_ASSERT_EQUAL_INT32(32, s.pressedItem);
+  TEST_ASSERT_EQUAL_INT(kControlsX, s.pressedX);
+  EXPECT(f, "forget 32", "push 32");
+  on(f, s, ev(T::Tap, kControlsX, rowY(0), 250));
+  EXPECT(f, "forget 32", "push 32", "tick", "tapAt 32 160 0");
+  // At the screen's edge: the last control, whatever x was read.
+  on(f, s, atEdge(ev(T::Down, 0, rowY(0), 300)));
+  TEST_ASSERT_EQUAL_INT32(32, s.pressedItem);
+  EXPECT(f, "forget 32", "push 32");
+  on(f, s, atEdge(ev(T::Tap, 0, rowY(0), 350)));
+  EXPECT(f, "forget 32", "push 32", "tick", "tapAt 32 319 1");
+  // A long press on the room is on nothing either (row 32 has a hold).
+  on(f, s, ev(T::Down, 20, rowY(0), 400));
+  on(f, s, ev(T::LongPress, 20, rowY(0), 900));
+  on(f, s, ev(T::Release, 20, rowY(0), 950));
   EXPECT_NOTHING(f);
 }
 
@@ -926,7 +978,7 @@ struct Old {
       }
       case Kind::Row: {
         const auto row = static_cast<uint32_t>(it.row);
-        if (!f.pressable(row)) break;
+        if (!f.pressable(row, e.x, e.atRightEdge())) break;
         f.tapTick();
         if (f.selecting()) {
           f.tap(row);
@@ -986,8 +1038,8 @@ struct Old {
       pressedX_ = e.atRightEdge() ? 320 - 1 : e.x;
       if (downItem_ >= 0) {
         const ListLayout::Item it = f.layout.item(static_cast<uint32_t>(downItem_));
-        if (it.kind == Kind::Row &&
-            (!f.pressable(static_cast<uint32_t>(it.row)) || f.inert(static_cast<uint32_t>(it.row)))) {
+        if (it.kind == Kind::Row && (!f.pressable(static_cast<uint32_t>(it.row), e.x, e.atRightEdge()) ||
+                                     f.inert(static_cast<uint32_t>(it.row)))) {
           return;
         }
         int button = -1;
@@ -1256,6 +1308,7 @@ int main(int, char**) {
   RUN_TEST(test_a_tap_on_a_row);
   RUN_TEST(test_a_tap_that_opens_a_rows_bar);
   RUN_TEST(test_dividers_and_inert_rows);
+  RUN_TEST(test_a_row_with_room_before_its_controls);
   RUN_TEST(test_a_bars_buttons);
   RUN_TEST(test_the_sources_own_rows);
   RUN_TEST(test_a_finger_that_catches_a_moving_list);
