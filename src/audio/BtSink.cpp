@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_bt.h>
+#include <esp_cpu.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 
@@ -2069,8 +2070,15 @@ BtSink::Stats BtSink::stats() {
   s.eventsDropped = eventsDropped_.load(std::memory_order_relaxed);
   const TaskHandle_t task = a2dp.appTask();
   s.appTaskStackFree = task ? uxTaskGetStackHighWaterMark(task) : 0;
+  const TaskHandle_t data = dataTask_.load(std::memory_order_relaxed);
+  s.dataTaskStackFree = data ? uxTaskGetStackHighWaterMark(data) : 0;
   s.reconnect = reconnectPhase();
   s.radioBusyPercent = radioBusyPercent();
+  s.eqOn = eq_.curveWord() != eqcurve::flatWord();  // (a flat curve has no precut: one word)
+  s.eqEngaged = eq_.engaged();
+  s.eqCycles = eqCycles_.exchange(0, std::memory_order_relaxed);
+  s.eqFrames = eqFrames_.exchange(0, std::memory_order_relaxed);
+  s.eqClipped = eq_.clipped();
   return s;
 }
 
@@ -2312,9 +2320,14 @@ int32_t BtSink::onData(Frame* frames, int32_t count) {
   const bool restart =
       s.restart_.callback(nowUs, count, s.streamEpoch_.load(std::memory_order_acquire));
   if (count <= 0) return 0;
+  // (This task, for the stats line's btc_stack_free: a load a call, a store once.)
+  if (!s.dataTask_.load(std::memory_order_relaxed)) {
+    s.dataTask_.store(xTaskGetCurrentTaskHandle(), std::memory_order_relaxed);
+  }
   if (restart) {
     s.gain_.restart();
     s.reader_.reset();
+    s.eq_.restart();  // its curve at once: there is no sound to ramp from
   }
   if (s.restart_.statGapUs() > s.maxGapUs_.load(std::memory_order_relaxed)) {
     s.maxGapUs_.store(s.restart_.statGapUs(), std::memory_order_relaxed);
@@ -2337,9 +2350,20 @@ int32_t BtSink::onData(Frame* frames, int32_t count) {
   // tap marks which were real audio, and where in the track). Copy only,
   // and nothing while the Dance tab isn't up (the tap is switched off).
   if (s.tap_) s.tap_->write(out, want, r.read, r.epoch, r.position, static_cast<uint32_t>(nowUs));
-  // Then the volume, over every frame so its ramps keep real time. All
-  // three stages only ever multiply by at most 1: together they never add level.
+  // Then the volume, over every frame so its ramps keep real time. The
+  // stages only ever multiply by at most 1 (the equalizer at every frequency,
+  // its response held under 0 dB by its precut): together they never add
+  // level. (But for the ~93 ms of a change between two far-apart curves of
+  // the listener's own, when a tone has come out up to 0.75 dB over: under
+  // this stage's 2 dB of headroom. EQ.md section 5.)
   s.gain_.process(out, want);
+  // The equalizer (docs/EQ.md), after the volume (more room for its peaks at
+  // a low software volume) and before the sleep timer's fade. Flat, it is a
+  // bypass: bit-exact, a few cycles.
+  const uint32_t eqStart = esp_cpu_get_cycle_count();
+  s.eq_.process(out, want);
+  s.eqCycles_.fetch_add(esp_cpu_get_cycle_count() - eqStart, std::memory_order_relaxed);
+  s.eqFrames_.fetch_add(want, std::memory_order_relaxed);
   // The sleep timer's fade, after our gain (never above 1, never sent to
   // the headphones as absolute volume). Moved only while Bluetooth is the
   // ring's consumer; otherwise (a fade-out after a handover) applied as it is.

@@ -221,6 +221,10 @@ char SerialConsole::key(char c) {
         Serial.printf("> listening stats \"%s\"\n", arg_.c_str());
         if (actions_.listen) actions_.listen(arg_.c_str());
         break;
+      case Pending::Eq:
+        Serial.printf("> eq \"%s\"\n", arg_.c_str());
+        if (actions_.eq) actions_.eq(arg_.c_str());
+        break;
       case Pending::None:
         break;
     }
@@ -266,6 +270,7 @@ char SerialConsole::key(char c) {
     case 'O': pending_ = Pending::Opus; arg_ = ""; break;
     case 'D': pending_ = Pending::AutoDj; arg_ = ""; break;
     case 'H': pending_ = Pending::Listen; arg_ = ""; break;
+    case 'Q': pending_ = Pending::Eq; arg_ = ""; break;
     default: return 0;  // newlines etc.
   }
   if (pending_ != Pending::None) {

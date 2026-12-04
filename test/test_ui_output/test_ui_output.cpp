@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <string>
 
+#include "EqView.h"
 #include "OutputModel.h"
 #include "RateConverter.h"
 #include "UiStrings.h"
@@ -596,6 +597,186 @@ void test_the_pair_search_stops_after_2_minutes() {
   TEST_ASSERT_FALSE(p.due(500000 + PairSearch::kForMs));
 }
 
+// Output > Equalizer's model (lib/core EqView; docs/EQ.md section 8): its
+// rows, where a touch on a band's stepper lands, and the texts' numbers (the
+// language's decimal mark).
+void test_eq_page() {
+  namespace ev = eqview;
+  TEST_ASSERT_EQUAL_INT(7, ev::kPageRows);
+  TEST_ASSERT_EQUAL_INT(-1, ev::bandOf(ev::PresetRow));
+  TEST_ASSERT_EQUAL_INT(0, ev::bandOf(ev::Band0Row));
+  TEST_ASSERT_EQUAL_INT(4, ev::bandOf(ev::Band4Row));
+  TEST_ASSERT_EQUAL_INT(-1, ev::bandOf(ev::LevelRow));
+  // The stepper at the row's right (312: the list's bar after it), 8 px in;
+  // the gain's halves go to the pills beside them.
+  const int sx = ev::stepperX(312);
+  TEST_ASSERT_EQUAL_INT(312 - 8 - uitext::kEqStepperW, sx);
+  TEST_ASSERT_TRUE(ev::stepHit(20, 312, false) == ev::Hit::None);  // the band's name
+  TEST_ASSERT_TRUE(ev::stepHit(sx - 7, 312, false) == ev::Hit::None);
+  TEST_ASSERT_TRUE(ev::stepHit(sx - 6, 312, false) == ev::Hit::Minus);  // a little off the pill
+  TEST_ASSERT_TRUE(ev::stepHit(sx + 20, 312, false) == ev::Hit::Minus);
+  const int middle = sx + uitext::kEqStepW + uitext::kEqValueW / 2;
+  TEST_ASSERT_TRUE(ev::stepHit(middle - 1, 312, false) == ev::Hit::Minus);
+  TEST_ASSERT_TRUE(ev::stepHit(middle, 312, false) == ev::Hit::Plus);
+  TEST_ASSERT_TRUE(ev::stepHit(311, 312, false) == ev::Hit::Plus);
+  TEST_ASSERT_TRUE(ev::stepHit(5, 312, true) == ev::Hit::Plus);  // the screen's right edge
+  char buf[48];
+  ev::gainText(6, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("+6 dB", buf);
+  ev::gainText(0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("0 dB", buf);
+  ev::gainText(-12, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("-12 dB", buf);
+  // The level, from the precut's quarter dB.
+  struct Level {
+    int quarters;
+    const char* en;
+    const char* de;
+  };
+  const Level levels[] = {{0, "0 dB", "0 dB"},           {24, "-6 dB", "-6 dB"},
+                          {25, "-6.25 dB", "-6,25 dB"},  {26, "-6.5 dB", "-6,5 dB"},
+                          {1, "-0.25 dB", "-0,25 dB"},   {63, "-15.75 dB", "-15,75 dB"},
+                          {127, "-31.75 dB", "-31,75 dB"}};
+  for (const Level& l : levels) {
+    ev::levelText(l.quarters, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING(l.en, buf);
+  }
+  TEST_ASSERT_TRUE(ev::levelLine(0) == uistr::S::eq_level_full);
+  TEST_ASSERT_TRUE(ev::levelLine(1) == uistr::S::eq_level_cut);
+  const char* labels[] = {"60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"};
+  for (int b = 0; b < eqcurve::kBands; ++b) {
+    ev::bandLabel(b, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING(labels[b], buf);
+  }
+  // Every preset and band has its own text.
+  for (int p = 0; p < eqcurve::kPresets; ++p) {
+    const uistr::S text = ev::presetText(static_cast<eqcurve::Preset>(p));
+    for (int o = 0; o < p; ++o) TEST_ASSERT_TRUE(text != ev::presetText(static_cast<eqcurve::Preset>(o)));
+  }
+  for (int b = 0; b < eqcurve::kBands; ++b)
+    for (int o = 0; o < b; ++o) TEST_ASSERT_TRUE(ev::bandText(b) != ev::bandText(o));
+  // In German: the decimal comma.
+  uistr::setLang(uistr::Lang::De);
+  ev::bandLabel(3, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("3,6 kHz", buf);
+  for (const Level& l : levels) {
+    ev::levelText(l.quarters, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING(l.de, buf);
+  }
+  uistr::setLang(uistr::Lang::En);
+}
+
+// A tap on a row of Output > Equalizer (eqview::tap()), and where a row is
+// a control at all (eqview::pressable(): the list lights and ticks only
+// there): the Preset row anywhere, a band's row on its stepper while the
+// band has somewhere to go, the Level row nowhere.
+void test_eq_taps() {
+  namespace ev = eqview;
+  using eqcurve::EqSetting;
+  using eqcurve::Preset;
+  constexpr int kRight = 312;
+  const int sx = ev::stepperX(kRight);
+  const int minusX = sx + 10, plusX = kRight - 10, nameX = 40;
+  EqSetting s;  // Off, a flat curve of their own
+  EqSetting next;
+  // The Preset row: the next preset, wherever the finger is; their own
+  // curve stays as it was.
+  s.custom.db[2] = 5;
+  for (int x : {nameX, minusX, plusX}) {
+    TEST_ASSERT_TRUE(ev::pressable(s, ev::PresetRow, x, kRight, false));
+    TEST_ASSERT_TRUE(ev::tap(s, ev::PresetRow, x, kRight, false, next));
+    TEST_ASSERT_TRUE(next.preset == Preset::Bass);
+    TEST_ASSERT_TRUE(next.custom == s.custom);
+  }
+  // Round: seven taps from Off are Off again.
+  next = s;
+  for (int i = 0; i < eqcurve::kPresets; ++i) {
+    const EqSetting from = next;
+    TEST_ASSERT_TRUE(ev::tap(from, ev::PresetRow, plusX, kRight, false, next));
+  }
+  TEST_ASSERT_TRUE(next == s);
+  // A band's stepper, from a preset: Custom from the preset's curve, a dB.
+  s.preset = Preset::Bass;  // +6 +3 0 0 0
+  TEST_ASSERT_TRUE(ev::tap(s, ev::Band1Row, plusX, kRight, false, next));
+  TEST_ASSERT_TRUE(next.preset == Preset::Custom);
+  const eqcurve::Gains up = next.gains();
+  TEST_ASSERT_EQUAL_INT8(6, up.db[0]);
+  TEST_ASSERT_EQUAL_INT8(4, up.db[1]);
+  TEST_ASSERT_EQUAL_INT8(0, up.db[2]);
+  TEST_ASSERT_TRUE(ev::tap(s, ev::Band4Row, minusX, kRight, false, next));
+  TEST_ASSERT_EQUAL_INT8(-1, next.gains().db[4]);
+  TEST_ASSERT_EQUAL_INT8(6, next.gains().db[0]);
+  // The screen's edge is the +, whatever x the panel read.
+  TEST_ASSERT_TRUE(ev::tap(s, ev::Band0Row, 3, kRight, true, next));
+  TEST_ASSERT_EQUAL_INT8(7, next.gains().db[0]);
+  // The band's name is no control: nothing, and `next` untouched.
+  const EqSetting before = next;
+  TEST_ASSERT_FALSE(ev::pressable(s, ev::Band0Row, nameX, kRight, false));
+  TEST_ASSERT_FALSE(ev::tap(s, ev::Band0Row, nameX, kRight, false, next));
+  TEST_ASSERT_TRUE(next == before);
+  // A band at its end: that sign is none, the other still is.
+  EqSetting top;
+  top.preset = Preset::Custom;
+  top.custom.db[3] = eqcurve::kMaxDb;
+  top.custom.db[0] = eqcurve::kMinDb;
+  TEST_ASSERT_FALSE(ev::pressable(top, ev::Band3Row, plusX, kRight, false));
+  TEST_ASSERT_FALSE(ev::tap(top, ev::Band3Row, plusX, kRight, false, next));
+  TEST_ASSERT_FALSE(ev::pressable(top, ev::Band3Row, 0, kRight, true));  // (the edge: the + too)
+  TEST_ASSERT_TRUE(ev::pressable(top, ev::Band3Row, minusX, kRight, false));
+  TEST_ASSERT_TRUE(ev::tap(top, ev::Band3Row, minusX, kRight, false, next));
+  TEST_ASSERT_EQUAL_INT8(11, next.custom.db[3]);
+  TEST_ASSERT_FALSE(ev::pressable(top, ev::Band0Row, minusX, kRight, false));
+  TEST_ASSERT_TRUE(ev::pressable(top, ev::Band0Row, plusX, kRight, false));
+  TEST_ASSERT_TRUE(next == [&] {
+    EqSetting want = top;
+    want.custom.db[3] = 11;
+    return want;
+  }());
+  // The Level row, and a row there isn't: no control.
+  for (uint32_t row : {static_cast<uint32_t>(ev::LevelRow), static_cast<uint32_t>(ev::kPageRows), 99u}) {
+    TEST_ASSERT_FALSE(ev::pressable(s, row, plusX, kRight, false));
+    TEST_ASSERT_FALSE(ev::tap(s, row, plusX, kRight, false, next));
+  }
+}
+
+// The rows a change draws again (eqview::changedRows()): each row whose
+// text is another, and no other.
+void test_eq_rows_drawn_again() {
+  namespace ev = eqview;
+  using eqcurve::EqSetting;
+  using eqcurve::Preset;
+  auto bit = [](uint32_t row) { return 1u << row; };
+  EqSetting off;
+  TEST_ASSERT_EQUAL_HEX32(0, ev::changedRows(off, 0, off, 0));
+  // Off to Bass boost (+6 +3 0 0 0, its precut 6.25 dB): the preset's row,
+  // the two bands that moved, the level.
+  EqSetting bass = off;
+  bass.preset = Preset::Bass;
+  TEST_ASSERT_EQUAL_HEX32(bit(ev::PresetRow) | bit(ev::Band0Row) | bit(ev::Band1Row) | bit(ev::LevelRow),
+                          ev::changedRows(off, 0, bass, 25));
+  // A band's step: its row, the Preset row (the curve under its title, and
+  // the preset's name when it was a preset), the level when it moved.
+  EqSetting stepped = eqcurve::stepBand(bass, 2, 1);
+  TEST_ASSERT_EQUAL_HEX32(bit(ev::PresetRow) | bit(ev::Band2Row), ev::changedRows(bass, 25, stepped, 25));
+  TEST_ASSERT_EQUAL_HEX32(bit(ev::PresetRow) | bit(ev::Band2Row) | bit(ev::LevelRow),
+                          ev::changedRows(bass, 25, stepped, 26));
+  // Custom with a preset's own curve: only the name in the Preset row's pill.
+  EqSetting same = bass;
+  same.preset = Preset::Custom;
+  same.custom = bass.gains();
+  TEST_ASSERT_EQUAL_HEX32(bit(ev::PresetRow), ev::changedRows(bass, 25, same, 25));
+  // Their own curve changed while a preset plays (the console's Q can't,
+  // but a setting read back might): it shows nowhere.
+  EqSetting kept = bass;
+  kept.custom.db[4] = -7;
+  TEST_ASSERT_EQUAL_HEX32(0, ev::changedRows(bass, 25, kept, 25));
+  // Back to Off from all five at +12: every row.
+  EqSetting all;
+  all.preset = Preset::Custom;
+  for (int8_t& d : all.custom.db) d = 12;
+  TEST_ASSERT_EQUAL_HEX32((1u << ev::kPageRows) - 1, ev::changedRows(all, 63, off, 0));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_card_for_every_link_state);
@@ -618,5 +799,8 @@ int main(int, char**) {
   RUN_TEST(test_the_resting_card);
   RUN_TEST(test_a_burst_that_backs_off_has_failed);
   RUN_TEST(test_the_pair_search_stops_after_2_minutes);
+  RUN_TEST(test_eq_page);
+  RUN_TEST(test_eq_taps);
+  RUN_TEST(test_eq_rows_drawn_again);
   return UNITY_END();
 }

@@ -18,19 +18,20 @@ namespace {
 struct Entry {
   const char* ns = nullptr;
   const char* key = nullptr;
-  uint16_t value = 0;
-  uint8_t width = 1;  // bytes: 1 (putUChar) or 2 (putUShort)
+  uint32_t value = 0;
+  uint8_t width = 1;  // bytes: 1 (putUChar), 2 (putUShort) or 4 (putULong)
 };
 
-// As many as the keys queued (12: the screen's 3, idle_after, bt_tx,
-// repeat, Auto DJ's 5, ui/search_keys). A 13th key would flush the queue
-// early when every one is pending; more room is .bss (12 B an entry).
-constexpr int kMax = 12;
+// As many as the keys queued (13: the screen's 3, idle_after, bt_tx,
+// repeat, Auto DJ's 5, ui/search_keys, eq/setting). A 14th key would flush
+// the queue early when every one is pending; more room is RAM (16 B an
+// entry, its value a u32 since the equalizer's).
+constexpr int kMax = 13;
 Entry queue_[kMax];
 int n_ = 0;
 SaveLater later_;
 
-void put(const char* ns, const char* key, uint16_t value, uint8_t width) {
+void put(const char* ns, const char* key, uint32_t value, uint8_t width) {
   for (int i = 0; i < n_; ++i) {
     if (std::strcmp(queue_[i].ns, ns) == 0 && std::strcmp(queue_[i].key, key) == 0) {
       queue_[i].value = value;
@@ -53,6 +54,8 @@ void put(const char* ns, const char* key, uint16_t value, uint8_t width) {
 void putU8(const char* ns, const char* key, uint8_t value) { put(ns, key, value, 1); }
 
 void putU16(const char* ns, const char* key, uint16_t value) { put(ns, key, value, 2); }
+
+void putU32(const char* ns, const char* key, uint32_t value) { put(ns, key, value, 4); }
 
 bool pending() { return n_ > 0; }
 
@@ -77,8 +80,11 @@ void flushNow() {
       done[j] = true;
       bool ok = false;
       if (open) {
-        ok = queue_[j].width == 1 ? p.putUChar(queue_[j].key, static_cast<uint8_t>(queue_[j].value)) == 1
-                                  : p.putUShort(queue_[j].key, queue_[j].value) == sizeof(uint16_t);
+        switch (queue_[j].width) {
+          case 1: ok = p.putUChar(queue_[j].key, static_cast<uint8_t>(queue_[j].value)) == 1; break;
+          case 2: ok = p.putUShort(queue_[j].key, static_cast<uint16_t>(queue_[j].value)) == sizeof(uint16_t); break;
+          default: ok = p.putULong(queue_[j].key, queue_[j].value) == sizeof(uint32_t); break;
+        }
       }
       if (ok) {
         ++written;

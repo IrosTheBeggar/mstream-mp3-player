@@ -4,8 +4,8 @@
 // Host unit tests for nvslayout: the NVS schema number's boot step, the
 // resume point's versioned blob, the repeat mode's key, the UI's language
 // (schema 3), Auto DJ's settings (schema 4), its mood filter (schema 5),
-// "Touch when off" and the play log's ids (schema 6), the search keys
-// (schema 7).
+// "Touch when off" and the play log's ids (schema 6), the search keys and
+// the equalizer (schema 7).
 // Run: pio test -e native
 #include <unity.h>
 
@@ -291,11 +291,35 @@ void test_resume_blob_unknown_kind_keeps_the_position() {
 // and "screen"/"touch_off", the three of "plays" and "clock"'s phase and
 // set mark (PR #27's card transfer; its builds before it took schema 6
 // wrote "plays" and the phase under 5: nvslayout's comment, and the matrix
-// below), schema 7 schema 6's and "ui"/"search_keys".
+// below), schema 7 schema 6's, "ui"/"search_keys" and "eq"/"setting" (the
+// equalizer, merged after the search keys and before a release: it shares
+// their number, as "touch_off", "plays" and "clock" share 6).
 void test_the_schema_is_seven() {
   TEST_ASSERT_EQUAL_UINT16(7, nvslayout::kCurrent);
   TEST_ASSERT_EQUAL_UINT8(2, nvslayout::kResumeVersion);
   TEST_ASSERT_EQUAL_UINT32(64, nvslayout::kResumeMaxBytes);
+}
+
+// The equalizer as saved (schema 7): absent, or a word unpackSetting()
+// refuses (0, a later firmware's preset or bits), is Off with a flat curve
+// of their own; a valid word is itself. The keys fit NVS's 15 characters.
+void test_eq_from_what_is_saved() {
+  eqcurve::EqSetting bass;
+  bass.preset = eqcurve::Preset::Bass;
+  bass.custom.db[0] = 9;
+  bass.custom.db[4] = -12;
+  const uint32_t word = eqcurve::packSetting(bass);
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(true, word) == bass);
+  const eqcurve::EqSetting off;
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(false, word) == off);  // (absent: whatever was read)
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(true, 0) == off);
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(true, (word & ~0xFu) | 9u) == off);  // a later firmware's preset
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(true, word | 0x80000000u) == off);   // ... or its bits
+  TEST_ASSERT_TRUE(nvslayout::eqFrom(true, 0xFFFFFFFFu) == off);
+  TEST_ASSERT_EQUAL_STRING("eq", nvslayout::kEqNamespace);
+  TEST_ASSERT_EQUAL_STRING("setting", nvslayout::kEqSettingKey);
+  TEST_ASSERT_TRUE(std::strlen(nvslayout::kEqNamespace) <= 15);
+  TEST_ASSERT_TRUE(std::strlen(nvslayout::kEqSettingKey) <= 15);
 }
 
 // The repeat mode as saved: absent, or a value this firmware doesn't
@@ -654,12 +678,13 @@ void test_the_clocks_set_mark() {
 // schema 6), or a later firmware (schema 8: a downgrade to this one), or
 // none; schema 3 added "ui"/"lang", schema 4 "autodj", schema 5
 // "autodj"/"moods", schema 6 "screen"/"touch_off", "plays" and "clock",
-// schema 7 "ui"/"search_keys". The schema's step, the repeat mode, the
-// resume point, the UI's language, Auto DJ's settings, "Touch when off",
-// the play log's ids, the RTC's phase and the search keys, as the boot
-// reads them (NvsSchema::check(), QueueStore::loadRepeat() and
-// loadResume(), app/UiLang, app/AutoDjStore, app/ScreenControl,
-// app/PlayHistory, app/BoardClock, main.cpp's search keys): the resume
+// schema 7 "ui"/"search_keys" and "eq"/"setting". The schema's step, the
+// repeat mode, the resume point, the UI's language, Auto DJ's settings,
+// "Touch when off", the play log's ids, the RTC's phase, the search keys
+// and the equalizer, as the boot reads them (NvsSchema::check(),
+// QueueStore::loadRepeat() and loadResume(), app/UiLang, app/AutoDjStore,
+// app/ScreenControl, app/PlayHistory, app/BoardClock, main.cpp's search
+// keys, app/EqSettings): the resume
 // point survives whole on every row, the mode where a unit had one, every
 // unit but a fresh one is in English with no language picker unless it
 // chose a language, Auto DJ is off with its defaults unless a firmware
@@ -672,7 +697,9 @@ void test_the_clocks_set_mark() {
 // or such a build kept a phase, and nobody's on every other unit (0.13.0's
 // and older, a new one), whose clock is unset until a @time; the search
 // types on the letter grid unless this firmware (or a later one) saved
-// other keys.
+// other keys; and the equalizer is off unless this firmware saved a
+// setting it can read (a build of main from before the equalizer wrote 7
+// too, with no "eq": off).
 void test_migration_matrix() {
   using A = SchemaStep::Action;
   using Kind = ResumeAnchor::Kind;
@@ -713,7 +740,21 @@ void test_migration_matrix() {
     bool haveSearchKeys = false;
     uint8_t searchKeys = 0;
     uint8_t wantSearchKeys = 0;
+    // "eq"/"setting" (schema 7 too: this firmware's and later) and what the
+    // boot reads of it (app/EqSettings): left out, none, so Off.
+    bool haveEq = false;
+    uint32_t eq = 0;
+    eqcurve::EqSetting wantEq{};
   };
+  // This firmware's equalizer: Loudness, with a curve of their own kept.
+  eqcurve::EqSetting loud;
+  loud.preset = eqcurve::Preset::Loudness;
+  loud.custom.db[1] = 4;
+  loud.custom.db[3] = -2;
+  const uint32_t loudWord = eqcurve::packSetting(loud);
+  eqcurve::EqSetting custom = loud;
+  custom.preset = eqcurve::Preset::Custom;
+  const uint32_t customWord = eqcurve::packSetting(custom);
   // This firmware's Auto DJ: on, Stay on seed, 70 %, Harmonic mixing.
   nvslayout::AutoDjStored stayOnSeed;
   stayOnSeed.haveOn = stayOnSeed.haveMode = stayOnSeed.haveFloor = stayOnSeed.haveMatch = true;
@@ -816,11 +857,26 @@ void test_migration_matrix() {
        Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, true, 0, 0},
       {"this firmware, Search keys never changed (schema 7, no key)", true, 7, false, 0, Kind::None, nullptr, false,
        A::None, 0, Lang::En, true, none, off},
+      {"this firmware (schema 7, the equalizer on Loudness, a curve of their own kept)", true, 7, true, 0, Kind::Mp3,
+       "en", true, A::None, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged, 0x1122334455667788ull, true, 37,
+       true, 1, true, true, 1, 1, true, loudWord, loud},
+      {"this firmware, back from a downgrade to 0.15.0 (schema 7 kept, their own curve playing)", true, 7, true, 1,
+       Kind::Opus, "de", true, A::None, 1, Lang::De, false, stayOnSeed, stayOnSeedRead, false, 0, 0, {}, 0, false, 0,
+       false, 0, false, false, 0, 0, true, customWord, custom},
+      {"this firmware after a later one's (schema 7, an equalizer setting it can't read)", true, 7, true, 0,
+       Kind::None, "en", true, A::None, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false,
+       false, 0, 0, true, 0x80000000u | loudWord, eqcurve::EqSetting{}},
+      {"main's builds from before the equalizer (schema 7, Search keys: Phone, no \"eq\")", true, 7, true, 2,
+       Kind::Flac, "en", true, A::None, 2, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
+       0x1122334455667788ull, true, 37, true, 1, true, true, 1, 1},
       {"a later firmware's, back on this one (schema 8, keys this firmware doesn't know)", true, 8, true, 1,
        Kind::Opus, "en", true, A::Newer, 1, Lang::En, false, moody, moodyRead, true, 1, 1, logged,
        0x1122334455667788ull, true, 37, true, 1, true, true, 4, 0},
       {"a later firmware's, back on this one (schema 8, Smart kept)", true, 8, false, 0, Kind::None, "de", true,
        A::Newer, 0, Lang::De, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, true, 2, 2},
+      {"a later firmware's, back on this one (schema 8, the equalizer's setting kept)", true, 8, true, 0, Kind::Mp3,
+       "en", true, A::Newer, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, false, 0, 0,
+       true, loudWord, loud},
   };
   for (const Unit& u : units) {
     const SchemaStep s = nvslayout::schemaStep(u.haveSchema, u.schema);
@@ -859,6 +915,9 @@ void test_migration_matrix() {
     // a later firmware's keys, is Letters.
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(u.wantSearchKeys, nvslayout::searchKeysFrom(u.haveSearchKeys, u.searchKeys),
                                     u.ran);
+    // The equalizer (app/EqSettings): migrate(6, 7) writes nothing; absent,
+    // or a later firmware's word, is Off.
+    TEST_ASSERT_TRUE_MESSAGE(nvslayout::eqFrom(u.haveEq, u.eq) == u.wantEq, u.ran);
     QueueResume saved = u.kind == Kind::None ? sample() : anchored();
     saved.anchor.kind = u.kind;
     if (u.kind == Kind::Flac || u.kind == Kind::Opus) {  // the FLAC model: no byte fields
@@ -884,7 +943,8 @@ void test_migration_matrix() {
   // and "clock" never read (a touch wakes the screen there, it keeps no
   // play log and reads the RTC to the second), and back here each is as it
   // was. To 0.15.0 (schema 6) from this firmware: the same, "search_keys"
-  // never read (it has no search), and back here the keys are as they were.
+  // and "eq" never read (it has no search and no equalizer), and back here
+  // the keys and the setting are as they were.
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 5, 4).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 6, 4).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 6, 5).action));
@@ -923,6 +983,7 @@ int main(int, char**) {
   RUN_TEST(test_resume_blob_opus_anchor);
   RUN_TEST(test_resume_blob_unknown_kind_keeps_the_position);
   RUN_TEST(test_the_schema_is_seven);
+  RUN_TEST(test_eq_from_what_is_saved);
   RUN_TEST(test_touch_when_off_from_what_is_saved);
   RUN_TEST(test_repeat_from_what_is_saved);
   RUN_TEST(test_language_from_what_is_saved);

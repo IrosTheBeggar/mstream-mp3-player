@@ -397,6 +397,7 @@ enum class S : uint16_t {
   output_autodj_sub_waiting,  // Waiting · {0}
   output_autodj_sub_paused,  // Paused · {0}
   output_autodj_sub_off,  // Off
+  output_eq,  // Equalizer
   autodj_subtitle,  // keeps the queue going
   autodj_on_sub,  // adds a track as the last one starts
   autodj_anchor,  // Anchor
@@ -432,6 +433,23 @@ enum class S : uint16_t {
   autodj_status_waits_sleep,  // Waiting: sleep timer set to End of queue
   autodj_status_waits_fit,  // Waiting: no track fits the filters
   autodj_status_paused,  // Paused: tracks failed to play
+  eq_subtitle,  // for headphones
+  eq_preset,  // Preset
+  eq_preset_off,  // Off
+  eq_preset_bass,  // Bass boost
+  eq_preset_treble,  // Treble boost
+  eq_preset_vocal,  // Vocal
+  eq_preset_loudness,  // Loudness
+  eq_preset_less_bass,  // Less bass
+  eq_preset_custom,  // Custom
+  eq_band_bass,  // Bass
+  eq_band_low_mids,  // Low mids
+  eq_band_mids,  // Mids
+  eq_band_presence,  // Presence
+  eq_band_treble,  // Treble
+  eq_level,  // Level
+  eq_level_cut,  // Lowered so nothing clips
+  eq_level_full,  // Full: nothing to lower
   settings_screen_off,  // Screen off after
   settings_screen_off_sub,  // dims first, then off
   settings_screen_never_sub,  // stays on: more battery
@@ -776,7 +794,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 767;
+inline constexpr unsigned kStrings = 785;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

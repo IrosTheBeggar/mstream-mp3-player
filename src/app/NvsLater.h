@@ -23,6 +23,7 @@ namespace nvslater {
 
 void putU8(const char* ns, const char* key, uint8_t value);
 void putU16(const char* ns, const char* key, uint16_t value);
+void putU32(const char* ns, const char* key, uint32_t value);
 // Every loop pass: the write, when it is due.
 void loop(uint32_t nowMs);
 // What is queued, written now (nothing queued: nothing).

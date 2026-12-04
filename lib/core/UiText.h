@@ -605,6 +605,20 @@ inline constexpr int kSettingSubW = 204;
 inline constexpr int kSettingPillW = 78;  // "160 MHz" (69 px) in its pill
 inline constexpr int kSettingPillPad = 4;  // a value has the pill less this (centred), else Small
 inline constexpr int kSettingValueSubW = 312 - 8 - kSettingPillW - 8 - 44;  // from x 44, the row's right 312
+// Output > Equalizer (docs/EQ.md section 8; lib/core EqView). Its Preset
+// and Level rows: the title (Body) and its line (Small) from x kEqX up to
+// 8 px before a kEqPillW room at the row's right: the preset's name in a
+// pill (Body, else Small; a tap takes the next preset), the level as text
+// (no control). A band's row: its frequency (Body) and its name (Small)
+// from x kEqX up to 8 px before the stepper at the row's right, 8 px in:
+// [-] (kEqStepW), the gain (kEqValueW, Body, centred), [+] (kEqStepW).
+inline constexpr int kEqX = 12;
+inline constexpr int kEqPillW = 112;
+inline constexpr int kEqTextW = 312 - 8 - kEqPillW - 8 - kEqX;  // 172
+inline constexpr int kEqStepW = 44;
+inline constexpr int kEqValueW = 64;
+inline constexpr int kEqStepperW = 2 * kEqStepW + kEqValueW;  // 152
+inline constexpr int kEqBandTextW = 312 - 8 - kEqStepperW - 8 - kEqX;  // 132
 // A CPU speed change: the dialog (ui/Overlays' Dialog, no icon: the title
 // in Bold over kDialogTitleW, the body in Small over the same 260 px, 3
 // lines), [Cancel] and [Restart] (kDialogButtonTextW). PowerChoices has

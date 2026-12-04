@@ -48,6 +48,9 @@ enum class PageKind : uint8_t {
   // pushed: nothing shows once that has changed).
   Search,
   SearchResults,
+  // Output > Equalizer: its preset, five bands and level (docs/EQ.md). The
+  // last: the kinds before it keep their numbers.
+  Eq,
 };
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).

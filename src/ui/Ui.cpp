@@ -65,10 +65,17 @@ using uistr::S;
 // the finger, the keys waiting, their count and whether the work is the
 // precompute (7 B), 1 B of padding). The search keys (Output > Search
 // keys) took that byte for their board, and one of OutputPage's padding
-// bytes (before drawnScreen_) for the board its row drew: no growth. A
-// byte that isn't accounted for fails here: it goes to the owner with the
-// figure, not into the carve.
-static_assert(sizeof(Ui) == 9608, "ui::Ui is 9,608 B (every byte of it is the owner's call: say what changed)");
+// bytes (before drawnScreen_) for the board its row drew: no growth. The
+// equalizer (Output > Equalizer, 2026-12-03) made it 9,640 B (+32, gdb:
+// its page, EqPage, 28 B: the 20 B of bases and touch state each page of
+// the tab has, and what its rows show, 7 B: the setting, 6, and the
+// precut's quarter dB, with 1 B of padding; AppState 496 B to 504, the
+// setting and that quarter dB again, 7 B and 1 of padding; less 4 B of
+// the Ui's alignment that the two took up. The Equalizer row's preset as
+// drawn is OutputPage's last padding byte before drawnScreen_: no growth
+// there). A byte that isn't accounted for fails here: it goes to the owner
+// with the figure, not into the carve.
+static_assert(sizeof(Ui) == 9640, "ui::Ui is 9,640 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
@@ -105,6 +112,7 @@ const char* pageKindName(uint8_t kind) {
     case PageKind::StatsWeek: return "StatsWeek";
     case PageKind::Search: return "Search";
     case PageKind::SearchResults: return "SearchResults";
+    case PageKind::Eq: return "Eq";
     default: return "-";
   }
 }
@@ -145,6 +153,7 @@ Ui::Ui(UiHost& host, Input& input, PlaybackController& player, QueueModel& queue
       dancePage_(*this),
       outputPage_(*this),
       pairPage_(*this),
+      eqPage_(*this),
       autoDjPage_(*this),
       languagePage_(*this),
       aboutPage_(*this),
@@ -366,6 +375,7 @@ Page* Ui::pageFor(uint8_t kind) {
     case PageKind::DeviceInfo: return &deviceInfoPage_;
     case PageKind::Language: return &languagePage_;
     case PageKind::AutoDj: return &autoDjPage_;
+    case PageKind::Eq: return &eqPage_;
     default: return &nowPlaying_;
   }
 }

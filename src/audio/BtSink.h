@@ -11,6 +11,7 @@
 
 #include "AudioTap.h"
 #include "DeclickReader.h"
+#include "EqStage.h"
 #include "GainRamp.h"
 #include "OutputModel.h"
 #include "PairFinds.h"
@@ -116,6 +117,13 @@ public:
     uint32_t modeChanges;       // mode changes the controller reported (a sniff mid-stream: a stutter's cause)
     uint32_t eventsDropped;     // events lost because the loop didn't collect them
     uint32_t appTaskStackFree;  // bytes of ESP32-A2DP's app task (BtAppT) stack never used
+    uint32_t dataTaskStackFree; // ... and of the data callback's task (Bluedroid's BTC_TASK, 8,192 B: the
+                                // equalizer runs on it); 0 before the first callback
+    bool eqOn;                  // the equalizer's curve (the setting) isn't flat
+    bool eqEngaged;             // its stage filters (as of the last data callback)
+    uint32_t eqCycles;          // CPU cycles the data callback spent in it since the last stats()
+    uint32_t eqFrames;          // frames it was handed since the last stats()
+    uint32_t eqClipped;         // samples it held at full scale since boot
   };
 
   // Starts the Bluetooth stack. Call early: it claims ~70 KB of internal RAM,
@@ -311,6 +319,13 @@ public:
   void setTapOn(bool on) {
     if (tap_) tap_->setEnabled(on);
   }
+  // The equalizer (docs/EQ.md): the curve the data callback plays from its
+  // next block on (its word, eqcurve::pack(): app/EqSettings works it out
+  // once a change), ramped there without a click; flat is a bit-exact
+  // bypass. Any task, one at a time (an atomic word).
+  void setEqWord(uint32_t word) { eq_.setWord(word); }
+  bool eqEngaged() const { return eq_.engaged(); }
+  uint32_t eqClipped() const { return eq_.clipped(); }  // samples held at full scale since boot
   // The headphones' last delay report (AVDTP), in microseconds; 0 when they
   // haven't sent one on this link.
   uint32_t delayReportUs() const { return delayReport_.load(std::memory_order_relaxed) * 100u; }
@@ -469,4 +484,13 @@ private:
   bool wasShort_ = false;  // the last callback came up short (AudioShared::noteRead: a break's first)
   std::atomic<uint32_t> maxGapUs_{0};
   std::atomic<uint32_t> framesPulled_{0};
+  // The equalizer: its curve set from any task, run here (1.3 KB, most of it
+  // its float block: internal RAM, as BtSink is).
+  EqStage eq_;
+  std::atomic<uint32_t> eqCycles_{0};
+  std::atomic<uint32_t> eqFrames_{0};
+  // The task the data callback runs on (Bluedroid's BTC_TASK), noted at its
+  // first call: stats() reads its stack's high-water mark. Never deleted:
+  // nothing here takes the Bluetooth stack down.
+  std::atomic<TaskHandle_t> dataTask_{nullptr};
 };

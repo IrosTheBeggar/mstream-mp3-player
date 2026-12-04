@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "EqCurve.h"     // eqcurve::EqSetting
 #include "QueueSaver.h"  // QueueResume
 #include "UiStringIds.h"  // uistr::Lang
 
@@ -57,12 +58,19 @@
 // unit does, and every key reads as it was written: its epoch, seq and
 // boot count and its phase are kept (the phase standing for "set", which
 // those builds didn't write), its mood filter is none. Schema 7 is
-// schema 6's keys and "ui"/"search_keys", the keys the Library's search
-// types with (a u8, searchboards::Board's value: Output > Search keys);
-// its migrate(6, 7) step does nothing (an absent key reads as Letters,
-// the letter grid, the search's keys before the setting), and older
-// firmware leaves a schema-7 NVS as it is (it never reads the key: 0.15.0
-// has no search, and every other key reads as it wrote it). A unit that
+// schema 6's keys and what the release after 0.15.0 adds, released
+// together, so one paragraph and no bump between them: "ui"/"search_keys",
+// the keys the Library's search types with (a u8, searchboards::Board's
+// value: Output > Search keys), and "eq"/"setting", the equalizer (a u32:
+// the preset and the listener's own curve, eqcurve::packSetting();
+// docs/EQ.md section 7). Its migrate(6, 7) step does nothing (an absent
+// "search_keys" reads as Letters, the letter grid, the search's keys
+// before the setting; no "setting": the equalizer off), and older
+// firmware leaves a schema-7 NVS as it is (it never reads the keys: 0.15.0
+// has no search and no equalizer, and every other key reads as it wrote
+// it). A build of main from between the two (the search keys merged
+// first) wrote 7 with no "eq" namespace: the same number, the equalizer
+// off. A unit that
 // ran the Opus work before it joined the queue modes (schema 1 with a
 // kind-3 resume blob, no repeat key) takes the same steps and keeps its
 // resume point: a blob's kinds are its own version's business
@@ -278,6 +286,16 @@ inline constexpr uint8_t kClockSet = 1;
 // kept (`havePhase`: written only after such a write; the units that ran
 // PR #27's development builds hold one and no "set").
 bool clockOursFrom(bool haveSet, uint8_t set, bool havePhase);
+
+// ---- the equalizer ("eq", schema 7) ----
+// One u32, "setting": the preset and the listener's own curve
+// (eqcurve::packSetting(): a marker bit, so 0 is never a setting), queued
+// when it changes and written once the taps rest (app/EqSettings through
+// app/NvsLater). Absent, or a word unpackSetting() refuses (a later
+// firmware's), reads as Off with a flat curve of their own.
+inline constexpr const char* kEqNamespace = "eq";
+inline constexpr const char* kEqSettingKey = "setting";
+eqcurve::EqSetting eqFrom(bool have, uint32_t stored);
 
 // Writes r (valid or not: the caller removes the key for an invalid one)
 // as version kResumeVersion; returns kResumeBytes.

@@ -67,6 +67,10 @@
 //        H the state, Hd the last 7 UTC days, Hm MARK beside ACKS and the log,
 //        Ht<16 hex> a track's row by path hash (base and delta), Hs a save now
 //        (at the next pass the write gate lets through)
+//   Q... the equalizer (docs/EQ.md; app/EqSettings): Q status, Q<preset> off / bass /
+//        treble / vocal / loudness / lessbass / custom, Q<5 gains> their own curve in dB
+//        from 60 Hz up (Q6,3,0,0,0; -12..+12), Qb the filters' bench, Q? the list
+//        (Q, not "eq": e is the font probe, and its q closes it)
 // '@' lines are a computer's, not commands (docs/USB-VISUALIZER.md: the USB
 // visualizer's protocol; HostLine): every byte from an '@' to the end of
 // its line goes to hostLine, never to the keys above, and is never echoed.
@@ -157,6 +161,8 @@ public:
     std::function<void(const char*)> autoDj;
     // The listening stats (H): the argument as typed (may be "").
     std::function<void(const char*)> listen;
+    // The equalizer (Q): the argument as typed (may be "").
+    std::function<void(const char*)> eq;
     // A computer's '@' line: complete (HostLine::Byte::Line: `line` is its
     // text from the '@', writable) or not one (Bad, Long, Restart: `line`
     // nullptr).
@@ -186,7 +192,7 @@ private:
   enum class Pending {
     None, PlayIndex, Bench, HeadphonesName, Headroom, TempoPrior, DanceOffset, Freeze,
     InputLab, ScrollLab, LibraryIndex, FontProbe, ThumbProbe, Queue, Touch, Power, Sleep, Idle, BluetoothTest,
-    Rate, Gapless, Opus, AutoDj, Listen,
+    Rate, Gapless, Opus, AutoDj, Listen, Eq,
   };
 
   Actions actions_;

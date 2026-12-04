@@ -478,9 +478,10 @@ void Ui::command(const char* a) {
                    "listening stats' pages (no wake: a dark screen stays dark), uiSh their hub (as the entry row's "
                    "tap; the push's ms), uiS<shelf>[w] a shelf over it (0-4: Most played, its window w 0-2, New "
                    "finds, Old favourites, Not played yet, Recently played), uiSw Last 7 days over it, uiSx<n> a "
-                   "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/j/l/a/d> a page "
-                   "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, j Auto "
-                   "DJ, l Language, a About, d About's Device info); uiQ the Library's search (no wake), uiQk<keys> "
+                   "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/e/j/l/a/d> a page "
+                   "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, e "
+                   "Equalizer, j Auto DJ, l Language, a About, d About's Device info); uiQ the Library's search (no "
+                   "wake), uiQk<keys> "
                    "its keys pressed as taps press them (a-z, the phone's 2-9 too, _ the space, < delete; each key's "
                    "work done at once), uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each "
                    "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which)");
@@ -489,14 +490,15 @@ void Ui::command(const char* a) {
   printState();
 }
 
-// uiO<p|j|l|a|d>: a page of the Output tab over its root, as a tap on its
+// uiO<p|e|j|l|a|d>: a page of the Output tab over its root, as a tap on its
 // row opens it (no finger on a list of settings): Pair (its search starts,
-// as a tap's; leaving the page stops it), Auto DJ, Language, About, and
-// About's Device info (over About, so Back goes where it does).
+// as a tap's; leaving the page stops it), Equalizer, Auto DJ, Language,
+// About, and About's Device info (over About, so Back goes where it does).
 void Ui::outputCommand(char which) {
   PageKind kinds[2] = {PageKind::None, PageKind::None};
   switch (which) {
     case 'p': kinds[0] = PageKind::Pair; break;
+    case 'e': kinds[0] = PageKind::Eq; break;
     case 'j': kinds[0] = PageKind::AutoDj; break;
     case 'l': kinds[0] = PageKind::Language; break;
     case 'a': kinds[0] = PageKind::About; break;
@@ -505,8 +507,8 @@ void Ui::outputCommand(char which) {
       kinds[1] = PageKind::DeviceInfo;
       break;
     default:
-      Serial.println("[ui] uiO<p|j|l|a|d>: a page of the Output tab over its root (Pair, Auto DJ, Language, About, "
-                     "Device info)");
+      Serial.println("[ui] uiO<p|e|j|l|a|d>: a page of the Output tab over its root (Pair, Equalizer, Auto DJ, "
+                     "Language, About, Device info)");
       return;
   }
   showTab(NavModel::Tab::Output);

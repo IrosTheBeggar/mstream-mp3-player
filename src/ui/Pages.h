@@ -1362,11 +1362,11 @@ private:
 
 // ---- Output (spec §6.6, mockups 19-21, with the review's grafts) ----
 //
-// The Output tab is six pages, each a list on the hardware scroll under the
-// tab's header: its root (OutputPage: the cards, then the settings) and
-// what its rows open: Pair, Auto DJ, Language, About, and About's Device
-// info. One object each (Ui::pageFor()); what they share is OutputTabPage
-// and ui/OutputParts.h's pieces.
+// The Output tab is seven pages, each a list on the hardware scroll under
+// the tab's header: its root (OutputPage: the cards, then the settings) and
+// what its rows open: Pair, Equalizer, Auto DJ, Language, About, and About's
+// Device info. One object each (Ui::pageFor()); what they share is
+// OutputTabPage and ui/OutputParts.h's pieces.
 
 // A page of the Output tab: its header (a "‹" where there is a way back, a
 // title, its line), the list under it, and a touch on either.
@@ -1422,6 +1422,7 @@ private:
 //       (pausing first, like the B hold)
 //   line out: the 3.5 mm / RCA module's place (not fitted yet)
 //   + Pair new headphones  >  the Pair screen
+//   Equalizer >  (its page: the preset under it, "Bass boost", "Off")
 //   Auto DJ >  (its page: "On · Follow the vibe", "Off" under it)
 //   Haptics (on / off), Screen off after (15 s ... Never), Brightness
 //   (Low ... Max), Touch when off (Nothing / Wake / Track), Turn off when
@@ -1454,6 +1455,7 @@ private:
     SpeakerRow,
     LineOut,
     PairNew,
+    EqRow,
     AutoDjRow,
     Haptics,
     ScreenOff,
@@ -1497,6 +1499,9 @@ private:
   static uint32_t screenSig(const AppState& s);
   // "Language" on the list (a globe drawn here).
   void drawLanguageRow(ListView::Row& r);
+  // "Equalizer" on the list (three sliders drawn here), the preset that
+  // plays under it.
+  void drawEqRow(ListView::Row& r);
   // "Search keys" (lib/core/SearchBoards' boards, saved), as Touch when
   // off's row; a tap takes the next (Ui::setSearchKeys()).
   void drawSearchKeysRow(ListView::Row& r);
@@ -1514,6 +1519,7 @@ private:
   bool drawnHaptics_ = false;
   bool drawnCalibrated_ = false;
   uint8_t drawnSearchKeys_ = 0;  // the board the Search keys row shows (in the padding before drawnScreen_)
+  uint8_t drawnEqPreset_ = 0;    // the preset the Equalizer row shows (that padding's last byte)
   uint32_t drawnScreen_ = 0xFFFFFFFFu;  // the screen, idle and power settings drawn (screenSig())
   uint32_t drawnLibrary_ = 0xFFFFFFFFu;  // the Library row drawn (librarySig())
   uint32_t drawnAutoDj_ = 0xFFFFFFFFu;   // Auto DJ's row drawn (AutoDjPage::autoDjSig())
@@ -1732,6 +1738,41 @@ private:
   // up at the next pass).
   uint16_t editWord_ = 0;
   uint32_t editFit_ = 0;
+};
+
+// Output > Equalizer (docs/EQ.md section 8; lib/core/EqView): Language's
+// list from x 12: the Preset row (the curve that plays under its title, the
+// preset's name in a pill: a tap takes the next), a row a band (60 Hz ...
+// 14 kHz, its name under it, [-] the gain [+]: only the stepper is a
+// control, and a sign at its end, +12 or -12, is dim and none), and the
+// Level row (how far the curve is lowered so nothing clips, as text: no
+// control). For the headphones: the speaker plays without it. A tap's
+// change applies at once (ramped there in the Bluetooth output, no click),
+// is saved once the taps rest (UiHost::setEq(); app/EqSettings), and the
+// rows it changed are drawn again from the next pass's snapshot.
+class EqPage : public OutputTabPage {
+public:
+  explicit EqPage(Ui& ui) : OutputTabPage(ui) {}
+  void enter(NavModel::PageRef& ref) override;
+  bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
+  void describe(char* buf, size_t size) const override;
+
+  // ListView::Source
+  uint32_t rows() override;
+  void drawRow(ListView::Row& r) override;
+  ListView::Tap onTapAt(uint32_t row, int x, bool rightEdge) override;
+  bool pressable(uint32_t row) override;
+  bool pressableAt(uint32_t row, int x, bool rightEdge) override;
+
+protected:
+  PageKind kind() const override { return PageKind::Eq; }
+  Header header() const override;
+
+private:
+  // What the rows show (the preset, the curve that plays, its precut in
+  // quarter dB): each is drawn again when its part changes.
+  eqcurve::EqSetting drawn_;
+  uint8_t drawnPrecutQ_ = 0;
 };
 
 }  // namespace ui
