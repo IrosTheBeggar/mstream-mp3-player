@@ -966,7 +966,7 @@ Slots, files, ACKS and the transfer's reading are unchanged. `test_play_log`'s 3
 
 - No key for the stats, and no write a play (`src/app/NvsLater.h:19-21`). `plays` is untouched (`lib/core/NvsLayout.h`, the play log's section).
 - S6's `clock/tz` (an i16) takes the next schema number (`kCurrent` in `lib/core/NvsLayout.h`: 8 after the search keys' 7 is released, 7 if it ships with them; ARCHITECTURE.md's "NVS: the rules" has the rule), with a `migrate()` step that does nothing (`src/app/NvsSchema.cpp`): no key reads as UTC. Older firmware never reads it.
-- The Bluetooth EQ claims a schema number too ([ARCHITECTURE.md](ARCHITECTURE.md), "NVS: the rules": the search keys took 7); whichever of the two lands second takes the number after the first's, unless they ship in one release and share it.
+- The Bluetooth EQ's key (`eq`/`setting`, [EQ.md](EQ.md) section 7) shares the search keys' 7: it joined the tree before a release had 7 ([ARCHITECTURE.md](ARCHITECTURE.md), "NVS: the rules"). S6's number is the line above's.
 
 ### 5.11 What the terminal may do
 
@@ -3428,7 +3428,7 @@ Trial merges from the design run's process map (`git merge-tree`, READ there, at
 | **#64** `claude/link-walk-ram-dip` (merged 2026-11-19, 987216f) | `lib/core/ScanScheduler` (the waits for a radio link's set-up and for AVRCP), `lib/core/RadioLinkNotes` (new), `lib/core/BtControl`, `src/app/CardWorker` (`release()`), `src/app/CardTasks.{h,cpp}`, `src/audio/BtSink`, `src/audio/RingOutput.h`, `src/main.cpp` (`kMallocInternalMax`, the `[heap] malloc` line, `stepCard()`'s link reads), `test_scan_scheduler`, `test_radio_link_notes` (new), `test_bt_control`, docs (ARCHITECTURE, METADATA, OPUS, RESAMPLER) | Taken into S1 at 985f4a9 with no conflict: `main.cpp`, `CardTasks` and both docs merged by git, the hunks apart. Its waits hold the card worker's jobs, not S1's loop work (5.14, "S1 and #64's waits"); its 4,095 B limit puts each File's 4 KB stdio buffer in PSRAM: C4/M4 and visit A equal main 987216f's to the byte, a track's buffer opened inside S1's hold among them (s1mv-a3) |
 | **#25** `claude/esp32-swap-mode-research-51c26d` | `src/main.cpp`, `test/test_ui_library/test_ui_library.cpp`, a console under `g` (`gx`), `lib/core/TagText.*`, docs. Merge-tree clean | Nothing waits for it; the second to land adds its letter beside the other's |
 | `origin/claude/ecstatic-bose-7e4267` (the ESP-NOW spike, no PR) | `src/app/SerialConsole.*` (top-level `E`), `src/main.cpp`; already conflicts with main | Don't use `E` |
-| The Bluetooth EQ (no branch found) | NVS schema (`docs/ARCHITECTURE.md`'s "NVS: the rules"; `:1866-1869` at bc29b54) | S1-S4 need no key. S6 takes the next schema, or shares one release's with the EQ |
+| The Bluetooth EQ (no branch found then: it was uncommitted in a worktree; it shares schema 7 now: 5.10) | NVS schema (`docs/ARCHITECTURE.md`'s "NVS: the rules"; `:1866-1869` at bc29b54) | S1-S4 need no key. S6 takes the next schema, or shares one release's with the EQ |
 | Terminal #56 `claude/card-transfer` 3edd4a4 (merged 2026-11-11, 4a84484) | `src/device/desk.rs` sends `@time <unix-ms>` (its tests at `:3381-3387`); `src/device/firmware.rs:783` already calls `tz::local()` | S6's terminal half goes on main after it lands, or there once main is merged in (the Windows zone: the next row). S1-S4 don't wait for it (O4) |
 | Terminal main's `src/admin/tz.rs` (since 5eac90c) | Reads TZ, the TZif files, and on Windows the zone Windows is set to; not in #56's 3edd4a4 (5eac90c isn't its ancestor) | The zone's source exists on every OS on main; C27 needs main, or #56 with main merged in |
 | Terminal `claude/card-picks` (unpushed, per the last notes) | None with the stats | — |
@@ -3589,7 +3589,7 @@ A slow pass is a UI hitch, not an audio risk: the sinks draw on a ring of about 
 | *(2026-11-24)* The clock set while the hub shows, a UTC midnight on a page, the no-clock session order, the nine languages on the panel | The runs in 9.7 ("S3b: device runs") | S3b's device pass (the owner: a clock or a language the scripted runs never set) |
 | The zone's form in `@time` and its home | The owner and the terminal | S6 |
 | What the owner's music card's log holds now | `tools/playlog.py read` on copies, with the owner's OK | S5. **Measured** (2026-11-25): 25 slots in one `plays.jnl` (seq 100-109 of 16 Nov, 520-534 of 18 Nov), none damaged; folded (seq 100-109 by S1's d4a5357 on 18 Nov, 520-534 by S5a's boot 1) and trimmed after the owner's sync (9.9's "As run 2026-11-25") |
-| Whether the Bluetooth EQ exists anywhere | The owner | S6 |
+| Whether the Bluetooth EQ exists anywhere (it did, uncommitted in a worktree: [EQ.md](EQ.md)) | The owner | S6 |
 | Which of #25 and the ESP-NOW spike lands first | The owner | Any |
 
 ## 13. Risks
