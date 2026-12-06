@@ -71,6 +71,10 @@
 //        treble / vocal / loudness / lessbass / custom, Q<5 gains> their own curve in dB
 //        from 60 Hz up (Q6,3,0,0,0; -12..+12), Qb the filters' bench, Q? the list
 //        (Q, not "eq": e is the font probe, and its q closes it)
+//   E... the ESP-NOW spike, only in a build with MSTREAM_ESPNOW_SPIKE=1 ([env:core2-espnow];
+//        spike/EspNowSpike.h has the list): E status, Ei up, Ep<mac> the peer, Ek<32 hex>
+//        its key, Er its rate, Ew<n> frames in flight, Et<n> a run of frames to it,
+//        Eb a boot without Bluetooth (Eq leaves it)
 // '@' lines are a computer's, not commands (docs/USB-VISUALIZER.md: the USB
 // visualizer's protocol; HostLine): every byte from an '@' to the end of
 // its line goes to hostLine, never to the keys above, and is never echoed.
@@ -167,6 +171,10 @@ public:
     // text from the '@', writable) or not one (Bad, Long, Restart: `line`
     // nullptr).
     std::function<void(char* line, HostLine::Byte kind)> hostLine;
+#if MSTREAM_ESPNOW_SPIKE
+    // The ESP-NOW spike (E): the argument as typed (may be "").
+    std::function<void(const char*)> espNow;
+#endif
   };
 
   // The receive buffer setup() gives Serial before it starts (the
@@ -193,6 +201,9 @@ private:
     None, PlayIndex, Bench, HeadphonesName, Headroom, TempoPrior, DanceOffset, Freeze,
     InputLab, ScrollLab, LibraryIndex, FontProbe, ThumbProbe, Queue, Touch, Power, Sleep, Idle, BluetoothTest,
     Rate, Gapless, Opus, AutoDj, Listen, Eq,
+#if MSTREAM_ESPNOW_SPIKE
+    EspNow,
+#endif
   };
 
   Actions actions_;

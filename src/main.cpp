@@ -84,6 +84,7 @@
 #include "app/UsbViz.h"
 #include "app/Version.h"
 #include "audio/Core2AudioBackend.h"
+#include "spike/EspNowSpike.h"
 #include "spike/Spike.h"
 #include "storage/CardFormatter.h"
 #include "storage/CardSpace.h"
@@ -1601,6 +1602,16 @@ static SerialConsole console({
     [](const char* a) { playHistory.statsCommand(a); },
     [](const char* a) { eqSettings.command(a); },
     [](char* line, HostLine::Byte kind) { usbViz.onLine(line, kind); },
+#if MSTREAM_ESPNOW_SPIKE
+    [](const char* a) {
+      if (a[0] == 'b' && !a[1]) {  // Eb: the link test's boot next, the orderly way
+        Serial.println("[espnow] restarting into a boot without Bluetooth, the card or the UI");
+        espnowspike::requestSwapBoot();
+        restartNow();
+      }
+      espnowspike::command(a);
+    },
+#endif
 });
 
 // Touch buttons: the same on every screen (ButtonPolicy), but B's click on
@@ -3359,6 +3370,11 @@ void setup() {
   } else {
     Serial.println("[heap] malloc: the framework's own limit (no PSRAM in the heap, or malloc kept off it)");
   }
+#if MSTREAM_ESPNOW_SPIKE
+  // The console's Eb: the link test's boot, before the UI takes its memory
+  // (never returns).
+  if (espnowspike::takeSwapBoot()) espnowspike::swapBoot();
+#endif
   // The UI's list memory and its fonts' glyph tables, first: while PSRAM's
   // lower 2 MB are free (ui/HotMem: above 0x3FA00000 a row sprite shares
   // core 1's cache with the code that draws it, and that is where the
@@ -3613,6 +3629,9 @@ void loop() {
   idleInput = false;
   handleInput(now);
   if (console.poll()) idleInput = true;  // someone is at the console
+#if MSTREAM_ESPNOW_SPIKE
+  espnowspike::poll();  // the other board's question about a run, answered (the console's Et there)
+#endif
   handleBluetooth();
   // Nobody around: the screen is off and nothing plays or waits. After a
   // burst the search for the headphones then rests at once (ENERGY.md item
