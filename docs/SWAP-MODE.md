@@ -19,7 +19,9 @@ frames at 22.6 Mbit/s.
 
 So the design:
 
-- swap mode is its own boot, without Bluetooth;
+- swap mode is its own boot, without Bluetooth, and since the user's
+  decision of 2026-12-03 its own image, in the second app slot (section
+  4.1);
 - ESP-NOW carries everything: the beacons, the request, the approval
   and the files;
 - the files land in `/music/Received/`, and the next normal boot's walk
@@ -28,12 +30,21 @@ So the design:
 Two things aren't known yet: a transfer between two Core2s (only one was
 at hand) and what swap mode costs the battery.
 
-**Status (2026-10-20):** research, a spike and a card bench. Nothing of
-swap mode is built, and the spike's code is not in the tree (section
-5.1). The card's write bench is (`gx`, `gxs`, `gxc`: section 7.2), and
-so is the driver's faster CRC16 (7.2.1: the chip's ROM routine since
-2026-11-30, when this work was brought up to date with main; the two
-bytes a step it had until then went for their 1 KB of internal RAM).
+**Status (2026-12-06):** research, a spike and a card bench. Nothing of
+swap mode is built.
+
+- **Decided by the user (2026-12-03):** swap mode is a second image, in
+  the second app slot. The player's image links no WiFi (section 4.1).
+- **The spike** is in the tree since 2026-12-06, with what the two-Core2
+  test needs: a key, numbered runs that the receiving end tallies, and
+  more than one frame in flight (section 5.5). That test is next
+  (section 9). Section 5's figures are the spike's as it was on
+  2026-10-19.
+- **The card's write bench** is in the tree too (`gx`, `gxs`, `gxc`:
+  section 7.2), and so is the driver's faster CRC16 (7.2.1: the chip's
+  ROM routine since 2026-11-30, when this work was brought up to date
+  with main; the two bytes a step it had until then went for their 1 KB
+  of internal RAM).
 
 The other documents:
 
@@ -73,6 +84,9 @@ project's owner, who decides.
 - **Its own boot.**
   - Entering restarts the player into a boot that never starts
     Bluetooth. Leaving restarts it again.
+  - Decided (2026-12-03): that boot is an image of its own in the second
+    app slot, so the player's image carries none of WiFi's cost (section
+    4.1).
   - Why: the radio is shared, and Bluetooth's stack takes about 70 KB of
     internal RAM.
   - MEASURED: ESP-NOW beside Bluetooth left 21 KB free (12 KB at its
@@ -94,7 +108,8 @@ project's owner, who decides.
 - **The library:** nothing new. Leaving swap mode restarts the player,
   and the walk and the tag scan take the new files as they take files a
   listener copied on.
-- **What it costs** (MEASURED, a build of 2026-10-19):
+- **What it costs** (MEASURED, a build of 2026-10-19: WiFi and ESP-NOW
+  linked into the player's image, which the second image now avoids):
   - IRAM: +2,676 B, leaving 2,485 B;
   - static internal RAM: +15,812 B, in every boot;
   - flash: +374 KB, 75 % of the slot.
@@ -111,7 +126,7 @@ project's owner, who decides.
 - **Open:**
   - a transfer between two Core2s;
   - the battery;
-  - normal mode's internal RAM (section 8);
+  - the second image's own questions (section 4.1);
   - the user's decisions (section 10).
 
 ---
@@ -229,6 +244,31 @@ own mode for the same reason (ARCHITECTURE.md, Roadmap item 1).
 ## 4. The design (PROPOSED)
 
 ### 4.1 Its own boot
+
+**Decided (the user, 2026-12-03): a second image.** Swap mode is a
+firmware image of its own in the second app slot (`ota_1`, 6 MB at
+0x610000; the player stays in `ota_0` at 0x10000), not a boot of the
+player's image.
+
+- The player's image links no WiFi: its internal RAM, IRAM and flash
+  stay as they are (section 8, item 1).
+- The swap image has no need of Bluetooth, so it starts with the RAM
+  Bluetooth's stack takes.
+
+PROPOSED for it, to settle before the build (section 9, step 2):
+
+- **In and out:** the player sets the boot partition to `ota_1` and
+  restarts. The swap image sets it back to `ota_0` first thing, so any
+  later restart, crash or power cut boots the player: the RTC flag's
+  rule below, kept.
+- **Installing:** two images to build, flash and release together, and
+  a check that both are the same version.
+- **Updates:** partitions.csv keeps the second slot for WiFi updates
+  from mStream, where the new app goes to the slot that isn't running.
+  With swap mode in it, an update has to be thought out again.
+
+The steps below are the boot as first proposed. What they say of the
+listener's side holds for the image too.
 
 - **In:** Output > Swap with a friend.
   1. A dialog: Bluetooth goes off and the player restarts; the
@@ -386,8 +426,10 @@ framework, and the WiFi driver's WPA code already links part of it
   - **`Eb`** restarts into a boot that never starts Bluetooth, the card
     or the UI. An RTC flag, then the firmware's own restart; `setup()`
     stops after the boot's `[heap]` line, with only `E` working.
-- **Where it is:** not in the tree. It was left uncommitted on its work
-  branch, `claude/ecstatic-bose-7e4267`. The list above is what it does.
+- **Where it is:** in the tree since 2026-12-06, with more commands
+  (section 5.5). Until then it sat on its work branch,
+  `claude/ecstatic-bose-7e4267`. The list above is what it did when this
+  section's figures were measured.
 - **The toolchain:** PlatformIO Core 6.2.0, on Python 3.12 (pioarduino
   refuses anything older than 3.10). Platform 55.03.312-1 (Arduino
   3.3.12 on IDF 5.5.5), as platformio.ini pins.
@@ -551,13 +593,71 @@ docs and the version string only.
   boot had none of them.
 - **The battery.**
 
+### 5.5 The spike in the tree (2026-12-06)
+
+The spike came onto main as it was (5.1), with what section 9's test
+needs. The figures below are from the build. **Nothing of the additions
+has run on a Core2 yet.**
+
+- **A key:** `Ek<32 hex digits>` gives the peer a key (ESP-NOW's LMK:
+  CCMP), on both boards alike. `Ek-` takes it away. The PMK stays
+  ESP-NOW's own. A board with the key and one without is the test of
+  whether a frame without it gets through.
+- **Frames in flight:** `Ew<n>`, 1 to 8. `Et` keeps that many sent and
+  not yet called back. `ESP_ERR_ESPNOW_NO_MEM` is counted and waited
+  out.
+- **Numbered runs:** each `Et` is a run with a random id, and each
+  frame carries the id, its number from 0 and the run's length.
+  - The receiving end tallies a run by its numbers: arrived, never
+    arrived, arrived again, out of order, and the longest gap
+    (`lib/core/SeqTally.h`; host tests in `test_seq_tally`).
+  - It also keeps the bytes, the time from the first arrival to the
+    last, and the RSSI's average and range.
+- **Both ends on one console:** at the end of its run the sender asks
+  the far end what it heard, and prints the answer under its own
+  figures.
+  - The far end answers its own peer only (`Ep` there too), from its
+    loop, so not while it sends a run itself.
+  - So the far board can sit across a room on its battery, with no
+    console.
+- **`Et`** now waits for every send callback: none for 2 s ends the run
+  (it counted a frame out after 100 ms before). A key on the console
+  ends a run too. It also times the `esp_now_send()` call itself.
+- **`Ec<n>`** sets the channel, 1 to 11, the same on both boards.
+- **`Eb`'s boot** shows the test's state on the screen: the board's
+  address (its last three bytes), the radio, the peer, the key, the
+  frames in flight, and the last run heard. `Eq` restarts into the
+  player.
+
+**The build** (MEASURED, 2026-12-06: both from the committed tree, main
+5f9547d with the spike). core2 is main's in every section and to the
+byte of its image: the spike's code is all behind its flag.
+
+| | core2 | core2-espnow | Change |
+|---|---|---|---|
+| IRAM used, of 131,072 B | 125,915 | 128,591 | **+2,676** |
+| IRAM free | 5,157 | **2,481** | |
+| Static internal RAM (`.dram0.data` + `.dram0.bss`) | 63,080 (25,192 + 37,888) | 79,348 (29,252 + 50,096) | **+16,268** |
+| `.flash.text` | 2,104,668 | 2,445,304 | +340,636 |
+| `.flash.rodata` | 2,406,280 | 2,439,104 | +32,824 |
+| `firmware.bin` | 4,778,560 (4.56 MB, 76 %) | 5,159,168 (4.92 MB, 82 %) | **+380,608** |
+
+- The IRAM cost is October's to the byte.
+- The spike itself is 12.2 KB of code and 494 B of `.bss`.
+- `iram_diet` (51 of 51) and `cache_guard` pass. `flash_guard` passes
+  with its warning: 82 % is over the 80 % it warns at (it fails over 90
+  %). The player's image is 76 %.
+
 ---
 
 ## 6. IRAM for later
 
 Swap mode's own code runs from flash, so the 2,485 B left are for
 whatever comes next. The spike ranked the levers on its map (MEASURED
-on the map, unless DOCUMENTED):
+on the map, unless DOCUMENTED). Since the decision of 2026-12-03
+(section 4.1) this is the budget of one image holding both: the swap
+image has no Bluetooth in it, and what that leaves it in IRAM is not
+measured yet.
 
 | # | Lever | Frees | Cost and caveats |
 |---|---|---|---|
@@ -787,7 +887,9 @@ made.
 
 ## 8. Costs and risks
 
-1. **Normal mode's internal RAM.**
+1. **Normal mode's internal RAM.** Settled by the second image
+   (section 4.1): the player's image links no WiFi. What one image for
+   both would have cost:
    - Linking WiFi adds 15,812 B of static RAM to every boot. MEASURED:
      the normal boot's `[heap]` ui line goes from 78K to 61K.
    - The 0.11.0 checks' lowest, 53,012 B, would become about 37 KB
@@ -811,8 +913,9 @@ made.
    - I18N.md keeps 0.6-1.0 MB for WiFi, HTTP and TLS, and the driver's
      374 KB is now part of it.
 4. **The link:**
-   - a send callback that never comes: a timeout per frame, as the
-     spike's 100 ms;
+   - a send callback that never comes: a timeout per frame (the spike
+     waited 100 ms a frame; since section 5.5 it waits 2 s and ends its
+     run);
    - `ESP_ERR_ESPNOW_NO_MEM`: wait, then retry;
    - a channel busy with someone's WiFi.
 5. **Security:**
@@ -826,16 +929,17 @@ made.
 
 ## 9. Next steps
 
-1. **The two-Core2 test** with the spike's commands (`Ei` on both, then
-   `Ep`, `Er` and `Et`). It measures:
+1. **The two-Core2 test** with the spike's commands (section 5.5):
+   `Eb`, `Ei` and `Ep` on both boards, then `Er`, `Ew`, `Ek` and `Et`
+   from one console. It measures:
    - unicast throughput and losses at 11, 24 and 54 Mbps, close and
      across a room;
    - one frame in flight against two;
    - encrypted against not;
    - whether a frame from the peer's address without the key gets
      through.
-2. **The decisions** of section 10, and normal mode's internal RAM
-   (section 8, item 1).
+2. **The decisions** of section 10, and the second image's own (section
+   4.1): in and out, installing two images, updates.
 3. **The CRC16 inside the wire's time** (section 7.2.1): the driver's
    own FIFO loop, working out each 64 bytes' CRC while they go out,
    measured with `gx`. A faster CRC alone is done: about 3 %, with the
@@ -867,7 +971,13 @@ made.
 - **U6, the exit by itself:** 10 minutes without a link? A battery
   floor?
 - **U7, order:** swap mode before or after the WiFi groundwork mStream
-  sync needs (the rebuild, `.bss` in PSRAM)?
+  sync needs (the rebuild, `.bss` in PSRAM)? The second image (section
+  4.1) takes swap mode's own WiFi out of the player's image, so it no
+  longer waits for that groundwork.
+- **U8, two images:** how both are installed and kept at the same
+  version (the web installer, M5Burner, `pio run -t upload`).
+- **U9, updates:** what a WiFi update from mStream does with the second
+  slot once swap mode lives in it.
 
 ---
 
