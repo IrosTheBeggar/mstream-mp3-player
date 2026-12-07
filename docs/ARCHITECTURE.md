@@ -2360,8 +2360,9 @@ pairing, the coach cards).
 
 ## Versions
 
-Versions are SemVer git tags, `vMAJOR.MINOR.PATCH` (v0.5.0 is the first,
-a beta); the README has how to cut one.
+Versions are SemVer git tags, `vMAJOR.MINOR.PATCH` (v0.5.0 is the first;
+up to v0.15.0 the releases were called betas, since v0.16.0 they are named
+by their version alone); the README has how to cut one.
 
 - **From git, at every build.** `tools/version.py`, a pre-script, runs
   `git describe --tags --match "v[0-9]*" --always --dirty`: `v0.5.0` on

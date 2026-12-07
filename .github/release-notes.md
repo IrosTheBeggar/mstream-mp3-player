@@ -1,5 +1,4 @@
-**{{VERSION}} is a {{CHANNEL}}.** It works on the hardware below, and things
-may still change between versions, including what it saves on the device.
+{{STATUS_LINE}}
 Bug reports are welcome in the [issues]({{REPO_URL}}/issues): please
 include the Version row from **Output > About** (it reads {{VERSION}},
 ELF {{ELF}} for this build; ELF {{DIO_ELF}} for the `-dio-full.bin`).

@@ -405,8 +405,15 @@ def package(build_dir, dio_dir, out_dir, release, tag, repo, web_installer=False
     file_version = re.sub(r"[^0-9A-Za-z._-]", "_", version)  # "+" (dev builds) out of names and URLs
     base = f"{NAME}-{file_version}"
     # v0.5.0-rc.1 (a SemVer pre-release) and every untagged build: pre-release.
+    # A release is named by its version alone, 0.x too (up to v0.15.0 those
+    # were called betas).
     prerelease = not is_release or semver.group(4) is not None
-    channel = "pre-release" if prerelease else "beta" if semver.group(1) == "0" else "release"
+    label = version + (" (pre-release)" if prerelease else "")
+    if prerelease:
+        status_line = (f"**{version} is a pre-release:** a build to try before a release, "
+                       "and what it saves on the device may still change before then.")
+    else:
+        status_line = f"**{version}** works on the hardware below."
     repo_url = f"https://github.com/{repo}"
     owner, _, name = repo.partition("/")
     # A release's source is its tag; any other build's, its commit (a -dirty
@@ -414,7 +421,8 @@ def package(build_dir, dio_dir, out_dir, release, tag, repo, web_installer=False
     ref = version if is_release else commit or "HEAD"
     values = {
         "VERSION": version,
-        "CHANNEL": channel,
+        "LABEL": label,
+        "STATUS_LINE": status_line,
         "COMMIT": commit[:7] or "unknown",
         "DATE": v["PLAYER_COMMIT_DATE"] or "unknown",
         "ELF": elf8,
@@ -519,7 +527,7 @@ def package(build_dir, dio_dir, out_dir, release, tag, repo, web_installer=False
             if re.search(r"littlefs|spiffs|\.(mp3|flac|wav)$", n, re.I):
                 raise PackageError(f"{os.path.join(dirpath, n)}: the filesystem image is never packaged")
 
-    title = f"mStream Player {version}" + ("" if channel == "release" else f" ({channel})")
+    title = f"mStream Player {label}"
     outputs = {"version": version, "file_version": file_version, "prerelease": "true" if prerelease else "false",
                "title": title, "artifact": base}
     if os.environ.get("GITHUB_OUTPUT"):
