@@ -228,9 +228,10 @@ layout as flashed.
 ## Versions and releases
 
 Versions are git tags, SemVer with a `v`: `vMAJOR.MINOR.PATCH`. The first
-release is **v0.5.0**, a beta (while the major version is 0, anything may
-still change). `tools/version.py` names every build from git
-(`git describe`) and prints a `version:` line:
+release is **v0.5.0**. Up to v0.15.0 the releases were called betas; since
+v0.16.0 a release is named by its version alone, and only a tag with a
+hyphen (`v0.16.1-rc.1`) is a pre-release. `tools/version.py` names every
+build from git (`git describe`) and prints a `version:` line:
 
 | The build | Reads |
 |---|---|
@@ -288,8 +289,9 @@ can be downloaded from its run. A `v*` tag also:
 2. makes a **GitHub Release** with the files below and the notes from
    [`.github/release-notes.md`](.github/release-notes.md), the version
    filled in (hardware, install and update commands, the SD card, drivers,
-   known limits, and "Source for this binary: …/tree/<tag>"). A tag with a
-   hyphen (`v0.5.0-rc.1`) is marked pre-release. Only the highest
+   known limits, and "Source for this binary: …/tree/<tag>"), titled
+   "mStream Player <tag>". A tag with a hyphen (`v0.5.0-rc.1`) is marked
+   pre-release, and its title and notes say so. Only the highest
    `vX.Y.Z` tag is marked **Latest**, so a fix tagged on an older line
    doesn't take it. Re-running the workflow finishes a release an
    interrupted run left as a draft (its files replaced, its notes kept,
@@ -327,8 +329,8 @@ The filesystem image (`littlefs.bin`, `data/music`) is never packaged.
 2. Tag and push the tag:
 
    ```
-   git tag -a v0.5.0 -m "v0.5.0 (beta)"
-   git push origin v0.5.0
+   git tag -a v0.16.0 -m "mStream Player v0.16.0"
+   git push origin v0.16.0
    ```
 
 3. Watch the run (Actions > firmware). When it's green, check the release
