@@ -6,164 +6,182 @@ ELF {{ELF}} for this build; ELF {{DIO_ELF}} for the `-dio-full.bin`).
 Source for this binary: {{SOURCE_URL}}, and with its libraries in
 `{{SOURCE_TAR}}` below.
 
-## What's new in 0.15.0
+## What's new in 0.16.0
 
-- **Listening stats.** The Library's Artists list starts with a
-  **Listening stats** row: the time listened on this card since
-  counting began ("74 h 10 min since 1 Sep"). A tap opens its page, a
-  row each for **Last 7 days** (the week's time and plays, a bar a day,
-  your big day, and how often Auto DJ's picks were played rather than
-  skipped), **Most played** (opening on All time, with 7 days and 30
-  days beside it), **New finds** (first heard in the last 30 days, and
-  whether Auto DJ or the shuffle found them), **Old favourites** (5
-  plays or more, none in 30 days), **Not played yet** (the albums with
-  no track played, A-Z) and **Recently played** (newest first, under
-  Today, Yesterday and the date). Their tracks play as an album's do: a
-  tap for Play, Play next or + Queue, a hold for the track's sheet, the
-  top bar for the whole list. With nothing played yet, the stats offer
-  Shuffle all.
-- **How plays count.** A play is 30 s of a track, or half of it when
-  that is shorter, as mStream counts them; a track skipped before that
-  is a skip, and every second heard counts toward the time. Every
-  player's plays on the card count, 0.14.0's included: the player works
-  them out from the play history it keeps on the card and saves them
-  there at each start and every 24 tracks, skipped ones too
-  (`/.player/stats.bin`, and beside it 24 bytes a track played: 467 KB
-  for 19,478 tracks). Nothing is kept on the player itself. The
-  history's oldest plays are saved into the stats before it makes room
-  for new ones, and once a sync has reported them (the mStream terminal
-  player's MP3 Player tab, since its 0.16.0), its files are cleared only
-  when the stats hold their plays.
-- **Opening them** takes 2.1 to 2.3 s of "Counting plays..." with nothing
-  playing and 2.8 to 2.9 s with an MP3 (on a test card of 19,417
-  tracks), and for about a minute after a start, "Waiting for the
-  card...". The lists stay while you move between the stats and the
-  albums opened from them, and are counted again after another tab, Now
-  Playing or the dark screen: a play counted while a page is open shows
-  the next time. With the card out they say so, and offer Try again
-  once it is back ("The card is back").
-- **Before the clock is set, and in the first month.** Plays get a date
-  only once a computer has set the player's clock (0.14.0's `@time`,
-  which the terminal player's MP3 Player tab sends). Until then the
-  time listened, Most played (All time) and Recently played work ("This
-  session", then "Earlier"), and the rest says it needs dates ("Plug in
-  to the MP3 Player tab"), but Not played yet on a card whose dated
-  plays span a month. New finds, Old favourites and Not played yet open
-  after a month of counting ("Opens 6 Dec, after a month of plays"),
-  and Most played offers 7 days after a week and 30 days after a month.
-  Days are UTC for now: Last 7 days says so.
-- **Headphones connect sooner.** After a restart or a power-on the
-  player can be reached, and calls them, a third of a second after
-  Bluetooth is up, not 10 s later: on the Core2 they linked 6.6 to
-  7.1 s after a restart instead of 14.7 to 17.3 s, and 4.5 to 5.2 s
-  after a minute off instead of 14.6 to 15.6 s. Connect, a B hold or a
-  play now tries 8 times, about a minute, instead of 3 ("try 2 of 8"
-  on Output): headphones connected to a phone hardly answer anyone else
-  (twice they answered only after 38 and 41 s), so disconnecting them
-  there first is still quicker. "Couldn't connect" comes after about a
-  minute, not 20 to 25 s; a tap still cancels the wait.
-- **No more 5 s stalls on a nearly full card.** On a card with almost
-  no room left (one free cluster on a 32 GB card), every second save of
-  the queue held the player about 5.3 s, long enough to break the music
-  (148 underruns after one); each save now takes 135 to 146 ms. The fix
-  acts only with about 3.9 MB or less free on such a card. The first
-  write after a computer filled the card still takes 5.3 to 5.5 s, at
-  the start that follows.
-- **More memory to spare when the headphones link at a start.** The
-  player's background work on the card now waits while the headphones'
-  link is set up and until their remote control is ready, and each open
-  file's 4 KB buffer goes to the Core2's larger memory first. In the
-  start that ran lowest (an MP3 playing as they linked during the walk
-  of the card) the least free internal memory rose from 35.9 to 45.1 KB
-  in a silent test: 42.8 KB with the listening stats, 50.6 to 50.8 KB
-  with the headphones really playing. The speaker was muted, and the
-  headphones played an album of silence. New music on the card shows
-  about 4 s later after a link, and an MP3 at 320 kbit/s takes half a
-  point more of a core (25.5 % instead of 25 %), a CD-quality FLAC
-  (16-bit, 44.1 kHz) about 1.5 points more (estimated).
-- **An empty Now Playing no longer redraws itself all the time.** Since
-  0.14.0, Now Playing with nothing queued and a card in drew its whole
-  "Nothing playing" screen again on every pass while the screen was
-  lit: touches on that screen were read about 8 times less often (the
-  loop's 16 passes a second, now 123 to 140), and Auto DJ's join at a
-  start took 5 to 6.5 s instead of under 2 s (on the Core2, 6.2 to 6.4 s
-  before the listening stats came in and 5.3 s with them, now 1.6 s).
-  It is drawn once again, and again only when it changes.
-- **The new messages** (the listening stats', 84 of them) are in all
-  ten languages. Eleven are the mStream app's own words, as its
-  translations have them, with 20 of those shortened in seven languages
-  where they didn't fit; the other 73 were translated by Claude agents
-  in the nine languages other than English, each language reviewed by
-  a second. No native speaker has read them yet.
-- Tested on a Core2 v1.3 (2026-11-17 to 25), in a silent test mode
-  (but for three runs with the headphones really playing), through the
-  console, with nobody's finger on the screen but to tap Connect for
-  the headphones' asks. Before they were merged, on a spare 32 GB card
-  with a made-up library (19,417 tracks) and made-up play histories:
-  each start's count saved before the history's files were cleared
-  after a sync made by a test tool; the history's rotations (in a test
-  build keeping 8 plays), each saved first, no play lost or counted
-  twice; a full history's first start; the nearly full card; the lists
-  equal to a reference worked out on a PC; every stats page in each of
-  its states, drawn, opened and timed (79 screenshots read beside the
-  designs), Most played's tray tapped by a scripted finger; the
-  headphones' connect times (one pair, by a build that left the card
-  alone; an ask with 3 and with 6 tries) and a start with an MP3
-  playing as they linked; the empty Now Playing; each with the numbers
-  given here. Then, with this release's code and nothing played, the
-  1 TB music card (19,671 tracks), which an earlier test build had
-  begun counting: the 15 tracks it had logged since counted (12 of them
-  plays), a sync, the history's file cleared at the next start, and the
-  track lists, each as worked out beforehand on a PC from copies of the
-  card (Not played yet counted on the player alone). Last, the update
-  itself (2026-11-25), on the spare card with its stats files taken off
-  as 0.14.0 leaves cards: the published 0.14.0 played three tracks
-  from it and paused a fourth; this release's first start then counted
-  the 6,682 tracks the history held (5,889 of them plays and 777 skips;
-  6,537 made up on a PC, the other 145 this Core2's own test plays) and
-  saved them in 1.7 s (the save 1.1 s of it), its stats files equal
-  byte for byte to those worked out beforehand on a PC, with the
-  settings, the paired headphones, the queue at its paused second and
-  the library kept; the next start changed nothing.
-  **Not checked on the Core2 for this release:** going back to 0.14.0;
-  the update with a full history (about 13,000 tracks) on a card with
-  no stats yet (that start was measured over made-up stats already on
-  the card); a real finger on the stats pages, and their haptics; a card
-  pulled and put back with a stats page open; the clock set while a
-  page shows, a UTC midnight on a page, and the stats with the clock
-  unset (drawn only from made-up figures); the nine other languages on
-  the screen (their fits were measured on a computer); the stats while
-  Bluetooth plays; a connect with 8 tries, a play waiting for the
-  headphones, and headphones that open their own link just as a start's
-  walk of the card begins (only the host tests reach that wait); a queue
-  of over 400 tracks on a nearly full card; the idle power-off on
-  battery; and a long listening session.
-- **The firmware is a little bigger:** about 4.70 MB, up from 4.52 MB
-  in 0.14.0, most of it the listening stats and their messages (75 % of
-  the space it has on the flash, 72 % before). The steps below are the
-  same.
-- **The update from 0.14.0** keeps the settings, the paired headphones,
-  the queue and the library (their files are the same: no rebuild). Its
-  first start with a card 0.14.0 played from counts the play history
-  0.14.0 kept, so the stats begin with those plays (up to about 13,000),
-  counting since the day of the first one with a date (with none, the
-  day of the update if the clock is set; with it unset, the day the card
-  was last synced, or else the first day it plays or starts with the
-  clock set). With a full history that start takes longer, once a card:
-  on the Core2, 13,106 plays (made up, on a card whose stats already
-  held 19,000 made-up tracks) were counted in 1.2 to 1.4 s and saved in
-  2.5 to 2.7 s, a track asked for meanwhile started 4.4 to 4.8 s late,
-  and the next start tidied the files in 1.3 to 1.4 s. From 0.13.0 it
-  is the same, with 0.14.0's changes (Touch when off, the clock: read
-  its notes) and stats that start at the first play; from older
-  versions, read their notes too.
-- **Going back to 0.14.0 later** keeps the settings, the paired
-  headphones, the queue and the library. 0.14.0 leaves the stats' files
-  alone and goes on keeping the play history, which 0.15.0 counts when
-  it comes back; but on a card synced meanwhile 0.14.0 clears the
-  synced history without counting it, so the stats miss those plays
-  (none is counted twice). An ask for the headphones has 3 tries again
-  (from the code: not tried on the Core2).
+- **Search the Library.** The magnifier at the left of the Library's
+  header (or the last key of the A - Z grid) opens **Search**: it finds
+  the artists, albums and songs with words that start with the ones
+  typed, accents aside, and a key that would find nothing is faint and
+  does nothing, so a search never comes up empty. The pill at the top
+  says how many it found; a tap on it lists them, artists first, then
+  albums, then songs, the part found in colour (at most 500, then "N
+  more: add a letter to narrow them"). An artist or an album opens; a
+  song's Play plays its album from that song, and Play next and + Queue
+  take the song. Hold delete to clear the field. There are no digit
+  keys: a name's digits can't be typed.
+- **Four keyboards for it,** picked in **Output > Search keys** (under
+  Language): **Letters**, the default, a grid of A-Z, a space and
+  delete; **Phone**, the keys 2 ABC to 9 WXYZ, each letter's key tapped
+  once (G L A is 4 5 2), and **Clear**; **Smart**, only the keys that
+  still find something, as large as their number allows, the first
+  results in the room they leave; and **QWERTY**: touch a key, slide to
+  the one you want (it shows large above your finger), lift to type it.
+  On Phone, Smart and QWERTY the best matches show above the keys, and a
+  tap opens one (a song: the list, with its Play, Play next and +
+  Queue). On a Core2 with no touch calibration saved, QWERTY's keys on
+  the right can read as the one beside them: calibrate in **Output >
+  Touch calibration** and tap **Save**.
+- **The buttons under the screen are the volume.** A click on A or C
+  turns it down or up 5 % on every screen, and a hold steps again every
+  0.2 s, as the holds did. They no longer skip tracks: Now Playing's
+  previous and next do, as do the headphones' keys. Now Playing draws a
+  minus and a plus right above A and C, the level between them (its
+  value for 1.5 s after any change), and a tap on the minus or the plus
+  counts as the button. There, B's click does nothing: play and pause
+  with the page's own button, right above it (the power key then B, the
+  way to pause without looking, works on every screen but Now Playing).
+  B's hold still switches the output, and elsewhere B is as it was. The
+  volume's button in Now Playing's row makes way for **DJ**, which turns
+  Auto DJ on or off and is lit while it is on; the volume's slider is on
+  the Output tab's cards. A press on the dark screen still only wakes
+  it.
+- **An equalizer for the headphones** (**Output > Equalizer**): five
+  bands (60 Hz, 230 Hz, 910 Hz, 3.6 kHz and 14 kHz; -12 to +12 dB in
+  1 dB steps), the presets Bass boost, Treble boost, Vocal, Loudness and
+  Less bass, and Custom, your own curve; Off, the default, leaves the
+  sound bit for bit as it was. A boost lowers everything else instead
+  of clipping (the Level row says by how much: turn the volume up a
+  little), a change is heard at once without a click (it ramps over
+  about 93 ms), and the setting is kept. On a Core2 it took a median
+  5.57 % of a core over 4 minutes streamed with a curve on. Bluetooth
+  only: the speaker plays without it.
+- **The A-Z rail is three buttons.** On a long A-Z list (over 30), the
+  rail's column holds an up arrow, **A - Z** and a down arrow. An arrow
+  turns the list a page (the four rows on the screen), 47 to 50 ms after
+  the tap, about 100 ms (78 to 128) with an MP3 decoding; held, it turns
+  one at the half second and then one every 0.3 s (8 pages in a 2.5 s
+  hold), and at the list's end it is faint. **A - Z** opens the grid of
+  letters as a tap on the rail did, and a drag that starts on the
+  buttons scrolls the list. Sliding a finger down the rail, whose rows
+  trailed the finger on a large library, is gone: the grid goes to the
+  same places. A double tap on **A - Z** can't land on a letter of the
+  grid it opens.
+- **Lists keep up while music plays.** A list that moves now keeps
+  ahead of the audio decoder from one frame to the next, and leaves it
+  the time between them. With an MP3 decoding (in a silent test mode), a
+  fling drew 65.2 frames a second instead of 55.5, a 100 px drag 49 to
+  51 frames instead of 39 to 43, and a finger landing on a moving list
+  turned it 9 ms sooner (in an earlier trial of the change). With
+  nothing playing the lists are as they were. The speaker's own task now
+  runs above the list, so the sound doesn't pay for it: with an MP3 on
+  the speaker, 22.7 s of fast flings by hand left no buffer late (984 of
+  them). A long run of fast flings can still bring the music's buffer
+  low enough that the list gives way to it for a moment (two frames 90
+  to 268 ms apart, in three bursts of four); the sound goes on.
+- **A finger takes hold of a moving list.** It stops the list and drags
+  it from its first 2 px, where the list stood still for 12 px and then
+  jumped, and it is never a long press (a finger that rested half a
+  second on a list it had stopped was one, and sliding then scrolled
+  nothing). The row a turn brings back is ready for its first frame,
+  and a cover that arrives is painted alone where it shows, not with its
+  row drawn again.
+- **Fewer covers read for nothing.** The covers of rows a list only
+  went past are no longer read once it rests: a cover is read when the
+  list rests on its row or beside it (about 10 ms each). Five flings
+  caught and turned back on Albums (1,761 albums) read 30 covers instead
+  of 59, pushed none out of the cache instead of 23, and held the loop
+  for covers 1.7 ms at most instead of 9.3.
+- **Pictures drawn in place reach the screen whole.** A pressed row, a
+  cover that lands, and Now Playing's seek bar, time, cover and texts
+  are written where the panel's refresh won't meet them, in one go.
+  With an MP3 decoding, the refresh came on the line being written in
+  124 of 367 such pictures before (half old, half new for a refresh),
+  and the decoder cut into 81 of 379; in none of 365, and none of 377,
+  now.
+- **A save no longer lands in a scroll.** The queue's file, the Opus
+  cache and the play log wait while a list moves or a finger is on the
+  screen (the queue's file for the audio's busy moments too, but never
+  past 30 s behind the queue). With an album added and a list flung,
+  the queue's save came 2 s after the add, in the fling; now it comes
+  53 ms after the list rests, and the fling's frames came at most
+  15.4 ms apart instead of 31.0. Where you are in a track is saved apart
+  from the card and waits for nothing, and a power-off still saves it
+  all.
+- **Now Playing's waveform no longer flashes** a plain line before its
+  bars: at a track change the bars stay until the new track's shape
+  comes (half a second at most), a repaint waits for the shape, and a
+  file with no length in its header no longer takes the bars down and
+  up again as it is read.
+- **Also:** the card reads and writes about 3 % faster, each block's
+  check made by the chip's own routine (1.01 MB/s instead of 0.98 in
+  the firmware's 4 KB writes). The lists' rules moved into code tested
+  on a computer, and the Output tab's and the Library's pages and the
+  console's commands into pieces of their own, with nothing meant to
+  change (below). The console has new figures (`spk_late=`, the
+  speaker's buffers released late; `btc_stack_free=`) and a bench of
+  the card's writes (`gx`).
+- **The new messages** (42 of them). The equalizer's 18 and the coach
+  card's 3 new words for A and C are in all ten languages: one is the
+  mStream app's own word ("Equalizer", as its translations have it),
+  the other 20 were translated by Claude agents in the nine languages
+  other than English, their fit measured on a computer. No native
+  speaker has read them yet. The search's 20 (its keys' and the Search
+  keys setting's) are in English in every language for now, and "DJ" is
+  the same in all of them. The coach card's 4 tips for the old previous
+  and next clicks are gone.
+- Tested on a Core2 v1.3 (2026-11-27 to 2026-12-03), each change beside
+  the code before it, mostly in a silent test mode through the console
+  and a scripted finger, on the 1 TB music card (19,671 tracks, 1,761
+  albums), the queue and its place as found after every session: the
+  lists' flings, catches, drags and turns with nothing playing and with
+  an MP3 decoding; the pictures put in place; the queue's save under a
+  fling (a 39-track queue); the rail's buttons, with screenshots; the
+  Library's, the stats', the Queue's and Output's screens the same pixel
+  for pixel after the pages were taken apart (31 of 31); the card's
+  reads and writes by the chip's routine (two sweeps of 8 MB writes, a
+  start's walk of 2,554 folders, a minute of MP3); each with the numbers
+  given here. Then by hand, the console only read: the volume's buttons
+  and its minus and plus in four sessions of quick presses (on trial
+  builds of that change, 2026-11-30); fast flings with an MP3 on the
+  speaker, its task as before and raised (2026-12-01 and 03); FLAC and
+  MP3 on the speaker at 30 to 90 % volume with flings, twelve volume
+  clicks and five presses of the rail's arrows, no buffer late; and the
+  equalizer for 7 minutes on Bluetooth headphones, on its merged code
+  (60 taps on its page, 21 saves, 20 changes while 4 minutes streamed,
+  with no underrun and nothing clipped).
+  **Not checked on the Core2 for this release:** the Library's search
+  and the Search keys setting, on any of the four keyboards (built and
+  tested on a computer only: never opened on a Core2); the equalizer
+  after a restart with a curve saved, with a band at -12, and with the
+  Dance tab, a weak link or 160 MHz; B's hold since its click went off
+  on Now Playing; the waveform's bar and the pictures put in place, by
+  eye; a long press on a list row and the Queue's selection mode since
+  the lists and pages were taken apart (the host tests and reviews hold
+  them); the lists' new pace over Bluetooth, and more than four swipes
+  back and forth in a row; the Opus cache's save waiting its turn; the
+  new texts in the nine other languages on the screen; the update from
+  the published 0.15.0 and going back to it (no release-wide check was
+  run for 0.16.0); and a long listening session.
+- **The firmware is a little bigger:** about 4.78 MB, up from 4.70 MB
+  in 0.15.0, most of it the Library's search with its four keyboards
+  (34.5 KB), the equalizer (16.6 KB) and the card's write bench and
+  faster check (15.2 KB) (76 % of the space it has on the flash, 75 %
+  before). The steps below are the same.
+- **The update from 0.15.0** keeps the settings, the paired headphones,
+  the queue, the library and the listening stats (their files are the
+  same: no rebuild). Its first start adds the two new settings, the
+  search keys on Letters and the equalizer Off, and changes nothing else
+  that is saved (from the code: not tried on the Core2 from the
+  published 0.15.0). A and C are the volume from then on (above). From
+  older versions, read their notes too.
+- **Going back to 0.15.0 later** keeps the settings, the paired
+  headphones, the queue, the library and the listening stats. 0.15.0
+  finds settings newer than its own, leaves them as they are and reads
+  those it knows: there is no search or equalizer there (the headphones
+  play without it), A and C skip tracks again and B plays and pauses on
+  Now Playing. The search keys and the equalizer's curve stay saved, and
+  0.16.0 finds them as they were when it comes back (from the code: not
+  tried on the Core2).
 
 ## Hardware
 
@@ -281,11 +299,12 @@ if unsure, install both. On Linux, add yourself to the `dialout` group.
   Chinese menus too). Other scripts (Hebrew, Arabic, Thai, Devanagari
   and others) and rarer characters show as `?`. The menus are in ten
   languages, nine of them machine translations no native speaker has
-  read yet, Auto DJ's and the listening stats' texts included; the
-  serial console is in English, but for the lines that quote the
-  screen. In three of Auto DJ's messages on two lines in Japanese and
-  Chinese, shown only with an Auto DJ index, the first line touches the
-  message's outline.
+  read yet, Auto DJ's, the listening stats' and the equalizer's texts
+  included; the Library's search and its Search keys setting are in
+  English in every language for now. The serial console is in
+  English, but for the lines that quote the screen. In three of Auto
+  DJ's messages on two lines in Japanese and Chinese, shown only with
+  an Auto DJ index, the first line touches the message's outline.
 - **Auto DJ's matching, the waveforms and the mood filters need files
   only the transfer software writes:** the mStream terminal player's
   MP3 Player tab (its 0.16.0 and later) puts them on the card at a
