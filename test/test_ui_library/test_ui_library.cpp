@@ -4310,15 +4310,14 @@ void test_the_auto_dj_sheet_detail_is_cut_beside() {
 }
 
 // Auto DJ on the screen (the engine design's 5; lib/core/AutoDjView), in
-// every language: Output's row (its title and line, every state and
-// Anchor), Output > Auto DJ's rows (the switches' titles and lines beside
-// the switch; Anchor's and Match strictness's values beside their titles
-// or on the second line, never cut; the hints; the status row's two lines
-// in every state of the index and every hold, at its worst counts), the
-// Library sheet's and the playback sheet's 4th rows, and the empty states'
-// button beside its icon. The "..." row's states: test_sheet_details_fit;
-// the page's header line: test_header_subs_fit; every text's own room and
-// the toasts: test_ui_strings.
+// every language: Auto DJ's page's rows (the switches' titles and lines
+// beside the switch; Anchor's and Match strictness's values beside their
+// titles or on the second line, never cut; the hints; the status row's two
+// lines in every state of the index and every hold, at its worst counts),
+// the Library sheet's and the playback sheet's 4th rows, and the empty
+// states' button beside its icon. The "..." row's states:
+// test_sheet_details_fit; the page's header line: test_header_subs_fit;
+// every text's own room and the toasts: test_ui_strings.
 void test_auto_dj_texts_fit() {
   using namespace uitext;
   namespace dv = autodjview;
@@ -4335,7 +4334,7 @@ void test_auto_dj_texts_fit() {
   TEST_ASSERT_EQUAL_INT(288, kAutoDjLineW);
   TEST_ASSERT_TRUE(autoDjValueBeside(100, 172));
   TEST_ASSERT_FALSE(autoDjValueBeside(100, 173));
-  // Every state the page and the row can be in.
+  // Every state the page can be in.
   std::vector<dv::State> states;
   for (int on = 0; on < 2; ++on) {
     for (dv::Index ix : {dv::Index::None, dv::Index::Bad, dv::Index::Unreadable, dv::Index::TooBig,
@@ -4380,23 +4379,7 @@ void test_auto_dj_texts_fit() {
   for (uistr::Lang l : kAllLangs) {
     if (!uistr::hasCatalogue(l)) continue;
     uistr::setLang(l);
-    // Output's row: the title and its line, from the icon's column to the
-    // chevron; the line with the Anchor when it fits whole (always in
-    // English), else the state alone (OutputPage), which always fits.
-    TEST_ASSERT_EQUAL_INT(312 - 26 - 44, kAutoDjRowW);
-    fits(body, tr(S::output_autodj), kAutoDjRowW);
     for (const dv::State& s : states) {
-      char line[96];
-      dv::rootLine(s, line, sizeof(line));
-      if (small.width(line) > kAutoDjRowW) {
-        TEST_ASSERT_TRUE_MESSAGE(l != uistr::Lang::En, line);
-        char m[200];
-        snprintf(m, sizeof(m), "%s Output's line \"%s\" (%d px) as the state alone; ", uistr::tag(l), line,
-                 small.width(line));
-        if (report.find(m) == std::string::npos) report += m;
-        dv::rootLine(s, line, sizeof(line), false);
-      }
-      fits(small, line, kAutoDjRowW);
       // The status row.
       char a[96], b[96];
       dv::statusLines(s, a, sizeof(a), b, sizeof(b));

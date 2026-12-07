@@ -185,8 +185,8 @@ uint8_t searchKeysFrom(bool have, uint8_t stored);
 
 // ---- Auto DJ ("autodj", schema 4; "moods" schema 5) ----
 // Four u8s and a u16, all five queued whenever one changes and written
-// once the taps rest (app/NvsLater; the console's D, the "..." row and
-// Output > Auto DJ), each read with isKey() first:
+// once the taps rest (app/NvsLater; the console's D, Now Playing's "DJ"
+// and Auto DJ's page), each read with isKey() first:
 //   on     1 on, 0 off (after a boot nothing plays until Play: the
 //          restored queue waits, and Auto DJ adds at its last entry)
 //   mode   0 Follow the vibe, 1 Stay on seed (autodj::Mode's values)

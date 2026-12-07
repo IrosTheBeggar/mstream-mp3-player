@@ -1339,8 +1339,10 @@ void Ui::openFilters(FilterOwner* owner) {
     applyCover();
   }
   sheetOpenedMs_ = millis();  // (the settle, as a sheet's: 7.4)
+  // Auto DJ's editor in its page's tab's accent (Now Playing's), the Albums
+  // list's in the Library's.
   const bool tracks = owner->filterScope() == filtergrid::Scope::Tracks;
-  filters_.open(owner, tracks ? accent::Output : accent::Library);
+  filters_.open(owner, tracks ? accent() : accent::Library);
   applyCover();
   Serial.printf("[ui] filters: the editor (%s, filter 0x%03X)\n", tracks ? "Auto DJ's tracks" : "the albums",
                 static_cast<unsigned>(filters_.word()));

@@ -4,10 +4,11 @@
 // The Output tab (the tab bar spec §6.6, mockups 19-21 and 23, with the
 // review's grafts; the pages' shapes are in Pages.h): where the music plays,
 // each output's volume, the Pair screen, the settings, the language, About
-// and its Device info. Seven pages, each a list on the hardware scroll, one
+// and its Device info. Six pages, each a list on the hardware scroll, one
 // object each: what they share (OutputTabPage, and ui/OutputParts.h's
-// pieces) and the tab's root are here; Pair, Equalizer, Auto DJ, Language,
-// and About with its Device info have a file each.
+// pieces) and the tab's root are here; Pair, Equalizer, Language, and
+// About with its Device info have a file each. (Auto DJ's page shares
+// OutputTabPage too, on the Now Playing tab: AutoDjPage.cpp.)
 //
 // What the Bluetooth card shows and offers is OutputModel's (host-tested);
 // what its buttons do goes through the UiHost to BtSink. The rules it keeps:
@@ -221,7 +222,6 @@ void OutputPage::enter(NavModel::PageRef& ref) {
   drawnSearchKeys_ = ui_.searchKeys();
   drawnEqPreset_ = static_cast<uint8_t>(ui_.state().eq.preset);
   drawnScreen_ = screenSig(ui_.state());
-  drawnAutoDj_ = AutoDjPage::autoDjSig(ui_.state().autoDj);
   show(ref);
 }
 
@@ -298,11 +298,6 @@ bool OutputPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
     drawnEqPreset_ = eqPreset;
     list.refreshRow(EqRow);
   }
-  const uint32_t dj = AutoDjPage::autoDjSig(ui_.state().autoDj);
-  if (dj != drawnAutoDj_ && still) {
-    drawnAutoDj_ = dj;
-    list.refreshRow(AutoDjRow);
-  }
   const uint32_t sc = screenSig(ui_.state());
   if (sc != drawnScreen_ && still) {
     // Only the rows whose value changed (screenSig()'s fields): a tap on
@@ -336,7 +331,6 @@ bool OutputPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
 uint32_t OutputPage::rows() { return kRootRows; }
 
 void OutputPage::drawRow(ListView::Row& r) {
-  const AppState& s = ui_.state();
   switch (static_cast<RootRow>(r.row)) {
     case BtTop: drawBtTop(r); break;
     case BtButtons: drawBtButtons(r); break;
@@ -348,18 +342,6 @@ void OutputPage::drawRow(ListView::Row& r) {
       drawSetting(r, icons::kPlus, tr(S::output_pair_new), "", accent::Output, true);
       break;
     case EqRow: drawEqRow(r); break;
-    case AutoDjRow: {
-      // "Auto DJ", and under it "On · Follow the vibe" or "Off": the state
-      // alone when the line with the Anchor doesn't fit whole (the Anchor
-      // keeps the mobile app's words), or with no usable index.
-      char sub[96];
-      autodjview::rootLine(s.autoDj, sub, sizeof(sub));
-      if (Fonts::instance().width(Font::Small, sub) > uitext::kAutoDjRowW) {
-        autodjview::rootLine(s.autoDj, sub, sizeof(sub), false);
-      }
-      drawSetting(r, icons::kAutoDj, tr(S::output_autodj), sub, col::TXT, true);
-      break;
-    }
     case Haptics: {
       const bool on = ui_.input().hapticsOn();
       drawSetting(r, icons::kVibrate, tr(S::output_haptics), tr(on ? S::output_haptics_on : S::output_haptics_off),
@@ -389,7 +371,6 @@ void OutputPage::drawRow(ListView::Row& r) {
       break;
     default: break;
   }
-  (void)s;
 }
 
 // "Language", and under it the one in use in its own name ("Deutsch",
@@ -814,7 +795,6 @@ ListView::Tap OutputPage::onTapAt(uint32_t row, int x, bool rightEdge) {
     case LineOut: ui_.warn(tr(S::output_line_out_note)); break;
     case PairNew: ui_.push(page(PageKind::Pair)); break;
     case EqRow: ui_.push(page(PageKind::Eq)); break;
-    case AutoDjRow: ui_.push(page(PageKind::AutoDj)); break;
     case Haptics: {
       Input& in = ui_.input();
       in.setHapticsOn(!in.hapticsOn());

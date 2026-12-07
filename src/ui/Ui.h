@@ -678,7 +678,8 @@ private:
   // hub: statsview::shelfArg(); its push's ms).
   void statsPrint();
   void statsCommand(const char* a);
-  // The console's uiO<p|e|j|l|a|d>: a page of the Output tab pushed over its root.
+  // The console's uiO<p|e|l|a|d>: a page of the Output tab pushed over its
+  // root. (uiJ, Auto DJ's page over Now Playing, is command()'s own.)
   void outputCommand(char which);
   // ---- the Library's search ----
   // Its block given back when no Search page (nor a results page) is left

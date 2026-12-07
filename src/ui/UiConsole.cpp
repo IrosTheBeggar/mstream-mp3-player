@@ -154,7 +154,7 @@ void Ui::languageCommand(const char* a) {
 // gm<hex>: an invalid q refused), uiMa0 clears it, its pass logged with its
 // time as every pass is; uiMe opens the editor over the page shown, its
 // taps then the scripted finger's (docs/MOOD-FILTERS.md 9.3): the Albums
-// list's, or over Output > Auto DJ, Auto DJ's (as Smart filters' tap: on
+// list's, or over Auto DJ's page, Auto DJ's (as Smart filters' tap: on
 // a card with no mood data, its note instead). Behind the
 // library update's fence the index is the build's: uiMa and uiMe say so
 // and do nothing.
@@ -165,7 +165,7 @@ void Ui::filtersCommand(const char* a) {
   }
   if (a[0] == 'e' && !a[1]) {
     if (page_ == &autoDjPage_) {
-      // Over Output > Auto DJ: its editor, as Smart filters' tap opens it
+      // Over Auto DJ's page: its editor, as Smart filters' tap opens it
       // (or its note: no mood data).
       autoDjPage_.editMoods();
       return;
@@ -461,6 +461,15 @@ void Ui::command(const char* a) {
   } else if (a[0] == 'O') {
     outputCommand(a[1]);
     return;
+  } else if (a[0] == 'J') {
+    // uiJ: Auto DJ's page over Now Playing, as the "..." menu's Auto DJ row
+    // opens it (no finger on a sheet); the tab at its root first, so Back
+    // goes where it does.
+    showTab(NavModel::Tab::NowPlaying);
+    toRoot();
+    push(ref(PageKind::AutoDj));
+    Serial.println("[ui] uiJ: Auto DJ's page shown over Now Playing");
+    return;
   } else if (a[0] == 'Q') {
     searchCommand(a + 1);
     return;
@@ -478,10 +487,10 @@ void Ui::command(const char* a) {
                    "listening stats' pages (no wake: a dark screen stays dark), uiSh their hub (as the entry row's "
                    "tap; the push's ms), uiS<shelf>[w] a shelf over it (0-4: Most played, its window w 0-2, New "
                    "finds, Old favourites, Not played yet, Recently played), uiSw Last 7 days over it, uiSx<n> a "
-                   "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/e/j/l/a/d> a page "
+                   "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/e/l/a/d> a page "
                    "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, e "
-                   "Equalizer, j Auto DJ, l Language, a About, d About's Device info); uiQ the Library's search (no "
-                   "wake), uiQk<keys> "
+                   "Equalizer, l Language, a About, d About's Device info); uiJ Auto DJ's page over Now Playing, "
+                   "as the \"...\" menu's row opens it; uiQ the Library's search (no wake), uiQk<keys> "
                    "its keys pressed as taps press them (a-z, the phone's 2-9 too, _ the space, < delete; each key's "
                    "work done at once), uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each "
                    "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which)");
@@ -490,16 +499,16 @@ void Ui::command(const char* a) {
   printState();
 }
 
-// uiO<p|e|j|l|a|d>: a page of the Output tab over its root, as a tap on its
+// uiO<p|e|l|a|d>: a page of the Output tab over its root, as a tap on its
 // row opens it (no finger on a list of settings): Pair (its search starts,
-// as a tap's; leaving the page stops it), Equalizer, Auto DJ, Language,
-// About, and About's Device info (over About, so Back goes where it does).
+// as a tap's; leaving the page stops it), Equalizer, Language, About, and
+// About's Device info (over About, so Back goes where it does). Auto DJ's
+// page is uiJ's (over Now Playing; uiOj until 0.16.0).
 void Ui::outputCommand(char which) {
   PageKind kinds[2] = {PageKind::None, PageKind::None};
   switch (which) {
     case 'p': kinds[0] = PageKind::Pair; break;
     case 'e': kinds[0] = PageKind::Eq; break;
-    case 'j': kinds[0] = PageKind::AutoDj; break;
     case 'l': kinds[0] = PageKind::Language; break;
     case 'a': kinds[0] = PageKind::About; break;
     case 'd':
@@ -507,8 +516,8 @@ void Ui::outputCommand(char which) {
       kinds[1] = PageKind::DeviceInfo;
       break;
     default:
-      Serial.println("[ui] uiO<p|e|j|l|a|d>: a page of the Output tab over its root (Pair, Equalizer, Auto DJ, "
-                     "Language, About, Device info)");
+      Serial.println("[ui] uiO<p|e|l|a|d>: a page of the Output tab over its root (Pair, Equalizer, Language, "
+                     "About, Device info; uiJ Auto DJ's page, over Now Playing)");
       return;
   }
   showTab(NavModel::Tab::Output);

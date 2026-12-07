@@ -70,25 +70,6 @@ Ink sheetDetail(const State& s, char* buf, size_t size) {
 
 S modeText(autodj::Mode m) { return m == autodj::Mode::Locked ? S::autodj_anchor_locked : S::autodj_anchor_rolling; }
 
-char* rootLine(const State& s, char* buf, size_t size, bool withMode) {
-  if (!buf || size == 0) return buf;
-  const RowState r = rowState(s);
-  if (r == RowState::Off) {
-    uistr::trf(buf, size, S::output_autodj_sub_off);
-    return buf;
-  }
-  if (!withMode || !s.usable) {
-    uistr::trf(buf, size, rowText(r));
-    return buf;
-  }
-  const char* mode = uistr::tr(modeText(s.mode));
-  const S line = r == RowState::Waiting  ? S::output_autodj_sub_waiting
-                 : r == RowState::Paused ? S::output_autodj_sub_paused
-                                         : S::output_autodj_sub_on;
-  uistr::trf(buf, size, line, mode);
-  return buf;
-}
-
 bool rowLive(PageRow r, const State& s) {
   if (r == FilterRow) return s.moodData;
   return r == OnRow || r == StatusRow || s.usable;

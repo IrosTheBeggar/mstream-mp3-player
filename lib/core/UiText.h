@@ -688,12 +688,12 @@ inline constexpr int kLangRowW = 312 - 44 - kLangRowX;
 inline constexpr int kLangLineW = 242;
 inline constexpr int kDeviceInfoW = 312 - 8 - kDeviceInfoX;
 
-// ---- Output > Auto DJ (ui/OutputPage; the engine design's 5.1) ----
+// ---- Auto DJ's page (ui/AutoDjPage, over Now Playing; the engine design's 5.1) ----
 // A list (Language's: no icons, from x 16; the scroll bar's 312 the
 // rows' right). Its switches (Auto DJ, BPM continuity, Harmonic mixing):
 // the title (Body) over its line (Small) up to the switch (Haptics', 64 px
 // from the right). Anchor and Match strictness: the title (Body) and its
-// value (Small, the section's blue) right-aligned on the first line, when
+// value (Small, the tab's accent) right-aligned on the first line, when
 // the value fits whole in what the title leaves it less kAutoDjValueGap
 // (autoDjValueBeside()); else the value on the second line, in the hint's
 // place: the value is the setting. The hint (Small, dim) on the second
@@ -704,12 +704,8 @@ inline constexpr int kDeviceInfoW = 312 - 8 - kDeviceInfoX;
 // 334, pt 361 of 288); the rows around it and the status row say why, and
 // a tap gives the note. (Until 2026-10-16 a dim row drew why there, and
 // the value went unseen in those four.) The status row (not a control):
-// two lines of Small. Each line kAutoDjLineW wide.
-// Output's row to it (an icon, a chevron): the title (Body) over its line
-// (Small, autodjview::rootLine()), from the icon's column (x 44) to the
-// chevron: the state and the Anchor in use when that fits whole, else the
-// state alone.
-inline constexpr int kAutoDjRowW = 312 - 26 - 44;  // 242
+// two lines of Small. Each line kAutoDjLineW wide. (Until 0.16.0 a row of
+// the Output tab's root led to it, its line 242 px: kAutoDjRowW.)
 inline constexpr int kAutoDjX = 16;
 inline constexpr int kAutoDjSwitchW = 312 - 64 - kAutoDjX;  // 232
 inline constexpr int kAutoDjLineW = 312 - 8 - kAutoDjX;     // 288
