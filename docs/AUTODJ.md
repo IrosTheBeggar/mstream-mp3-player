@@ -42,7 +42,7 @@ to the placement's first day. Fixed and checked on the device that day
 (7.4, 14.3).
 
 **Mood filters (2026-11-06 and 08):** a mood filter keeps every pick inside it
-(3.14; docs/MOOD-FILTERS.md's stage S4), set on Output > Auto DJ's Smart
+(3.14; docs/MOOD-FILTERS.md's stage S4), set on Auto DJ's page's Smart
 filters row (9.2; stage S5) or with `Dq`. Both were checked on the Core2
 on 2026-11-06: the engine (MOOD-FILTERS.md 9.8) and the page (9.9). With
 no filter, every pick, the Auto DJ button's draws and the toasts are as
@@ -101,7 +101,7 @@ this document describes.
   5. a missing BPM or key gets the same odds as the candidates that have
      one;
   6. one uniform draw in the best class. It never ranks by similarity.
-- **A mood filter** (Smart filters on Output > Auto DJ, or `Dq`; saved):
+- **A mood filter** (Smart filters on Auto DJ's page, or `Dq`; saved):
   every pick stays inside it: the neighbours inside it, then any track
   that fits (a jump), then repeats, oldest first. No track fits: no pick,
   and Auto DJ reads Waiting (3.14).
@@ -113,10 +113,11 @@ this document describes.
 - **Memory:** the engine's 19 KB of PSRAM from boot; the join's 155 KB at
   19,410 tracks, only while Auto DJ is on (on against off: 155 KB lower,
   MEASURED 2026-10-14).
-- **The UI:** a 4th row in Now Playing's "..." menu; Output > Auto DJ,
-  with Smart filters for the mood filter; an Auto DJ button on the empty
-  Queue and Now Playing; "Auto DJ from here" in the Library's long-press
-  sheet; a small DJ mark on the Queue rows it added.
+- **The UI:** Now Playing's "DJ", its switch; a 4th row in Now Playing's
+  "..." menu, its state, which opens Auto DJ's page (Output > Auto DJ
+  until 0.16.0), with Smart filters for the mood filter; an Auto DJ
+  button on the empty Queue and Now Playing; "Auto DJ from here" in the
+  Library's long-press sheet; a small DJ mark on the Queue rows it added.
 
 ---
 
@@ -1106,12 +1107,16 @@ At 19,410 rows and 19,412 tracks, all in PSRAM:
 
 | Setting | Where | Console | NVS key (u8 but `moods`) | Values | Default |
 |---|---|---|---|---|---|
-| Auto DJ | "..." row, Output > Auto DJ, the empty states' button, "Auto DJ from here" | `D0`, `D1` | `on` | 0 off, 1 on | off |
-| Anchor | Output > Auto DJ | `Dm0`, `Dm1` | `mode` | 0 Follow the vibe, 1 Stay on seed | Follow the vibe |
-| Match strictness | Output > Auto DJ | `Df55` … `Df75` | `floor` | 55, 60, 65, 70, 75 | 55 |
-| BPM continuity | Output > Auto DJ | `Dt0`, `Dt1` | `match` bit 0 | | off (D2) |
-| Harmonic mixing | Output > Auto DJ | `Dk0`, `Dk1` | `match` bit 1 | | off (D2) |
-| Mood filter (3.14) | The console, until Output > Auto DJ's Smart filters row (docs/MOOD-FILTERS.md S5) | `Dq<hex>`, `Dq0` | `moods` (u16) | `q`'s 11 bits (MOOD-FILTERS.md 5.4) | none |
+| Auto DJ | Now Playing's "DJ", Auto DJ's page, the empty states' button, "Auto DJ from here" | `D0`, `D1` | `on` | 0 off, 1 on | off |
+| Anchor | Auto DJ's page | `Dm0`, `Dm1` | `mode` | 0 Follow the vibe, 1 Stay on seed | Follow the vibe |
+| Match strictness | Auto DJ's page | `Df55` … `Df75` | `floor` | 55, 60, 65, 70, 75 | 55 |
+| BPM continuity | Auto DJ's page | `Dt0`, `Dt1` | `match` bit 0 | | off (D2) |
+| Harmonic mixing | Auto DJ's page | `Dk0`, `Dk1` | `match` bit 1 | | off (D2) |
+| Mood filter (3.14) | Auto DJ's page's Smart filters row (docs/MOOD-FILTERS.md S5); the console | `Dq<hex>`, `Dq0` | `moods` (u16) | `q`'s 11 bits (MOOD-FILTERS.md 5.4) | none |
+
+Auto DJ's page is Now Playing's: its "..." menu's Auto DJ row opens it
+(9.2). Until 0.16.0 it was the Output tab's, Output > Auto DJ, and the
+"..." row switched Auto DJ in place.
 
 - **NVS:** the namespace `autodj`, from schema 4; `moods` from schema 5.
   Every change writes all five keys at once. Each is read with `isKey()`
@@ -1146,20 +1151,24 @@ editor's own words are MOOD-FILTERS.md's.
 
 A 4th row, **Auto DJ**, its state the detail: **On**, **Off**,
 **Waiting** (Repeat One, the sleep timer's End of queue, a mood filter no
-track fits) or **Paused** (failures). A tap switches it in place, the
-sheet staying, as Shuffle. The 4-row sheet rises into the header row.
+track fits) or **Paused** (failures). A tap opens Auto DJ's page (9.2)
+over Now Playing; until 0.16.0 it switched Auto DJ in place, the sheet
+staying, as Shuffle. Now Playing's "DJ" (the transport's first zone, from
+0.16.0) switches it in place. The 4-row sheet rises into the header row.
 
 Under a mood filter (3.14) the detail says what is set, "On · Relaxed ·
 Instrumental", in the accent (whole words, as many as fit beside the
 label); "Waiting" for want of a track that fits, in amber. Every other
 detail is dim, as the other rows' (`autodjview::sheetDetail()`).
 
-### 9.2 Output > Auto DJ
+### 9.2 Auto DJ's page
 
-A row on Output's root: "Auto DJ" over its line, "On · Follow the vibe",
-"Waiting · Stay on seed", "Off". The Anchor is in the line only when the
-index is usable and the whole line fits the row's 242 px; otherwise the
-state alone ("On", "Waiting", "Paused"). The page ("keeps the queue
+Over Now Playing: the "..." menu's Auto DJ row opens it, and its ‹ goes
+back there. It is drawn in its tab's accent, Now Playing's coral. Until
+0.16.0 it was the Output tab's, **Output > Auto DJ**, in that tab's blue,
+reached from a row on Output's root ("Auto DJ" over its line, "On ·
+Follow the vibe", "Waiting · Stay on seed", "Off"); the owner moved it on
+2026-12-06, the row and its line with it. The page ("keeps the queue
 going"):
 
 | Row | Shows | A tap |
@@ -1185,7 +1194,7 @@ going"):
   nothing), else what is set, beside the title when it fits whole, else
   on the second line in the hint's place, cut to it. A tap opens the
   Albums list's editor (one screen of moods, MOOD-FILTERS.md 4.3, 7.1) in
-  Output's blue, counting tracks: "1,204 of 19,412 tracks". Each tap there
+  the page's accent, counting tracks: "1,204 of 19,412 tracks". Each tap there
   is applied and saved at once, its count the glue's; the cross closes
   it, and a change settles then (9.6's toasts). Behind the library
   update's fence the row keeps its last value and a tap says "Updating the
@@ -1457,7 +1466,7 @@ output or the volume; scripts drive them in silent test mode (`z`).
 | `src/app/AutoDj.h/.cpp` | The glue: the open file, the join's slices, remounts, the fence, the settings, the console, the UI's view and news |
 | `src/app/AutoDjStore.h/.cpp`, `AutoDjContract.h` | NVS; the majors this build reads |
 | `src/main.cpp` | `stepAutoDj()` after the card's guard and before the queue's save and the card's step; the refill wait; the give-back hook; the fence hooks; `UpdateEnv`; `MainUiHost`'s Auto DJ calls |
-| `src/ui/*` | The "..." row, Output > Auto DJ, the empty states, the long-press row, the DJ mark, the toasts (two lines by their ink: `lib/core/TextInk`, `uitext::toastLines()`) |
+| `src/ui/*` | The "..." row and "DJ", Auto DJ's page, the empty states, the long-press row, the DJ mark, the toasts (two lines by their ink: `lib/core/TextInk`, `uitext::toastLines()`) |
 
 ### 11.2 The Python reference and the fixtures
 

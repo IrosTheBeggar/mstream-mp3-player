@@ -4420,8 +4420,9 @@ Queue, Dance and Output (with its Pair and About pages).
   opens goes, its Undo with it; one arriving while it is up covers its
   title row, and a Down there goes nowhere. A touch within 300 ms of its
   opening goes nowhere, as on a sheet. The Albums list opens it in the
-  Library's violet, counting albums; Output > Auto DJ's Smart filters row
-  (`AutoDjPage`, a `FilterOwner` too) in blue, counting tracks, each tap
+  Library's violet, counting albums; Auto DJ's page's Smart filters row
+  (`AutoDjPage`, a `FilterOwner` too) in its tab's accent (Now Playing's
+  coral; the Output tab's blue until 0.16.0), counting tracks, each tap
   applied and saved through `UiHost::autoDjSetMoods()`, whose count the
   editor shows; its close on a change settles it
   (`UiHost::autoDjMoodSettled()`) and draws the page's rows again.
@@ -5378,7 +5379,7 @@ Queue, Dance and Output (with its Pair and About pages).
     volume keys with the volume design's E1 (2026-11-29): it takes touches
     on y 168-217 and is drawn as 44 rows from y 174. In it: **"DJ"**
     (Title), Auto DJ's switch, where the volume's icon and its "60%" were
-    (a tap turns Auto DJ on or off, as the playback menu's row does; on,
+    (a tap turns Auto DJ on or off, as its page's switch does; on,
     the active tab's plate, 52 x 42, behind letters in the accent; waiting
     or paused, the plate and amber letters; off, soft letters, no plate);
     prev and next at y 196; play a disc of r 21 at (160, 196), y 175-217;
@@ -5453,11 +5454,13 @@ Queue, Dance and Output (with its Pair and About pages).
     follows the timer while the sheet is up) and **Auto DJ** ("On",
     "Off", "Waiting", "Paused": `autodjview::rowState()`, below). Each
     state is its row's dim detail on the right, as the Sleep timer row's
-    always was. **A tap on Shuffle, Repeat or Auto DJ changes it in
-    place**: the tick, the row's new state, its highlight gone, and the
-    sheet stays up (Repeat goes Off, All, One, Off; a change from the
-    console shows on it too). Sleep timer closes it and opens the Sleep
-    timer sheet, as before. Until Auto DJ's row came (2026-10-14) it was a
+    always was. **A tap on Shuffle or Repeat changes it in place**: the
+    tick, the row's new state, its highlight gone, and the sheet stays up
+    (Repeat goes Off, All, One, Off; a change from the console shows on
+    it too). Sleep timer closes it and opens the Sleep timer sheet, as
+    before; Auto DJ closes it and opens Auto DJ's page over Now Playing
+    (below; until 0.16.0 a tap switched Auto DJ in place, as Shuffle, and
+    its page was the Output tab's). Until Auto DJ's row came (2026-10-14) it was a
     3-row sheet from y 80 with Sleep timer last, so that a quick second
     tap on "..." (y 168-239), landing on the sheet's lower rows (156-235),
     would open a sheet rather than change anything. Now the rows are
@@ -5981,8 +5984,7 @@ Queue, Dance and Output (with its Pair and About pages).
   finger; a tap pairs, after a confirmation when it replaces the
   remembered pair, and goes back to the card), **Equalizer** (the preset
   under it; its page: Preset, a row a band with [-] the gain [+], Level:
-  [EQ.md](EQ.md) section 8), **Auto DJ** (its page:
-  below), **Haptics** on/off (the
+  [EQ.md](EQ.md) section 8), **Haptics** on/off (the
   input layer's saved setting), **Screen off after** and **Brightness**
   (the screen policy's; the value in a pill, a tap takes the next choice,
   saved), **Touch when off** (the same way: Nothing, "the power button
@@ -6023,20 +6025,21 @@ Queue, Dance and Output (with its Pair and About pages).
   - **Now Playing's "..." row** (above): `rowState()`: **Off**; **On**;
     **Waiting** while Repeat One or the sleep timer's End of queue holds
     it; **Paused** after 3 of its picks in a row failed to play. A tap
-    switches it in place.
-  - **Output > Auto DJ** (`PageKind::AutoDj`; a list like Language's, no
-    icons). The Output root's row, under Pair new headphones, has its
-    icon and a line, `rootLine()`: "On · Follow the vibe", "Waiting ·
-    Stay on seed", "Paused · ...", "Off". The Anchor is there only when
-    the whole line fits its 242 px (`uitext::kAutoDjRowW`); else the
-    state alone ("On", "Waiting", "Paused"), so the Anchor keeps the
-    mobile app's words in every language. Without a usable index, the
-    state alone (the Anchor does nothing then). The page's rows:
+    opens Auto DJ's page (below); Now Playing's "DJ" switches it in place.
+  - **Auto DJ's page** (`PageKind::AutoDj`, `AutoDjPage`; a list like
+    Language's, no icons), over Now Playing: the playback menu's Auto DJ
+    row pushes it on the Now Playing tab, and its ‹ goes back there (a tap
+    on the tab too). It draws in its tab's accent, Now Playing's coral
+    (`Ui::accent()`): the header's rule, the switches, the values, the
+    mood filters' editor. Until 0.16.0 it was **Output > Auto DJ**, in the
+    Output tab's blue, reached from a row of the Output root under
+    Equalizer (its icon and a line, "On · Follow the vibe", "Off"; the
+    owner's call, 2026-12-06, moved it to the menu that already showed its
+    state). The page's rows:
     - the switch ("adds a track as the last one starts");
     - **Anchor**, Follow the vibe or Stay on seed: its value right of the
-      title in the Output blue, its hint under it, or the value on the
-      second line in the hint's place when it doesn't fit beside; a tap
-      swaps;
+      title in the accent, its hint under it, or the value on the second
+      line in the hint's place when it doesn't fit beside; a tap swaps;
     - **Match strictness**, "55% or closer": a tap takes the next step
       (55, 60, 65, 70, 75, then 55). The row shows the strictness as it
       acts: an index whose own floor is above the setting shows that
@@ -6425,11 +6428,12 @@ Queue, Dance and Output (with its Pair and About pages).
   works); 1, 3 and 4 write their snapshot into the Dance tab's block
   (refused while that tab is up), and 1-9 are refused under `uil<n>`;
   `uiSx0` the card's own again, `uiSx` the list (LISTENING-STATS.md
-  9.3). `uiO<p|e|j|l|a|d>` shows a page of the Output tab over its root, as
+  9.3). `uiO<p|e|l|a|d>` shows a page of the Output tab over its root, as
   a tap on its row opens it (p Pair, whose search starts as a tap's does
-  and stops on the way out; e Equalizer, j Auto DJ, l Language, a About,
-  d About's Device info over About), so a session has no need of a finger
-  on a list of settings. `uiQ` prints the Library's search (open or not, over which
+  and stops on the way out; e Equalizer, l Language, a About, d About's
+  Device info over About), so a session has no need of a finger on a list
+  of settings; `uiJ` shows Auto DJ's page over Now Playing at its root, as
+  the playback menu's row opens it (`uiOj` until 0.16.0). `uiQ` prints the Library's search (open or not, over which
   index, the query, what it found, the keys live, the last work's items,
   names and time, its block, the board and, on the phone's keys, what the
   query spells; no wake); `uiQk<keys>` presses keys as taps do (a-z, `_`
