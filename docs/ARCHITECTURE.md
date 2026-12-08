@@ -5441,9 +5441,12 @@ Queue, Dance and Output (with its Pair and About pages).
     album (one Back from its artist), each **scrolled to the playing item
     and tinted**; Go to folder opens the chain of folders from /music down
     to the track's, one Back apart, on the Folders segment, the playing
-    file tinted (what "Show in folders" did). The sheet acts on the track
-    it was opened for: a track change under it still goes where its
-    details said. When nothing in it could act there is no sheet, only a
+    file tinted (what "Show in folders" did). The Library's page is
+    drawn over the sheet, Now Playing not again under it first
+    (`Ui::sheetLeaves()`, as the playback menu's Auto DJ row below: a
+    row's tap took 92 ms with that draw, 49 without). The sheet acts on
+    the track it was opened for: a track change under it still goes where
+    its details said. When nothing in it could act there is no sheet, only a
     toast, with the tap's tick: a built-in track, "A built-in track isn't
     in the Library"; the index not ready (a rebuild), "The Library isn't
     ready yet" (the built-in text said that, wrongly, until now); a
@@ -5460,7 +5463,12 @@ Queue, Dance and Output (with its Pair and About pages).
     it too). Sleep timer closes it and opens the Sleep timer sheet, as
     before; Auto DJ closes it and opens Auto DJ's page over Now Playing
     (below; until 0.16.0 a tap switched Auto DJ in place, as Shuffle, and
-    its page was the Output tab's). Until Auto DJ's row came (2026-10-14) it was a
+    its page was the Output tab's). The page is drawn over the sheet:
+    Now Playing isn't drawn again under it first (`Ui::sheetLeaves()`, a
+    row whose tap leaves the page; drawn whole and covered at once by the
+    page's first frame, Now Playing flashed between the two, the owner's
+    report of 2026-12-07: the tap's event took 90 ms with that draw, 47
+    without). Until Auto DJ's row came (2026-10-14) it was a
     3-row sheet from y 80 with Sleep timer last, so that a quick second
     tap on "..." (y 168-239), landing on the sheet's lower rows (156-235),
     would open a sheet rather than change anything. Now the rows are
