@@ -225,6 +225,12 @@ char SerialConsole::key(char c) {
         Serial.printf("> eq \"%s\"\n", arg_.c_str());
         if (actions_.eq) actions_.eq(arg_.c_str());
         break;
+#if MSTREAM_ESPNOW_SPIKE
+      case Pending::EspNow:
+        Serial.printf("> esp-now \"%s\"\n", arg_.c_str());
+        if (actions_.espNow) actions_.espNow(arg_.c_str());
+        break;
+#endif
       case Pending::None:
         break;
     }
@@ -271,6 +277,9 @@ char SerialConsole::key(char c) {
     case 'D': pending_ = Pending::AutoDj; arg_ = ""; break;
     case 'H': pending_ = Pending::Listen; arg_ = ""; break;
     case 'Q': pending_ = Pending::Eq; arg_ = ""; break;
+#if MSTREAM_ESPNOW_SPIKE
+    case 'E': pending_ = Pending::EspNow; arg_ = ""; break;
+#endif
     default: return 0;  // newlines etc.
   }
   if (pending_ != Pending::None) {
