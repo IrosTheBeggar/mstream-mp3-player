@@ -53,10 +53,12 @@
 //           within kSettleMs of its opening goes nowhere (Ui::route(): a
 //           double tap on what opened it never picks a row). A row can
 //           stay (Ui::sheetStays(): Now Playing's Shuffle and Repeat change
-//           in place, the sheet up, the row's detail the new state). A
-//           detail may have its own ink (Now Playing's Auto DJ row: the
-//           mood filter in the accent, waiting for a track that fits it in
-//           amber).
+//           in place, the sheet up, the row's detail the new state), or
+//           leave the page (Ui::sheetLeaves(): Now Playing's Go to rows
+//           and its Auto DJ row open another page, drawn over the sheet
+//           with no frame of the page under between them). A detail may
+//           have its own ink (Now Playing's Auto DJ row: the mood filter
+//           in the accent, waiting for a track that fits it in amber).
 //   VolumeSheet  the active output's volume (spec §6.1, mockup 04): − and +,
 //           a slider to tap or drag (5 % steps), the value; from y 124,
 //           closes 3 s after the last change or on a tap above it. Nothing

@@ -1242,6 +1242,12 @@ void NowPlayingPage::openNavMenu() {
   const char* const rows[3] = {tr(S::now_playing_go_to_artist), tr(S::now_playing_go_to_album),
                                tr(S::now_playing_go_to_folder)};
   ui_.openSheet(this, title, rows, 3, details);
+  // Each row leaves this page for the Library's (goToLibrary()), which is
+  // drawn over the sheet, this page not again under it first
+  // (Ui::sheetLeaves(): it flashed between the two). A refusal there (the
+  // index gone while the sheet was up) stays: this page then, under its
+  // toast.
+  for (int row = 0; row < 3; ++row) ui_.sheetLeaves(row);
   ask_ = Ask::Nav;
 }
 
@@ -1266,13 +1272,15 @@ void NowPlayingPage::openPlaybackMenu() {
   // Each row's state follows while it is up (a change from the console
   // shows too); Shuffle and Repeat change in place, the sheet staying.
   // Sleep timer and Auto DJ close it for their own: the Sleep timer sheet,
-  // Auto DJ's page.
+  // Auto DJ's page. That page is drawn over the sheet, this one not drawn
+  // again under it first (Ui::sheetLeaves(): it flashed between the two).
   ui_.sheetFollows(0, Ui::SheetFollow::Shuffle);
   ui_.sheetFollows(1, Ui::SheetFollow::Repeat);
   ui_.sheetFollows(2, Ui::SheetFollow::Sleep);
   ui_.sheetFollows(3, Ui::SheetFollow::AutoDj);
   ui_.sheetStays(0);
   ui_.sheetStays(1);
+  ui_.sheetLeaves(3);
   ask_ = Ask::Playback;
 }
 
@@ -1494,7 +1502,8 @@ void NowPlayingPage::onSheet(int choice) {
     case 3: {
       // Auto DJ's page over Now Playing (AutoDjPage: its switch, settings
       // and status), its Back coming here. The transport's "DJ" switches
-      // it in place.
+      // it in place. (A leaving row, Ui::sheetLeaves(): the push is this
+      // row's whole answer, so the page is what replaces the sheet.)
       ask_ = Ask::None;
       Serial.println("[ui] now playing: Auto DJ's page");
       NavModel::PageRef p;

@@ -689,6 +689,9 @@ void Ui::showTop() {
   ensureScroller(next->scrolls());
   page_ = next;
   applyCover();
+  // (A sheet's leaving row brought it, sheetLeaves(): this page's first
+  // frame is what replaces the sheet, and the page under is owed nothing.)
+  underOwed_ = false;
   page_->enter(nav_.top());
   // The first frame at once, whatever the cadence: navigation should feel instant.
   if (page_->update(nowMs_, true, false)) clock_.drawn(nowMs_);
@@ -1251,6 +1254,7 @@ void Ui::openSheet(OverlayOwner* owner, const char* title, const char* const* ro
   sheetOwner_ = owner;
   for (SheetFollow& f : sheetFollow_) f = SheetFollow::None;
   sheetStays_ = 0;
+  sheetLeaves_ = 0;
   sheetOpenedMs_ = millis();
   sheet_.open(title, rows, n, accent(), details, primary, danger, inks);
   applyCover();
@@ -1264,6 +1268,10 @@ void Ui::sheetFollows(int row, SheetFollow what) {
 
 void Ui::sheetStays(int row) {
   if (sheet_.up() && row >= 0 && row < Sheet::kMaxRows) sheetStays_ |= static_cast<uint8_t>(1u << row);
+}
+
+void Ui::sheetLeaves(int row) {
+  if (sheet_.up() && row >= 0 && row < Sheet::kMaxRows) sheetLeaves_ |= static_cast<uint8_t>(1u << row);
 }
 
 uint16_t Ui::autoDjDetail(char* buf, size_t size) const {
@@ -2476,9 +2484,32 @@ void Ui::route(const InputEvent& e) {
       } else if (r >= 0 || r == -2) {
         tick();
         OverlayOwner* owner = sheetOwner_;
+        // A leaving row (sheetLeaves()): the page under isn't drawn again,
+        // its owner's next page is, over the sheet's pixels.
+        underOwed_ = r >= 0 && r < Sheet::kMaxRows && (sheetLeaves_ >> r) & 1u;
         sheet_.close();
-        repaintUnder();
+        if (underOwed_) {
+          applyCover();
+        } else {
+          repaintUnder();
+        }
         if (owner) owner->onSheet(r >= 0 ? r : -1);
+        // It stayed after all (no showTop() since): the page under now,
+        // under what its owner said instead (a refusal's toast). Under a
+        // modal it opened instead, everything as on a wake, a list's band
+        // whole (the panel holds the sheet's rows there, not the list's
+        // last frame): the page alone would be drawn over that modal,
+        // which would stay up, live but unseen. (Not under another screen
+        // that took the display: resume() draws the page.)
+        if (underOwed_ && !suspended_) {
+          if (modalUp()) {
+            gramStale_ = true;
+            redrawAll();
+          } else {
+            repaintUnder();
+          }
+        }
+        underOwed_ = false;
       }
       break;
     }
