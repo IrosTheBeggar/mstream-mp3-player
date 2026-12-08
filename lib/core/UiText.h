@@ -422,10 +422,6 @@ inline constexpr int kListBarPad = 4;
 // A list's lone line when it has no rows (Body, centred: "Nothing here",
 // library.updating_list), 10 px from each edge: nothing is beside it.
 inline constexpr int kListLineW = 300;
-// The Library root's segments (Artists | Albums | Folders beside the search
-// button: 100, 99 and 73 px, lib/core/SearchLayout's): a label (Bold) in
-// its segment less kSegmentPad, else Small.
-inline constexpr int kSegmentPad = 4;
 // A header's pill (Ui::drawHeader(): as wide as its label, kHeaderPillPad
 // of pill around it, and the crumb's chevron, kHeaderChevronW): its label
 // in Bold within a budget, else Small, so the title and the summary keep

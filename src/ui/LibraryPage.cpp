@@ -2,12 +2,13 @@
 // Copyright (C) 2026 IrosTheBeggar
 
 // The Library's own lists (the tab bar spec §6.2, mockups 07-15, with the
-// review's grafts; the page's shape is in Pages.h): the root's three
-// segments and its header's search button, an artist, an album, all an
+// review's grafts; the page's shape is in Pages.h): the root's view pill
+// and its header's search button, an artist, an album, all an
 // artist's tracks, a folder; the search's results, and the keys page's
 // previews of them (drawPreviewRow(), drawPreviewLine(); the keys are
 // SearchPage.cpp's); the Albums list's mood filter; and, last in this
-// file, the Artists root's first row, the way in to the listening stats.
+// file, the view tiles' faces (Ui's LibraryTiles overlay: the pill's tap)
+// and their Stats, the way in to the listening stats.
 // What it shares with the stats' pages (the place shown, what plays, a
 // row's actions and their toasts, a held row's sheet) is
 // LibraryTabPage.cpp.
@@ -43,11 +44,16 @@ namespace sv = statsview;
 namespace {
 
 const uint16_t kDiscColours[] = {0xFB49, 0x3EBE, 0xFE07, 0x4ECF, 0xA45F, 0xF396};
-const S kSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
-// headerPressed_ for the root's search button (the segments are 10 + k).
-constexpr int kSearchHit = 9;
+const S kSegments[kLibrarySegments] = {S::library_segment_artists, S::library_segment_albums,
+                                       S::library_segment_folders};
+// Each view's icon (the pill's, its tile's) and its ink at rest: the
+// folder AMBER, as the Folders list's rows draw it.
+const icons::Icon* const kViewIcons[kLibrarySegments] = {&icons::kArtist, &icons::kAlbum, &icons::kFolder};
+uint16_t viewInk(int k) { return k == static_cast<int>(LibrarySegment::Folders) ? col::AMBER : col::SOFT; }
+// headerPressed_ for the root's search button and its view pill.
+constexpr int kSearchHit = 9, kPillHit = 10;
 // The console's names for them (it speaks English, whatever the UI's language).
-const char* const kSegmentNames[3] = {"Artists", "Albums", "Folders"};
+const char* const kSegmentNames[kLibrarySegments] = {"Artists", "Albums", "Folders"};
 
 uint16_t discColour(const char* name) {
   uint32_t h = 2166136261u;
@@ -81,9 +87,6 @@ __attribute__((noinline)) size_t foundSub(const LibraryIndex& i, uint32_t track,
   if (whole) subLen += uistr::copy(sub + subLen, size - subLen, album);
   return subLen;
 }
-
-// A text's width in Small (statsview's entry line measures by it).
-int smallWidth(const char* text, void*) { return Fonts::instance().width(Font::Small, text); }
 
 }  // namespace
 
@@ -244,7 +247,7 @@ int32_t LibraryPage::playingRow() const {
 
 void LibraryPage::enter(NavModel::PageRef& ref) {
   enterPlace(ref);
-  if (kind_ == PageKind::Library && id_ > 2) id_ = ref.id = 0;
+  if (kind_ == PageKind::Library && id_ >= kLibrarySegments) id_ = ref.id = 0;
   discs_.clear();
   if (kind_ == PageKind::Album && index()) discs_.set(*index(), id_);
   notePlaying();
@@ -253,8 +256,6 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   enterFilter(ref);
-  // The Artists root's entry row, decided now for this visit (7.3).
-  latchEntry();
   // The search's results of another query than the engine's now (or of an
   // engine let go): no rows, said once, here.
   if (kind_ == PageKind::SearchResults && searchStale(index())) {
@@ -274,50 +275,59 @@ void LibraryPage::leave() {
 
 void LibraryPage::repaintHeader() {
   if (root()) {
-    drawSegments();
+    drawRootHeader();
   } else {
     ui_.drawHeader(header());
   }
 }
 
-// The search button, then Artists | Albums | Folders: the root's header
-// (mockups 07, 13, 14; the search canvas's Main frame), its numbers
-// lib/core/SearchLayout's (with the hits onEvent() uses).
-void LibraryPage::drawSegments() {
+// The search button, then the view pill: the root's header (the
+// playlists design's B: the view's icon, its label, the dot, the row count
+// and a caret, up while the tiles are), its numbers lib/core/SearchLayout's
+// (with the hits onEvent() uses).
+void LibraryPage::drawRootHeader() {
   namespace sl = searchlayout;
   M5Canvas& s = gfx::strip();
   Fonts& f = Fonts::instance();
   s.fillRect(0, 0, kW, kHeaderH, col::HEAD);
   s.fillRoundRect(sl::kPlateX, sl::kPlateY, sl::kPlateW, sl::kPlateH, sl::kPlateR, col::CARD);
-  // The button: the magnifier on the plate; under a finger, a pressed
-  // segment's plate.
+  // The button: the magnifier on the plate; under a finger, a pressed plate.
   if (headerPressed_ == kSearchHit) {
     s.fillRoundRect(sl::kButtonX, sl::kSegmentY, sl::kButtonW, sl::kSegmentH, sl::kSegmentR, col::ROW_SEL);
   }
   icons::drawCentred(s, icons::kSearch, sl::kButtonCentre, sl::kLabelY, col::TXT);
-  for (int k = 0; k < 3; ++k) {
-    const int x = sl::segmentX(k), w = sl::segmentW(k);
-    const bool active = static_cast<int>(segment()) == k;
-    const bool down = headerPressed_ == 10 + k;
-    uint16_t bg = col::CARD;
-    if (active || down) {
-      bg = down ? col::ROW_SEL : col::BTN_HI;
-      s.fillRoundRect(x, sl::kSegmentY, w, sl::kSegmentH, sl::kSegmentR, bg);
-    }
-    // Bold, or Small when it doesn't fit (Japanese's アーティスト, Spanish's
-    // "Carpetas" in the narrower Folders).
-    const char* label = tr(kSegments[k]);
-    const int room = sl::segmentRoom(k);
-    f.draw(s, f.fitting(Font::Bold, label, room), label, sl::segmentCentre(k), sl::kLabelY, room,
-           active ? col::TXT : col::DIM, bg, Fonts::Align::Centre);
+  // The pill: on the plate at rest, BTN_HI while the tiles are up, ROW_SEL
+  // under a finger.
+  const bool open = ui_.tilesUp();
+  const bool down = headerPressed_ == kPillHit;
+  uint16_t bg = col::CARD;
+  if (open || down) {
+    bg = down ? col::ROW_SEL : col::BTN_HI;
+    s.fillRoundRect(sl::kViewX, sl::kSegmentY, sl::kViewW, sl::kSegmentH, sl::kSegmentR, bg);
   }
-  // The dot on Albums: a filter on, its first row scrolled away (7.2, frame
-  // inA-scrolled); a tap on the segment goes back to it (switchSegment()).
+  const int k = static_cast<int>(segment());
+  icons::drawCentred(s, *kViewIcons[k], sl::kViewIconX, sl::kLabelY, viewInk(k));
+  const char* label = tr(kSegments[k]);
+  const int w = f.draw(s, f.fitting(Font::Bold, label, sl::kViewLabelRoom), label, sl::kViewLabelX, sl::kLabelY,
+                       sl::kViewLabelRoom, col::TXT, bg);
+  // The dot after "Albums": a filter on, its first row scrolled away (7.2,
+  // frame inA-scrolled); the Albums tile picked again goes back to it.
   drawnDot_ = dotDue();
   if (drawnDot_) {
-    s.fillRoundRect(sl::kDotX, filtergrid::kDotY, filtergrid::kDotD, filtergrid::kDotD, filtergrid::kDotD / 2,
+    s.fillRoundRect(sl::viewDotX(w), filtergrid::kDotY, filtergrid::kDotD, filtergrid::kDotD, filtergrid::kDotD / 2,
                     accent::Library);
   }
+  // The list's rows (none behind the fence or with no card), whole or not
+  // at all.
+  uint32_t n = 0;
+  if (viewRows(segment(), &n)) {
+    const uistr::Arg count = uistr::grouped(n);
+    const int room = sl::viewCountRoom(w, drawnDot_);
+    if (f.width(Font::Small, count.str()) <= room) {
+      f.draw(s, Font::Small, count.str(), sl::viewCountX(w, drawnDot_), sl::kLabelY, room, col::DIM, bg);
+    }
+  }
+  icons::drawCentred(s, open ? icons::kCaretUp : icons::kCaretDown, sl::kViewCaretX, sl::kLabelY, col::SOFT);
   s.fillRect(0, kHeaderH - 2, kW, 2, accent::Library);
   gfx::push(s, 0, kHeaderY, kW, kHeaderH);
 }
@@ -338,8 +348,7 @@ void LibraryPage::switchSegment(LibrarySegment seg) {
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   if (seg == LibrarySegment::Albums) albumsShowing(*ref_);
-  latchEntry();  // (Artists' first row: decided as the segment comes up, as at enter())
-  drawSegments();
+  drawRootHeader();
   list.attach(this, ref_, 0);
   Serial.printf("[ui] library: %s\n", kSegmentNames[static_cast<int>(seg)]);
 }
@@ -423,12 +432,10 @@ Header LibraryPage::header() const {
 
 bool LibraryPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
   marksFollow();
-  // The entry row's fold (RAM, us).
-  if (entry_ == EntryRow::Counting) entryUpdate();
   const bool frame = ui_.list().update(nowMs, frameDue, wholeRows);
-  // The Albums segment's dot comes and goes once the list rests, never a
-  // header push in the middle of a fling (7.5).
-  if (root() && !ui_.list().animating() && dotDue() != drawnDot_) drawSegments();
+  // The pill's dot comes and goes once the list rests, never a header push
+  // in the middle of a fling (7.5).
+  if (root() && !ui_.list().animating() && dotDue() != drawnDot_) drawRootHeader();
   return frame;
 }
 
@@ -438,13 +445,13 @@ void LibraryPage::onEvent(const InputEvent& e) {
     touchInList_ = e.y >= ListView::kTop;
     if (!touchInList_) {
       if (root()) {
-        // The search button (from the left edge), or a segment (Folders to
-        // the right edge): searchlayout's splits, at the gaps' middles on a
-        // calibrated panel, right of them on one with no correction saved
+        // The search button (from the left edge), or the view pill (to the
+        // right edge): searchlayout's split, at the gap's middle on a
+        // calibrated panel, right of it on one with no correction saved
         // (it may read right).
         const int zone = searchlayout::rootHit(e.x, e.atRightEdge(), !ui_.input().calibrated());
-        headerPressed_ = zone == 0 ? kSearchHit : 10 + zone - 1;
-        drawSegments();
+        headerPressed_ = zone == searchlayout::kRootSearch ? kSearchHit : kPillHit;
+        drawRootHeader();
       } else {
         headerPressed_ = header().hit(e);
         if (headerPressed_ == 2) repaintHeader();
@@ -465,10 +472,10 @@ void LibraryPage::onEvent(const InputEvent& e) {
       // the press gone, when it goes).
       ui_.tick();
       ui_.openSearch();
-    } else if (hit >= 10) {
+    } else if (hit == kPillHit) {
+      // The view tiles (Ui's overlay: it draws the pill open).
       ui_.tick();
-      switchSegment(static_cast<LibrarySegment>(hit - 10));
-      drawSegments();
+      ui_.openTiles();
     } else if (hit == 1 && !root()) {
       ui_.tick();
       ui_.back();
@@ -481,7 +488,7 @@ void LibraryPage::onEvent(const InputEvent& e) {
   } else if (e.type == T::DragStart || e.type == T::Release || e.type == T::Cancel) {
     const int was = headerPressed_;
     headerPressed_ = 0;
-    if (was == 2 || was >= 10 || was == kSearchHit) repaintHeader();
+    if (was == 2 || was == kPillHit || was == kSearchHit) repaintHeader();
   }
 }
 
@@ -501,11 +508,6 @@ void LibraryPage::describe(char* buf, size_t size) const {
              searchStale(index()) ? ": STALE, no rows (another query, or the search closed)" : "");
     return;
   }
-  // Artists' entry row (uiS says more).
-  if (entry_ != EntryRow::None) {
-    snprintf(buf + n, size - n, ", the listening stats' row first (%s)", texts_.sub);
-    return;
-  }
   if (!moodRow()) return;
   // The Albums list's first row: its filter and what it holds (uiM says more).
   if (!filter_.active()) {
@@ -513,7 +515,7 @@ void LibraryPage::describe(char* buf, size_t size) const {
   } else {
     snprintf(buf + n, size - n, ", the filters row (0x%03X: %lu of %lu albums)%s",
              static_cast<unsigned>(filter_.pack()), static_cast<unsigned long>(albums_.count()),
-             static_cast<unsigned long>(albums_.total()), drawnDot_ ? ", the dot on Albums" : "");
+             static_cast<unsigned long>(albums_.total()), drawnDot_ ? ", the dot on the pill" : "");
   }
 }
 
@@ -550,17 +552,12 @@ bool LibraryPage::topBar() {
   if (!index()) return false;
   // Albums: the mood filters' first row, on a card with mood data (4.2).
   if (root() && segment() == LibrarySegment::Albums) return moodRow();
-  // Artists: the listening stats' row while latched (7.3: reload() asks
-  // again, and gets the same).
-  if (root() && segment() == LibrarySegment::Artists) return entry_ != EntryRow::None;
   // The search's results: a mixed list, no container to play.
   if (kind_ == PageKind::SearchResults) return false;
   return !root() || segment() == LibrarySegment::Folders;
 }
 
-bool LibraryPage::topBarIsRow() {
-  return root() && (segment() == LibrarySegment::Albums || segment() == LibrarySegment::Artists);
-}
+bool LibraryPage::topBarIsRow() { return root() && segment() == LibrarySegment::Albums; }
 
 uint32_t LibraryPage::railRows() {
   const LibraryIndex* i = index();
@@ -1039,10 +1036,6 @@ bool LibraryPage::dotDue() {
 // beside the rail, 312 beside the scroll bar, 320 with neither.
 void LibraryPage::drawTopRow(ListView::Row& r) {
   namespace fg = filtergrid;
-  if (root() && segment() == LibrarySegment::Artists) {
-    drawEntryRow(r);  // (the listening stats' way in: 7.3)
-    return;
-  }
   topRight_ = r.right;
   const LibraryIndex* i = index();
   if (!i) return;
@@ -1078,19 +1071,13 @@ void LibraryPage::drawTopRow(ListView::Row& r) {
 // The cross clears the filter (no Undo: 3.2) and the list reloads at its
 // top; the rest of the row opens the editor (7.4).
 void LibraryPage::onTopRowTap(int x, bool rightEdge) {
-  if (root() && segment() == LibrarySegment::Artists) {
-    // The listening stats' row (7.3): the hub, after the tap's tick, while
-    // it can be shown. It asks nothing itself: the held condition's rise
-    // does (Ui::showTop()).
-    entryTap();
-    return;
-  }
   if (!moodRow()) return;
   switch (filtergrid::topHit(x, rightEdge, topRight_, filter_.active())) {
     case filtergrid::Top::Cross:
       Serial.printf("[ui] filters: the first row's cross clears 0x%03X\n", static_cast<unsigned>(filter_.pack()));
       setFilterWord(0);  // (can't fail: no filter holds nothing)
       reloadAlbums();
+      drawRootHeader();  // the pill's count: every album again (the page shows: the tap was its)
       break;
     case filtergrid::Top::Rail:
       break;  // (the rail's: a Down there went to it)
@@ -1192,81 +1179,88 @@ void LibraryPage::printFilter() const {
   if (i && !i->hasMoods()) Serial.println("[ui] filters: no mood data on this card: a filter lets no album through");
 }
 
-// ---- the listening stats' way in: the Artists root's first row (7.3) ----
+// ---- the view tiles (Ui's LibraryTiles; the pill's tap opens them) ----
 
-void LibraryPage::latchEntry() {
-  entry_ = EntryRow::None;
-  if (!root() || segment() != LibrarySegment::Artists) return;
-  sv::Lifetime l;
-  ui_.statsLifetime(l);
+bool LibraryPage::viewRows(LibrarySegment s, uint32_t* n) const {
   const LibraryIndex* i = index();
-  // Absent with the stats off, the card out, behind the update's fence, on
-  // uil's synthetic library, and with no artists (D18: under a row the
-  // empty state's buttons couldn't be pressed).
-  if (!sv::entryDue(l, i != nullptr, !real(), i ? i->artistCount() : 0)) return;
-  // Its line, RAM, as of now (call 1: the lifetime one in 204 px, else the
-  // time alone; no plays).
-  const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, texts_.sub, sizeof(texts_.sub));
-  entry_ = k == sv::EntryLine::Counting ? EntryRow::Counting : EntryRow::Shown;
+  if (!i) return false;
+  switch (s) {
+    case LibrarySegment::Artists: *n = i->artistCount(); break;
+    case LibrarySegment::Albums: *n = albumsShown(*i).count; break;
+    default: {
+      const uint32_t f = LibraryIndex::rootFolder();
+      *n = i->subfolders(f).count + i->filesIn(f).count;
+      break;
+    }
+  }
+  return true;
 }
 
-void LibraryPage::drawEntryRow(ListView::Row& r) {
-  libraryparts::drawBars(r.c);
-  // (FAINT, at right - 14.) None on "Couldn't read the stats": the row
-  // opens nothing then (onTopRowTap()).
-  if (entry_ != EntryRow::Unread) ListView::chevron(r);
-  Fonts& f = Fonts::instance();
-  f.draw(r.c, Font::Body, tr(S::stats_title), kTextX, 13, sv::kEntryRoom, col::TXT, r.bg);
-  f.draw(r.c, Font::Small, texts_.sub, kTextX, 31, sv::kEntryRoom, col::DIM, r.bg);
-}
-
-// The row's tap (after ListView's tick): the hub, when it can be shown now
-// (statsview::hubReachable(), uiSh's rule: 4.4's Off has no hub). A20's
-// "Couldn't read the stats", or a row whose stats went off since its latch,
-// opens nothing: the double buzz, no toast (its line says why). The ask is
-// the held condition's rise (Ui::showTop()), not the tap's.
-void LibraryPage::entryTap() {
-  if (entry_ == EntryRow::None) return;
+void LibraryPage::tileFaces(LibraryTiles::Face* faces) {
+  namespace vt = viewtiles;
+  for (int s = 0; s < vt::kSlots; ++s) faces[s] = LibraryTiles::Face();
+  for (int k = 0; k < static_cast<int>(kLibrarySegments); ++k) {
+    LibraryTiles::Face& t = faces[vt::slotOf(k)];
+    t.label = tr(kSegments[k]);
+    t.icon = kViewIcons[k];
+    t.ink = viewInk(k);
+    t.live = true;
+    uint32_t n = 0;
+    if (viewRows(static_cast<LibrarySegment>(k), &n)) uistr::copy(t.count, sizeof(t.count), uistr::grouped(n).str());
+  }
+  // Stats: live while the hub can show (statsview::hubReachable(), the
+  // rule the Artists root's first row had: no hub with the stats off,
+  // behind the fence, on uil's library; the card out, the hub says so).
+  LibraryTiles::Face& st = faces[vt::kStats];
+  st.label = tr(S::library_view_stats);
+  st.icon = &icons::kChart;
+  st.ink = col::SOFT;
   sv::Lifetime l;
   ui_.statsLifetime(l);
-  const LibraryIndex* i = index();
-  if (entry_ == EntryRow::Unread || !sv::hubReachable(l, i != nullptr, !real())) {
-    ui_.input().missBuzz();
-    Serial.printf("[ui] stats: the listening stats' row opens nothing now (%s)\n",
-                  entry_ == EntryRow::Unread ? "couldn't read the stats: off this session"
-                                             : "the hub isn't reachable: the stats are off");
+  st.live = sv::hubReachable(l, index() != nullptr, !real());
+}
+
+void LibraryPage::pickView(LibrarySegment s) {
+  if (!root() || !ref_) return;
+  // Saved on every pick, the view shown too: Now Playing's Go to moves the
+  // root without saving, so the view shown may not be the one saved (NVS
+  // skips a write of the same value).
+  ui_.host().saveLibraryView(static_cast<int>(s));
+  if (s == segment()) {
+    ui_.list().scrollTo(0);  // the view shown: its top (the dot's way back, 7.2)
     return;
   }
-  ui_.push(page(PageKind::StatsHub, 0));
+  switchSegment(s);
 }
 
-// The row at the boot fold's end (7.3, 7.10, A20): its line drawn again in
-// place, once (update()'s, while the row reads "Counting plays…").
-void LibraryPage::entryUpdate() {
+// The tile's tap (after its tick): the hub, when it can show now (uiSh's
+// rule: 4.4's Off has no hub). Refused, the double buzz, no toast (the
+// tile is drawn FAINT: why is the stats' business). The ask is the held
+// condition's rise (Ui::showTop()), not the tap's.
+bool LibraryPage::openStats() {
   sv::Lifetime l;
   ui_.statsLifetime(l);
-  if (!sv::entryFoldEnded(sv::EntryLine::Counting, l.folding)) return;
-  const sv::EntryLine k = sv::entryLine(l, smallWidth, nullptr, texts_.sub, sizeof(texts_.sub));
-  entry_ = k == sv::EntryLine::Unread ? EntryRow::Unread : EntryRow::Shown;  // (Unread: no chevron, opens nothing)
-  ui_.list().refreshTopRow();
-  Serial.printf("[ui] stats: Artists' first row at the boot fold's end: \"%s\"\n", texts_.sub);
+  const LibraryIndex* i = index();
+  if (!sv::hubReachable(l, i != nullptr, !real())) {
+    ui_.input().missBuzz();
+    Serial.printf("[ui] stats: the Stats tile opens nothing now (%s)\n",
+                  !i ? "behind the library update's fence" : !real() ? "uil's synthetic library" : "the stats are off");
+    return false;
+  }
+  ui_.push(page(PageKind::StatsHub, 0));
+  return true;
 }
 
-// uiS on a Library list: the Artists root's entry row (a stats page's own:
-// StatsPage::printStats()).
+// uiS on a Library list (a stats page's own: StatsPage::printStats()).
 void LibraryPage::printStats() {
-  if (root() && segment() == LibrarySegment::Artists) {
-    Serial.printf("[ui] stats: Artists' first row: %s%s%s\n",
-                  entry_ == EntryRow::None ? "none (at its enter(): the stats off, the card out, behind the "
-                                             "fence, uil's library, or no artists)"
-                  : entry_ == EntryRow::Counting ? "the listening stats' row, folding: \""
-                  : entry_ == EntryRow::Unread   ? "the listening stats' row, opening nothing (the fold ended with "
-                                                   "the stats off): \""
-                                                 : "the listening stats' row: \"",
-                  entry_ == EntryRow::None ? "" : texts_.sub, entry_ == EntryRow::None ? "" : "\"");
-  } else {
-    Serial.printf("[ui] stats: not a stats page (%s)\n", pageKindName(static_cast<uint8_t>(kind_)));
-  }
+  sv::Lifetime l;
+  ui_.statsLifetime(l);
+  const LibraryIndex* i = index();
+  Serial.printf("[ui] stats: not a stats page (%s); the view tiles' Stats %s\n",
+                pageKindName(static_cast<uint8_t>(kind_)),
+                sv::hubReachable(l, i != nullptr, !real())
+                    ? "opens the hub"
+                    : "is FAINT and opens nothing (the stats off, behind the fence, or uil's library)");
 }
 
 }  // namespace ui

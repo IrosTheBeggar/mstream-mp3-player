@@ -192,6 +192,7 @@
   "library.segment_artists": "Artistas",
   "library.segment_albums": "Álbumes",
   "library.segment_folders": "Carpetas",
+  "library.view_stats": "Estadísticas",
   "library.action_play": "Play",
   "@library.action_play": {
     "note": "'Reproducir' (the apps' word) is 97 px in the inline bar's 77 (Bold), 'Escuchar' 80. 'Play' (38 px) is what Spanish calls the action and the button ('dar al play'), and the B button's name on the tips card (coach.click_play)."

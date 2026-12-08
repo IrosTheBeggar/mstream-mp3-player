@@ -186,6 +186,7 @@
   "library.segment_artists": "Artistes",
   "library.segment_albums": "Albums",
   "library.segment_folders": "Dossiers",
+  "library.view_stats": "Statistiques",
   "library.action_play": "Lire",
   "library.action_play_next": "À la suite",
   "library.action_queue": "+ File",

@@ -309,6 +309,10 @@ public:
   // queued, and written once the taps rest (NVS "ui"/"search_keys",
   // app/NvsLater).
   virtual void saveSearchKeys(int board) = 0;
+  // The Library's view, picked on the view tiles (0 Artists, 1 Albums, 2
+  // Folders: LibrarySegment): queued, and written once the taps rest (NVS
+  // "ui"/"lib_view", app/NvsLater); Ui::begin() reads it at the next boot.
+  virtual void saveLibraryView(int view) = 0;
 
   // ---- Auto DJ (app/AutoDj; the engine design's 5.1) ----
   // Its settings (Now Playing's "DJ", Auto DJ's page): applied,

@@ -169,6 +169,7 @@
   "library.segment_artists": "アーティスト",
   "library.segment_albums": "アルバム",
   "library.segment_folders": "フォルダ",
+  "library.view_stats": "統計",
   "library.action_play": "再生",
   "library.action_play_next": "次に再生",
   "library.action_queue": "+ キュー",

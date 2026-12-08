@@ -184,6 +184,7 @@
   "library.segment_artists": "艺术家",
   "library.segment_albums": "专辑",
   "library.segment_folders": "文件夹",
+  "library.view_stats": "统计",
   "library.action_play": "播放",
   "library.action_play_next": "下首播放",
   "@library.action_play_next": {

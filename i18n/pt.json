@@ -186,6 +186,7 @@
   "library.segment_artists": "Artistas",
   "library.segment_albums": "Álbuns",
   "library.segment_folders": "Pastas",
+  "library.view_stats": "Estatísticas",
   "library.action_play": "Tocar",
   "library.action_play_next": "A seguir",
   "library.action_queue": "+ Fila",

@@ -52,6 +52,7 @@
 #include "StatsView.h"
 #include "TabBarModel.h"
 #include "TagScan.h"
+#include "ViewTiles.h"
 #include "TagText.h"
 #include "TextFit.h"
 #include "TextFold.h"
@@ -82,7 +83,8 @@ std::string lineOf(S id, int k) {
 constexpr uistr::Lang kAllLangs[] = {uistr::Lang::En, uistr::Lang::De, uistr::Lang::Es, uistr::Lang::Fr,
                                      uistr::Lang::It, uistr::Lang::Ja, uistr::Lang::Pl, uistr::Lang::Pt,
                                      uistr::Lang::Ru, uistr::Lang::Zh};
-// The Library root's segments in their order (LibraryPage's kSegments).
+// The Library's views in their order (LibraryPage's kSegments: the view
+// pill's and the view tiles' labels).
 constexpr S kRootSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
 }  // namespace
 
@@ -3373,13 +3375,16 @@ void test_library_texts_fit() {
       fitsIn(bold, small, tr(S::queue_action_play_now), queueW);
       fitsIn(body, small, tr(S::queue_action_play_next), queueW);
       fitsIn(body, small, tr(S::queue_action_remove), queueW);
-      // The Library root's segments beside the search button, each in its
-      // own room (Bold, else Small: Japanese's アーティスト, Spanish's
-      // "Carpetas"): test_root_header_fits measures them with the dot.
-      for (int k = 0; k < 3; ++k) fitsIn(bold, small, tr(kRootSegments[k]), searchlayout::segmentRoom(k));
+      // The Library's views in the root header's pill and on their tiles
+      // (Bold, else Small): test_view_pill_fits measures the pill with the
+      // dot and the count, test_view_tiles_fit the tiles.
+      for (int k = 0; k < 3; ++k) {
+        fitsIn(bold, small, tr(kRootSegments[k]), searchlayout::kViewLabelRoom);
+        fitsIn(bold, small, tr(kRootSegments[k]), viewtiles::kLabelRoom);
+      }
     }
     uistr::setLang(uistr::Lang::En);
-    for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), searchlayout::segmentRoom(k));  // English in Bold
+    for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), viewtiles::kLabelRoom);  // English in Bold
   }
   fits(body, tr(S::library_updating_wait), kToastTextRight - kToastTextX);
   // A card swapped while on: the toasts before the restart.
@@ -5211,129 +5216,175 @@ void test_filter_row_fits() {
   uistr::setLang(uistr::Lang::En);
 }
 
-// The dot on the Albums segment (fillRoundRect(searchlayout::kDotX, 15, 6,
-// 6, 3): 1 px inside the segment's right end, as before the search button
-// narrowed it) clears the segment's word, drawn centred on the segment in
-// Bold (Small when Bold doesn't fit), in every language: Russian's
-// "Альбомы" ends a pixel before it, as it did.
-void test_filter_dot_clears_the_label() {
-  const Vlw bold(kVlwSansBold16), small(kVlwSans13);
-  const int centre = searchlayout::segmentCentre(1);
-  int least = 1000;
-  for (uistr::Lang lang : kAllLangs) {
-    if (!uistr::hasCatalogue(lang)) continue;
-    uistr::setLang(lang);
-    const char* label = tr(S::library_segment_albums);
-    const int room = searchlayout::segmentRoom(1);
-    const int w = bold.width(label) <= room ? bold.width(label) : small.width(label);
-    const int end = centre - (w >> 1) + w;  // its right, centred as M5GFX centres
-    char msg[96];
-    snprintf(msg, sizeof(msg), "%s: \"%s\" ends at %d, the dot at %d", uistr::tag(lang), label, end,
-             searchlayout::kDotX);
-    TEST_ASSERT_TRUE_MESSAGE(end < searchlayout::kDotX, msg);
-    least = std::min(least, searchlayout::kDotX - end);
-  }
-  uistr::setLang(uistr::Lang::En);
-  TEST_ASSERT_EQUAL_INT(1, least);  // (Russian's: the most the segment's width allows)
-  // Inside the segment, 1 px from its right end, under the header's bottom line.
-  TEST_ASSERT_EQUAL_INT(searchlayout::segmentX(1) + searchlayout::segmentW(1) - 1,
-                        searchlayout::kDotX + filtergrid::kDotD);
-}
-
-// The Library root's header: the search button and Artists | Albums |
-// Folders on the plate (x 8-311 inside it), 2 px apart, the button 26 px at
-// least; every language's label fits its segment's room in Bold, else Small,
-// English's in Bold (as LibraryPage::drawSegments() picks, Fonts::fitting()).
-// The widths are the narrowest that keep that and the dot's rule
-// (test_filter_dot_clears_the_label): Artists 100 (Japanese's アーティスト,
-// 96 in Small), Albums 99 (Russian's "Альбомы", 83 in Bold, ends a pixel
-// before the dot), Folders the rest.
-void test_root_header_fits() {
+// The Library root's header (the playlists design's B): the search button
+// and the view pill on the plate (x 8-311 inside it), 2 px apart, the
+// button 26 px at least. Every language's view label fits the pill's room
+// in Bold (as LibraryPage::drawRootHeader() picks, Fonts::fitting():
+// Japanese's アーティスト is the widest, 102 px), English's too; after it, the
+// mood dot (Albums) and the list's count at its widest (99,999 written as
+// the language writes it, Small) still end before the caret.
+void test_view_pill_fits() {
   namespace sl = searchlayout;
   TEST_ASSERT_EQUAL_INT(sl::kPlateX + 2, sl::kButtonX);
   TEST_ASSERT_TRUE(sl::kButtonW >= 26);
-  TEST_ASSERT_EQUAL_INT(sl::kButtonX + sl::kButtonW + 2, sl::segmentX(0));
-  TEST_ASSERT_EQUAL_INT(sl::segmentX(0) + sl::segmentW(0) + 2, sl::segmentX(1));
-  TEST_ASSERT_EQUAL_INT(sl::segmentX(1) + sl::segmentW(1) + 2, sl::segmentX(2));
-  TEST_ASSERT_EQUAL_INT(312, sl::segmentX(2) + sl::segmentW(2));
-  TEST_ASSERT_EQUAL_INT(sl::kPlateX + sl::kPlateW - 2, sl::segmentX(2) + sl::segmentW(2));
-  TEST_ASSERT_TRUE(sl::segmentW(0) >= 100);
+  TEST_ASSERT_EQUAL_INT(sl::kButtonX + sl::kButtonW + 2, sl::kViewX);
+  TEST_ASSERT_EQUAL_INT(312, sl::kViewX + sl::kViewW);
+  TEST_ASSERT_EQUAL_INT(sl::kPlateX + sl::kPlateW - 2, sl::kViewX + sl::kViewW);
   TEST_ASSERT_TRUE(sl::kSegmentY >= sl::kPlateY && sl::kSegmentY + sl::kSegmentH <= sl::kPlateY + sl::kPlateH);
+  // The dot inside the pill's plate, under the header's bottom line.
+  TEST_ASSERT_TRUE(filtergrid::kDotY >= sl::kSegmentY &&
+                   filtergrid::kDotY + filtergrid::kDotD <= sl::kSegmentY + sl::kSegmentH);
   const Vlw bold(kVlwSansBold16), small(kVlwSans13);
-  int boldLeft[3] = {1000, 1000, 1000};
+  int boldLeft = 1000, countLeft = 1000;
   for (uistr::Lang lang : kAllLangs) {
     if (!uistr::hasCatalogue(lang)) continue;
     uistr::setLang(lang);
+    const uistr::Arg widest = uistr::grouped(99999);
     for (int k = 0; k < 3; ++k) {
       const char* label = tr(kRootSegments[k]);
-      fitsIn(bold, small, label, sl::segmentRoom(k));
-      const int spare = sl::segmentRoom(k) - bold.width(label);
-      if (spare >= 0) boldLeft[k] = std::min(boldLeft[k], spare);
+      char msg[128];
+      snprintf(msg, sizeof(msg), "%s: \"%s\" in Bold (%d px) in the pill's %d", uistr::tag(lang), label,
+               bold.width(label), sl::kViewLabelRoom);
+      TEST_ASSERT_TRUE_MESSAGE(bold.width(label) <= sl::kViewLabelRoom, msg);
+      boldLeft = std::min(boldLeft, sl::kViewLabelRoom - bold.width(label));
+      const bool dot = k == 1;
+      const int room = sl::viewCountRoom(bold.width(label), dot);
+      snprintf(msg, sizeof(msg), "%s: \"%s\" then %s (%d px) in %d", uistr::tag(lang), label, widest.str(),
+               small.width(widest.str()), room);
+      TEST_ASSERT_TRUE_MESSAGE(small.width(widest.str()) <= room, msg);
+      countLeft = std::min(countLeft, room - small.width(widest.str()));
+      if (dot) TEST_ASSERT_TRUE(sl::viewDotX(bold.width(label)) + filtergrid::kDotD < sl::viewCountX(bold.width(label), true));
     }
   }
   uistr::setLang(uistr::Lang::En);
-  for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), sl::segmentRoom(k));
-  printf("the root header: the segments %d, %d, %d px (rooms %d, %d, %d); the least spare of a label in Bold %d, %d, "
-         "%d px\n",
-         sl::segmentW(0), sl::segmentW(1), sl::segmentW(2), sl::segmentRoom(0), sl::segmentRoom(1), sl::segmentRoom(2),
-         boldLeft[0], boldLeft[1], boldLeft[2]);
-  // English's Folders, the narrowest segment's Bold label, with 2 px to spare.
-  TEST_ASSERT_EQUAL_INT(2, sl::segmentRoom(2) - bold.width(tr(S::library_segment_folders)));
+  printf("the view pill: the least spare of a label in Bold %d px, of the widest count %d px\n", boldLeft, countLeft);
+  TEST_ASSERT_TRUE(countLeft >= 0);
 }
 
 // The root header's hits: the button from the left edge to its gap's
-// middle, each segment to the next gap's middle (moved right by
-// filtergrid::skew() with no correction saved), a clamped reading Folders.
-// Calibrated (true readings): every pixel of a zone's plate is that zone.
-// With no correction: the button's and each segment's centre are
-// themselves on a true panel and on the lab's uncorrected one.
-void test_root_header_hits_on_both_panels() {
+// middle (moved right by filtergrid::skew() with no correction saved:
+// nothing there, x 35), the pill from there to the right edge, a clamped
+// reading the pill. Calibrated (true readings): every pixel of the button
+// is it, every pixel of the pill is it. With no correction: each one's
+// centre is itself on a true panel and on the lab's uncorrected one.
+void test_view_pill_hits_on_both_panels() {
   namespace sl = searchlayout;
-  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(0, false));
-  TEST_ASSERT_EQUAL_INT(137, sl::rootSplit(1, false));
-  TEST_ASSERT_EQUAL_INT(238, sl::rootSplit(2, false));
-  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(0, true));
-  TEST_ASSERT_EQUAL_INT(137, sl::rootSplit(1, true));
-  TEST_ASSERT_EQUAL_INT(238 + 13, sl::rootSplit(2, true));
+  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(false));
+  TEST_ASSERT_EQUAL_INT(35, sl::rootSplit(true));
   for (int mode = 0; mode < 2; ++mode) {
     const bool sk = mode == 1;
-    TEST_ASSERT_EQUAL_INT(0, sl::rootHit(0, false, sk));
-    TEST_ASSERT_EQUAL_INT(0, sl::rootHit(34, false, sk));
-    TEST_ASSERT_EQUAL_INT(1, sl::rootHit(35, false, sk));
-    TEST_ASSERT_EQUAL_INT(1, sl::rootHit(136, false, sk));
-    TEST_ASSERT_EQUAL_INT(2, sl::rootHit(137, false, sk));
-    TEST_ASSERT_EQUAL_INT(sk ? 2 : 3, sl::rootHit(250, false, sk));
-    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(251, false, sk));
-    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(319, false, sk));
-    TEST_ASSERT_EQUAL_INT(3, sl::rootHit(120, true, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootSearch, sl::rootHit(0, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootSearch, sl::rootHit(34, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(35, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(200, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(319, false, sk));
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(20, true, sk));
   }
-  // Calibrated: each zone's whole plate (the button x 8-33, the segments).
-  for (int z = 0; z < 4; ++z) {
-    const int x0 = z == 0 ? sl::kButtonX : sl::segmentX(z - 1);
-    const int x1 = z == 0 ? sl::kButtonX + sl::kButtonW : sl::segmentX(z - 1) + sl::segmentW(z - 1);
-    for (int x = x0; x < x1; ++x) {
-      const Reading r = trueReading(x);
-      char msg[96];
-      snprintf(msg, sizeof(msg), "calibrated: zone %d at x %d", z, x);
-      TEST_ASSERT_EQUAL_INT_MESSAGE(z, sl::rootHit(r.x, r.edge, false), msg);
+  for (int x = sl::kButtonX; x < sl::kButtonX + sl::kButtonW; ++x) {
+    const Reading r = trueReading(x);
+    TEST_ASSERT_EQUAL_INT(sl::kRootSearch, sl::rootHit(r.x, r.edge, false));
+  }
+  for (int x = sl::kViewX; x < sl::kViewX + sl::kViewW; ++x) {
+    const Reading r = trueReading(x);
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(r.x, r.edge, false));
+  }
+  const int pillCentre = sl::kViewX + sl::kViewW / 2;
+  for (int panel = 0; panel < 2; ++panel) {
+    const Reading b = panel ? trueReading(sl::kButtonCentre) : labReading(sl::kButtonCentre);
+    const Reading p = panel ? trueReading(pillCentre) : labReading(pillCentre);
+    TEST_ASSERT_EQUAL_INT(sl::kRootSearch, sl::rootHit(b.x, b.edge, true));
+    TEST_ASSERT_EQUAL_INT(sl::kRootView, sl::rootHit(p.x, p.edge, true));
+    TEST_ASSERT_TRUE(sl::rootSplit(true) - 1 - b.x >= 10);  // the button's centre, 10 px clear of the split
+  }
+}
+
+// The view tiles (lib/core/ViewTiles): two columns of three 149 x 50
+// tiles, 6 px apart across and 4 down, the right column ending where the
+// root header's plate does (312), the last row on the screen; every view's
+// label and Stats' fit a tile's room in Bold, else Small, English's in
+// Bold, and the count at its widest (Small) fits under the label.
+void test_view_tiles_fit() {
+  namespace vt = viewtiles;
+  TEST_ASSERT_EQUAL_INT(8, vt::tileX(vt::kArtists));
+  TEST_ASSERT_EQUAL_INT(163, vt::tileX(vt::kAlbums));
+  TEST_ASSERT_EQUAL_INT(312, vt::tileX(vt::kFolders) + vt::kW);
+  TEST_ASSERT_EQUAL_INT(6, vt::kX1 - (vt::kX0 + vt::kW));
+  TEST_ASSERT_EQUAL_INT(76, vt::tileY(vt::kArtists));
+  TEST_ASSERT_EQUAL_INT(130, vt::tileY(vt::kPlaylists));
+  TEST_ASSERT_EQUAL_INT(184, vt::tileY(vt::kStats));
+  TEST_ASSERT_EQUAL_INT(4, vt::tileY(vt::kPlaylists) - (vt::tileY(vt::kArtists) + vt::kH));
+  TEST_ASSERT_TRUE(vt::tileY(vt::kSpare) + vt::kH <= 240);
+  for (int k = 0; k < 3; ++k) TEST_ASSERT_EQUAL_INT(k, vt::segmentOf(vt::slotOf(k)));
+  TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kPlaylists));
+  TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kStats));
+  TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kSpare));
+  const Vlw bold(kVlwSansBold16), small(kVlwSans13);
+  int boldLeft = 1000;
+  for (uistr::Lang lang : kAllLangs) {
+    if (!uistr::hasCatalogue(lang)) continue;
+    uistr::setLang(lang);
+    const S labels[4] = {kRootSegments[0], kRootSegments[1], kRootSegments[2], S::library_view_stats};
+    for (S id : labels) {
+      fitsIn(bold, small, tr(id), vt::kLabelRoom);
+      if (bold.width(tr(id)) <= vt::kLabelRoom) boldLeft = std::min(boldLeft, vt::kLabelRoom - bold.width(tr(id)));
+    }
+    fits(small, uistr::grouped(99999).str(), vt::kLabelRoom);
+  }
+  uistr::setLang(uistr::Lang::En);
+  for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), vt::kLabelRoom);
+  fits(bold, tr(S::library_view_stats), vt::kLabelRoom);
+  printf("the view tiles: the least spare of a label in Bold %d px\n", boldLeft);
+}
+
+// The view tiles' hits: above y 72 (the header) none (-1: the tiles
+// close); the rows at their gaps' middles (128, 182: y reads true), the
+// columns at theirs, 160 (166 with no correction saved), a clamped reading
+// the right column. Calibrated: every pixel of every tile is its own slot.
+// With no correction: each tile's centre is its own on a true panel and on
+// the lab's uncorrected one, 10 px clear of the splits.
+void test_view_tiles_hits_on_both_panels() {
+  namespace vt = viewtiles;
+  TEST_ASSERT_EQUAL_INT(160, vt::colSplit(false));
+  TEST_ASSERT_EQUAL_INT(166, vt::colSplit(true));
+  TEST_ASSERT_EQUAL_INT(128, vt::kRowSplit1);
+  TEST_ASSERT_EQUAL_INT(182, vt::kRowSplit2);
+  for (int mode = 0; mode < 2; ++mode) {
+    const bool sk = mode == 1;
+    TEST_ASSERT_EQUAL_INT(-1, vt::slotAt(100, 71, false, sk));
+    TEST_ASSERT_EQUAL_INT(-1, vt::slotAt(100, 36, false, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kArtists, vt::slotAt(0, 72, false, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kAlbums, vt::slotAt(10, 72, true, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kSpare, vt::slotAt(319, 239, true, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kStats, vt::slotAt(0, 239, false, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kPlaylists, vt::slotAt(100, 128, false, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kArtists, vt::slotAt(100, 127, false, sk));
+    TEST_ASSERT_EQUAL_INT(vt::kStats, vt::slotAt(100, 182, false, sk));
+  }
+  for (int s = 0; s < vt::kSlots; ++s) {
+    for (int y = vt::tileY(s); y < vt::tileY(s) + vt::kH; ++y) {
+      for (int x = vt::tileX(s); x < vt::tileX(s) + vt::kW; ++x) {
+        const Reading r = trueReading(x);
+        if (vt::slotAt(r.x, y, r.edge, false) != s) {
+          char msg[64];
+          snprintf(msg, sizeof(msg), "calibrated: tile %d at (%d, %d)", s, x, y);
+          TEST_FAIL_MESSAGE(msg);
+        }
+      }
     }
   }
   int least = 1000;
   for (int panel = 0; panel < 2; ++panel) {
-    const int centres[4] = {sl::kButtonCentre, sl::segmentCentre(0), sl::segmentCentre(1), sl::segmentCentre(2)};
-    for (int z = 0; z < 4; ++z) {
-      const Reading r = panel ? trueReading(centres[z]) : labReading(centres[z]);
+    for (int s = 0; s < vt::kSlots; ++s) {
+      const int cx = vt::tileX(s) + vt::kW / 2, cy = vt::tileY(s) + vt::kH / 2;
+      const Reading r = panel ? trueReading(cx) : labReading(cx);
       char msg[96];
-      snprintf(msg, sizeof(msg), "%s: zone %d's centre %d reads %d%s", panel ? "true" : "lab", z, centres[z], r.x,
+      snprintf(msg, sizeof(msg), "%s: tile %d's centre %d reads %d%s", panel ? "true" : "lab", s, cx, r.x,
                r.edge ? " (edge)" : "");
-      TEST_ASSERT_EQUAL_INT_MESSAGE(z, sl::rootHit(r.x, r.edge, true), msg);
-      if (!r.edge) {
-        if (z > 0) least = std::min(least, r.x - sl::rootSplit(z - 1, true));
-        if (z < 3) least = std::min(least, sl::rootSplit(z, true) - 1 - r.x);
-      }
+      TEST_ASSERT_EQUAL_INT_MESSAGE(s, vt::slotAt(r.x, cy, r.edge, true), msg);
+      if (!r.edge) least = std::min(least, s % 2 ? r.x - vt::colSplit(true) : vt::colSplit(true) - 1 - r.x);
     }
   }
-  printf("the root header: the least margin at a zone's centre with no correction is %d px\n", least);
+  printf("the view tiles: the least margin at a tile's centre with no correction is %d px\n", least);
   TEST_ASSERT_TRUE(least >= 10);
 }
 
@@ -5500,16 +5551,17 @@ void toastFits(const Vlw& body, const Vlw& small, const char* text) {
 // which always fits); the time alone too with no first day. The fallback is
 // taken exactly where the long form is wider than 204 px, at every time to
 // 99,999 h 59 min and every month's widest day; the line is in the page's
-// 64-byte buffer (ui's LibraryTexts::sub) whole. The row's other lines and
-// its title in theirs.
+// 64-byte buffer (ui's LibraryTexts::sub) whole. The row's other lines in
+// theirs. (The row is gone since 2026-12-08, the view tiles' Stats the way
+// in; statsview::entryLine() and this test stay until it goes. stats.title
+// is the hub's header's only: test_stats_header_lines_fit's Bold.)
 void test_stats_entry_line_fits() {
-  const Vlw body(kVlwSans16), small(kVlwSans13);
+  const Vlw small(kVlwSans13);
   const std::vector<uint16_t> days = statsDays();
   std::string report;
   for (uistr::Lang l : kAllLangs) {
     if (!uistr::hasCatalogue(l)) continue;
     uistr::setLang(l);
-    fits(body, tr(S::stats_title), statsview::kEntryRoom);
     fits(small, tr(S::stats_counting), statsview::kEntryRoom);
     fits(small, tr(S::stats_entry_empty), statsview::kEntryRoom);
     int longs = 0, falls = 0, widest = 0;
@@ -6243,9 +6295,10 @@ int main(int, char**) {
   RUN_TEST(test_filter_grid_survives_the_lab_panel);
   RUN_TEST(test_filter_title_row_fits);
   RUN_TEST(test_filter_row_fits);
-  RUN_TEST(test_filter_dot_clears_the_label);
-  RUN_TEST(test_root_header_fits);
-  RUN_TEST(test_root_header_hits_on_both_panels);
+  RUN_TEST(test_view_pill_fits);
+  RUN_TEST(test_view_pill_hits_on_both_panels);
+  RUN_TEST(test_view_tiles_fit);
+  RUN_TEST(test_view_tiles_hits_on_both_panels);
   RUN_TEST(test_search_texts_fit);
   RUN_TEST(test_filter_empty_line_fits);
   RUN_TEST(test_stats_entry_line_fits);

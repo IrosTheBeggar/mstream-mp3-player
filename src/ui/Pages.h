@@ -18,6 +18,7 @@
 #include "UiText.h"
 #include "WaveBar.h"
 #include "ui/FilterSheet.h"
+#include "ui/LibraryTiles.h"
 #include "ui/ListView.h"
 #include "ui/Theme.h"
 #include "ui/UiHost.h"
@@ -376,8 +377,11 @@ private:
 
 // ---- Library (spec §6.2, mockups 07-15, with the review's grafts) ----
 //
-// The root: Artists | Albums | Folders in the header (the segment is the
-// root's PageRef::id; each keeps its own scroll). Then:
+// The root: the view pill in the header (the view, its row count and a
+// caret; a tap opens the view tiles, Ui's LibraryTiles overlay: Artists,
+// Albums, Folders and Stats; the playlists design's B). The view is the
+// root's PageRef::id, each keeps its own scroll, and a tile's pick is saved
+// (NVS "ui"/"lib_view": the next boot opens on it). Then:
 //   Artists   > an artist (Play / Play next / + Queue, "All tracks", its
 //               albums) > an album, or all its tracks
 //   Albums    > an album (every album A-Z, with its cover)
@@ -413,8 +417,8 @@ private:
 // reloads at its top. The list then holds only the albums that fit
 // (FilteredAlbums: rowAt(), rows(), railRows(), so the rail, the jump
 // grid, the covers and the tint follow), "No albums match these filters"
-// under the row when none does. Scrolled past the row (42 px), a dot on
-// the Albums segment; a tap there goes back to the top. No row on a card
+// under the row when none does. Scrolled past the row (42 px), a dot after
+// the pill's "Albums"; the Albums tile, picked again, goes back to the top. No row on a card
 // without mood data, behind the fence or on a synthetic library.
 //
 // The filter is the page's, in RAM: kept through leave(), enter() and
@@ -428,17 +432,16 @@ private:
 // enter(); no memory for its albums: the filter reverts, and a toast says
 // so (none, when the old one's albums can't be held either).
 //
-// The listening stats' way in (docs/LISTENING-STATS.md 7.3): the Artists
-// root's first row (the fixed bars, "Listening stats" and the lifetime
-// line, "74 h 10 min since 1 Sep"; decided at enter(), so the artists never
-// move under it). Its tap opens the hub: the stats' pages are StatsPage's,
-// below.
+// The listening stats' way in (docs/LISTENING-STATS.md 7.3): the view
+// tiles' Stats (until the view pill, the Artists root's first row). It
+// opens the hub, FAINT and refused (the double buzz) while the hub can't
+// show (the stats off, the update's fence, uil's library): the stats'
+// pages are StatsPage's, below.
 //
 // The search (SearchPage: its keys, the board Output > Search keys picks):
 // the root's header has its button, a magnifier at the plate's left
-// (lib/core/SearchLayout: the segments narrowed beside it, Folders the
-// narrowest, from one set of numbers with their hits and the dot), and the
-// jump grid its last key; a tap opens the keys (Ui::openSearch()). What it
+// (lib/core/SearchLayout: the view pill beside it, from one set of numbers
+// with their hits and the dot), and the jump grid its last key; a tap opens the keys (Ui::openSearch()). What it
 // found is LibraryPage's SearchResults: its ranked rows (500 at most) as
 // the Library's own Artist, Album and Track rows (an album's
 // "Artist · 2001", a song's note and "Artist · Album", the part of a title
@@ -453,8 +456,7 @@ private:
 // keys (below); what the first two share is LibraryTabPage and
 // ui/LibraryParts.h's pieces.
 
-// The Library tab's header texts: a line (the title's; on the Artists root,
-// its first row's) and a longer one (a folder's path; a closed shelf's
+// The Library tab's header texts: a line (the title's) and a longer one (a folder's path; a closed shelf's
 // line, the empty hub's two). One set for the tab's two list pages
 // (LibraryPage, StatsPage; the search's keys draw their own header): one
 // of them shows at a time, and each writes a text anew before the draw
@@ -521,10 +523,11 @@ protected:
   // The card's library (not the synthetic one of 'uil<n>'): the queue and
   // the covers can be used.
   bool real() const;
-  // The root's segment, its PageRef id. A stats shelf's id_ is shelf * 4 +
-  // window (statsview::shelfId()), so ids 0-2 read as segments too: every
-  // use is behind root() or a PageKind test (docs/LISTENING-STATS.md 7.1).
-  LibrarySegment segment() const { return static_cast<LibrarySegment>(id_ <= 2 ? id_ : 0); }
+  // The root's view (segment), its PageRef id. A stats shelf's id_ is shelf
+  // * 4 + window (statsview::shelfId()), so ids 0-2 read as segments too:
+  // every use is behind root() or a PageKind test (docs/LISTENING-STATS.md
+  // 7.1).
+  LibrarySegment segment() const { return static_cast<LibrarySegment>(id_ < kLibrarySegments ? id_ : 0); }
   bool root() const { return kind_ == PageKind::Library; }
   // It shows a stats page (the hub, a shelf, Last 7 days): StatsPage's
   // kinds.
@@ -568,7 +571,7 @@ protected:
   bool heldDj_ = false;  // the held row's sheet has "Auto DJ from here" (the first row)
   uint32_t id_ = 0;
   NavModel::PageRef* ref_ = nullptr;
-  int headerPressed_ = 0;  // Header::hit() of the finger on the header; the root: 10 + its segment
+  int headerPressed_ = 0;  // Header::hit() of the finger on the header; the root: 9 its search button, 10 its pill
   // What plays now, in this index's ids (kNone: none of it).
   uint32_t drawnTrack_ = 0xFFFFFFFFu;
   uint32_t playTrack_ = LibraryIndex::kNone, playAlbum_ = LibraryIndex::kNone, playArtist_ = LibraryIndex::kNone;
@@ -587,8 +590,19 @@ public:
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
   void onEvent(const InputEvent& e) override;
   void describe(char* buf, size_t size) const override;
-  // The segment the root shows (for a jump from Now Playing that keeps it).
+  // The view the root shows (for a jump from Now Playing that keeps it).
   LibrarySegment segmentShown() const { return segment(); }
+  // ---- the view tiles (Ui's LibraryTiles: the pill's tap opens them) ----
+  // Each tile's face for a draw: the three views (label, icon, the list's
+  // row count), Stats (live while the hub can show).
+  void tileFaces(LibraryTiles::Face* faces);
+  // A view's tile picked (the tiles closed): saved (UiHost::saveLibraryView(),
+  // written once the taps rest), whichever it is; another view switches the
+  // root to it (its place kept), the view shown scrolls to its top.
+  void pickView(LibrarySegment s);
+  // The Stats tile: the hub (after the tap's tick) while it can show,
+  // else the double buzz; false if refused.
+  bool openStats();
   // The page's own tracks (an album's, an artist's, a folder's files): the
   // scan reads what the listener looks at first (METADATA.md 3.3.3).
   LibraryIndex::Span shownTracks() const { return real() ? pageTracks() : LibraryIndex::Span{}; }
@@ -598,8 +612,7 @@ public:
   void drawRow(ListView::Row& r) override;
   bool topBar() override;
   // ListView::HeadRows: the Albums list's top bar is its first row, the
-  // mood filters'; the Artists list's, the listening stats' row (while
-  // latched: topBar()).
+  // mood filters'.
   bool topBarIsRow() override;
   void drawTopRow(ListView::Row& r) override;
   void onTopRowTap(int x, bool rightEdge) override;
@@ -638,11 +651,7 @@ public:
   // the filter goes (4.2's "No data", "Update ends").
   void dropUnfilterable();
 
-  // ---- the listening stats' way in (docs/LISTENING-STATS.md 7.3) ----
-  // The Artists root shows: its entry row reads the lifetime, so what a
-  // made-up view put on or ended enters it again (Ui's uiSx<n>).
-  bool statsReads() const { return root() && segment() == LibrarySegment::Artists; }
-  // uiS on a Library list: the entry row as latched.
+  // uiS on a Library list: whether the Stats tile opens the hub now.
   void printStats();
 
 private:
@@ -658,8 +667,13 @@ private:
   void notePlaying() override;
   void onRowAction(const RowRef& r, int action, bool topBar) override;
   Header header() const;
-  void drawSegments();
+  // The root's header: the search button and the view pill (its icon, its
+  // label, the dot, the row count, the caret: up while the tiles are).
+  void drawRootHeader();
   void switchSegment(LibrarySegment s);
+  // The rows a view's list has (the pill's and its tile's count); false with
+  // no index (the update's fence, no card).
+  bool viewRows(LibrarySegment s, uint32_t* n) const;
   // drawRow()'s for the Library's own rows (an artist, an album, a track...).
   __attribute__((noinline)) void drawLibraryRow(ListView::Row& r);
 
@@ -671,24 +685,6 @@ private:
   // A song's Play: its album from it (its place in tracksOfAlbum()), as on
   // the album's page.
   void playFound(uint32_t track);
-
-  // ---- the listening stats' way in (the end of LibraryPage.cpp) ----
-  // The Artists root's entry row (7.3): none, its line drawn while the
-  // boot's fold runs ("Counting plays…": drawn again at its end, A20),
-  // drawn (the lifetime line, "Plays show up as you listen"), or the fold
-  // ended with the stats off ("Couldn't read the stats": no chevron, and a
-  // tap opens nothing, the hub being unreachable then: 4.4's Off).
-  enum class EntryRow : uint8_t { None, Counting, Shown, Unread };
-  // Decided here (enter(), a segment switched to Artists), never while the
-  // list shows (it would move every artist by 42 px): its line formatted
-  // into the tab's line (LibraryTexts::sub), which the root's header
-  // doesn't use.
-  void latchEntry();
-  void drawEntryRow(ListView::Row& r);
-  // Its tap: the hub, while it can be shown (statsview::hubReachable()).
-  void entryTap();
-  // update()'s: the row's line at the boot fold's end.
-  void entryUpdate();
 
   int32_t segScroll_[3] = {-1, -1, -1};
   char playAll_[48] = "";  // the Folders root's "Play all N"
@@ -717,18 +713,15 @@ private:
   void albumsShowing(NavModel::PageRef& ref);
   // A changed filter on the Albums list shown: read again, from its top.
   void reloadAlbums();
-  // The dot on the Albums segment is due (7.2): a filter on, the list
+  // The dot after the pill's "Albums" is due (7.2): a filter on, the list
   // scrolled past its first row.
   bool dotDue();
   moodfilter::Filter filter_;
   FilteredAlbums albums_;
   uint32_t passUs_ = 0;
   uint32_t passes_ = 0;
-  bool drawnDot_ = false;   // the dot as drawSegments() last drew it
+  bool drawnDot_ = false;   // the dot as drawRootHeader() last drew it
   bool albumsTop_ = false;  // the filter changed while the Albums list didn't show
-  // The entry row as latched (above; here, beside the bools: no byte of its
-  // own).
-  EntryRow entry_ = EntryRow::None;
   int topRight_ = 320;      // the first row's right edge as last drawn (284, 312, 320)
 };
 
@@ -736,7 +729,7 @@ private:
 //
 // PageKinds StatsHub, StatsShelf and StatsWeek: lists of the Library tab,
 // under its header and (but Last 7 days) its status band, reached from the
-// Artists root's first row (LibraryPage's).
+// view tiles' Stats (LibraryPage::openStats()).
 // The hub (7.4): six rows (Last 7 days, Most played, New finds, Old
 // favourites, Not played yet, Recently played), each open (a tick and its
 // page; the stats gone off while it shows, the tick, then the double buzz

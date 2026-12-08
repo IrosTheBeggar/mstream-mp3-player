@@ -445,12 +445,10 @@ void test_the_dot() {
   TEST_ASSERT_TRUE(filtergrid::dotShown(true, true, 5000));
   TEST_ASSERT_FALSE(filtergrid::dotShown(false, true, 5000));  // no filter
   TEST_ASSERT_FALSE(filtergrid::dotShown(true, false, 5000));  // Artists or Folders on show
-  // In the strip (its x the root header's: searchlayout), right of the
-  // Albums segment's centre, inside it, 1 px from its right end (138-236).
-  const int albums = searchlayout::segmentX(1), end = albums + searchlayout::segmentW(1);
-  TEST_ASSERT_EQUAL_INT(230, searchlayout::kDotX);
-  TEST_ASSERT_TRUE(searchlayout::kDotX > searchlayout::segmentCentre(1) && searchlayout::kDotX > albums);
-  TEST_ASSERT_EQUAL_INT(end - 1, searchlayout::kDotX + filtergrid::kDotD);
+  // In the strip (its x the root header's view pill's: searchlayout), 4 px
+  // after the label (English's "Albums", 66 px in Bold), the count after it.
+  TEST_ASSERT_EQUAL_INT(searchlayout::kViewLabelX + 66 + 4, searchlayout::viewDotX(66));
+  TEST_ASSERT_EQUAL_INT(searchlayout::viewDotX(66) + filtergrid::kDotD + 8, searchlayout::viewCountX(66, true));
   TEST_ASSERT_TRUE(filtergrid::kDotY >= searchlayout::kSegmentY &&
                    filtergrid::kDotY + filtergrid::kDotD <= searchlayout::kSegmentY + searchlayout::kSegmentH);
 }

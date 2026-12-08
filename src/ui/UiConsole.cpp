@@ -83,14 +83,14 @@ void Ui::printState() const {
                 (unsigned long)frames_, fps_, (unsigned long)clock_.period(), ScrollGovernor::name(budget_.level),
                 (unsigned long)h.count, h.meanUs() / 1000.0f, h.maxUs / 1000.0f);
   Serial.printf("[ui] overlays: toast %s%s%s, HUD %s, sheet %s, sleep timer sheet %s, filters %s, volume %s, "
-                "jump grid %s, dialog %s, coach %s\n",
+                "jump grid %s, view tiles %s, dialog %s, coach %s\n",
                 toast_.up() ? "\"" : "none", toast_.up() ? toast_.text() : "", toast_.up() ? "\"" : "",
                 hud_.up() ? "up" : "no", sheet_.up() ? "open" : "no", sleepSheet_.up() ? "open" : "no",
                 !filters_.up()                                                  ? "no"
                 : filters_.owner()->filterScope() == filtergrid::Scope::Tracks ? "open (Auto DJ's)"
                                                                                  : "open (the albums')",
                 volumeSheet_.up() ? (volumeSheetBt_ ? "open (headphones)" : "open (speaker)") : "no",
-                jumpGrid_.up() ? "open" : "no", dialog_.up() ? "open" : "no",
+                jumpGrid_.up() ? "open" : "no", tiles_.up() ? "open" : "no", dialog_.up() ? "open" : "no",
                 coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no");
   Serial.printf("[ui] bluetooth: link %s (try %u of %u, %s), session%s%s%s, play gate %s (%lu failed); queue marks: "
                 "added since key %ld, %d failed\n",
@@ -195,6 +195,8 @@ void Ui::filtersCommand(const char* a) {
       filters_.sync();  // the editor shows it (its close reloads the list)
     } else {
       libraryPage_.onFiltersClosed(changed);  // as the editor's close: the list from its top
+      // The pill's count with it, when the Albums root shows uncovered.
+      if (changed && pageShowing() && page_ == &libraryPage_) libraryPage_.repaintHeader();
     }
     return;
   }
@@ -484,8 +486,8 @@ void Ui::command(const char* a) {
                    "place (uiw0 / uiw1 as before / whole on the scan); uik0 / uik1 a moving list's passes below the decoder "
                    "as before / above it between two holds and under a finger; uiB the list's bench, "
                    "uiBv the sprites' text checked against M5GFX's, uiBf0 / uiBf1 their fast text off / on; uiS the "
-                   "listening stats' pages (no wake: a dark screen stays dark), uiSh their hub (as the entry row's "
-                   "tap; the push's ms), uiS<shelf>[w] a shelf over it (0-4: Most played, its window w 0-2, New "
+                   "listening stats' pages (no wake: a dark screen stays dark), uiSh their hub (as the view tiles' "
+                   "Stats; the push's ms), uiS<shelf>[w] a shelf over it (0-4: Most played, its window w 0-2, New "
                    "finds, Old favourites, Not played yet, Recently played), uiSw Last 7 days over it, uiSx<n> a "
                    "made-up stats view, look only (1-9; uiSx0 the card's own; uiSx the list); uiO<p/e/l/a/d> a page "
                    "of the Output tab over its root, as its row's tap opens it (p Pair: its search starts, e "
@@ -784,7 +786,7 @@ void Ui::statsPrint() {
     Serial.printf("[ui] stats: the page shown: %s (tab %s)\n", pageKindName(nav_.top().kind), NavModel::name(nav_.tab()));
     return;
   }
-  libraryPage_.printStats();  // (the Artists root's entry row, or "not a stats page")
+  libraryPage_.printStats();  // ("not a stats page", and whether the Stats tile opens the hub)
 }
 
 void Ui::statsCommand(const char* a) {
@@ -808,9 +810,9 @@ void Ui::statsCommand(const char* a) {
     return;
   }
   if (a[0] == 'h' && !a[1]) {
-    // uiSh: the hub, as the entry row's tap pushes it (from the Artists
-    // root); from elsewhere the Library tab shown on Artists with the hub
-    // above it (Now Playing's jump's way: showLibrary()).
+    // uiSh: the hub, as the view tiles' Stats pushes it (from the Library
+    // root); from elsewhere the Library tab shown on the root's view with the
+    // hub above it (Now Playing's jump's way: showLibrary()).
     statsview::Lifetime l;
     statsLifetime(l);
     const LibraryIndex* i = library_.index();
@@ -822,23 +824,24 @@ void Ui::statsCommand(const char* a) {
       return;
     }
     const NavModel::PageRef hub = ref(PageKind::StatsHub, 0);
-    const bool atRoot = nav_.tab() == NavModel::Tab::Library && nav_.depth() == 1 &&
-                        nav_.top().id == static_cast<uint32_t>(LibrarySegment::Artists);
+    const bool atRoot = nav_.tab() == NavModel::Tab::Library && nav_.depth() == 1;
+    // (The root's view kept: the stats aren't Artists' since the view tiles.)
+    const LibrarySegment view = libraryRootView();
     const uint32_t t0 = micros();
     if (atRoot) {
       push(hub);
     } else {
-      showLibrary(LibrarySegment::Artists, &hub, 1);
+      showLibrary(view, &hub, 1);
     }
     Serial.printf("[ui] uiSh: the hub %s in %.1f ms (%s)\n",
-                  atRoot ? "pushed from the Artists root" : "shown over the Artists root",
+                  atRoot ? "pushed from the Library root" : "shown over the Library root",
                   (micros() - t0) / 1000.0f, drawn);
     return;
   }
   if (a[0] == 'w' && !a[1]) {
     // uiSw: Last 7 days, as the hub's row 1 pushes it (from the hub shown);
-    // from elsewhere the Library tab on Artists with the hub and Week above
-    // it (showLibrary()), so Back reaches the hub. Refused as uiSh is. With
+    // from elsewhere the Library tab on the root's view with the hub and Week
+    // above it (showLibrary()), so Back reaches the hub. Refused as uiSh is. With
     // no clock the hub's row 1 is the status row, so no touch reaches Week:
     // pushed anyway, it shows its no-clock look ("Needs dates", as a shelf
     // reached shut does: S5's departure 7), and the line says so.
@@ -859,7 +862,7 @@ void Ui::statsCommand(const char* a) {
     if (atHub) {
       push(pages[1]);
     } else {
-      showLibrary(LibrarySegment::Artists, pages, 2);
+      showLibrary(libraryRootView(), pages, 2);
     }
     Serial.printf("[ui] uiSw: Last 7 days %s in %.1f ms (%s)%s\n",
                   atHub ? "pushed from the hub" : "shown over the hub", (micros() - t0) / 1000.0f,
@@ -872,8 +875,8 @@ void Ui::statsCommand(const char* a) {
   bool windowGiven = false;
   if (statsview::shelfArg(a, &shelf, &window, &windowGiven)) {
     // uiS<shelf>[w]: a shelf, as the hub's row pushes it (from the hub
-    // shown); from elsewhere the Library tab on Artists with the hub and
-    // the shelf above it (showLibrary()), so Back reaches the hub. Most
+    // shown); from elsewhere the Library tab on the root's view with the hub
+    // and the shelf above it (showLibrary()), so Back reaches the hub. Most
     // played on its window, else the snapshot's (the hub's push: D7).
     statsview::Lifetime l;
     statsLifetime(l);
@@ -897,7 +900,7 @@ void Ui::statsCommand(const char* a) {
     if (atHub) {
       push(pages[1]);
     } else {
-      showLibrary(LibrarySegment::Artists, pages, 2);
+      showLibrary(libraryRootView(), pages, 2);
     }
     Serial.printf("[ui] uiS%s: %s %lu %s in %.1f ms (%s)\n", a, pageKindName(pages[1].kind),
                   static_cast<unsigned long>(pages[1].id), atHub ? "pushed from the hub" : "shown over the hub",
@@ -905,7 +908,7 @@ void Ui::statsCommand(const char* a) {
     return;
   }
   Serial.println("[ui] uiS: the listening stats' pages (no wake: a dark screen stays dark); uiSh their hub (as the "
-                 "entry row's tap, the push's ms); uiS<shelf>[w] a shelf over the hub (0 Most played, its window "
+                 "view tiles' Stats, the push's ms); uiS<shelf>[w] a shelf over the hub (0 Most played, its window "
                  "w: 0 7 days, 1 30 days, 2 All time; 1 New finds, 2 Old favourites, 3 Not played yet, 4 Recently "
                  "played; the push's ms); uiSw Last 7 days over the hub (the push's ms); uiSx<n> a made-up view, "
                  "look only (1-9; uiSx0 the card's own; uiSx the list)");
@@ -932,9 +935,9 @@ void Ui::statsMadeUpCommand(uint8_t n) {
   }
   // The page that reads the stats left first (D1's order: its place saved
   // while its rows are there, before anything is released): a stats page,
-  // what reads its snapshot closed; the Artists root, its entry row decided
-  // again at its enter() (7.3). No edge: the held condition is as it was.
-  const bool shown = statsLeave(true);
+  // what reads its snapshot closed. No edge: the held condition is as it
+  // was.
+  const bool shown = statsLeave();
   statsView_ = n;
   statsCardOut_ = false;
   const char* how = "";

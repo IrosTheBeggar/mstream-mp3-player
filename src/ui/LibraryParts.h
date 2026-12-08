@@ -4,7 +4,7 @@
 // What the Library tab's two list pages say and draw alike
 // (ui/LibraryPage, the Library's own lists; ui/StatsPage, the listening
 // stats' pages; what they share as a page is LibraryTabPage): the three
-// actions' names, the stats rows' recipe and the entry row's bars, an
+// actions' names, the stats rows' recipe and the hub's bars icon, an
 // album's row, and a place on the tab for Ui::push().
 #pragma once
 #include <cstddef>
@@ -27,13 +27,14 @@ inline constexpr uistr::S kActions[3] = {uistr::S::library_action_play, uistr::S
                                          uistr::S::library_action_queue};
 
 // The stats' row recipe (docs/LISTENING-STATS.md 7.4; the Artists root's
-// entry row is drawn by it too, 7.3): the icon centred at (26, 21), drawn
+// entry row was drawn by it too until the view tiles, 7.3): the icon
+// centred at (26, 21), drawn
 // there directly (not ListView::icon()'s x + 22); the title and line from
 // x 54.
 constexpr int kIconX = 26, kIconY = 21, kTextX = 54;
 
-// The entry row's fixed bars (7.3, call 2: an icon, not the week), also the
-// hub's Last 7 days icon: past DIM, the last violet, standing on y 32.
+// The hub's Last 7 days icon (the Artists root's entry row's fixed bars
+// until the view tiles: 7.3, call 2: an icon, not the week): past DIM, the last violet, standing on y 32.
 inline void drawBars(M5Canvas& c) {
   for (int k = 0; k < statsview::kEntryBarCount; ++k) {
     const int h = statsview::kEntryBars[k];

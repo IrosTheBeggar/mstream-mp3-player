@@ -2223,10 +2223,22 @@ one's preset or bits), reads as Off (`nvslayout::eqFrom()`). The
 NVS as it is and never reads the keys (it has no search and no
 equalizer), and back here they are as they were. The equalizer was merged
 after the search keys, so a build of main from between the two wrote 7
-with no `eq`: the same number, the equalizer off. The listening
-stats' S6 (`clock`/`tz`, the time zone, an i16:
+with no `eq`: the same number, the equalizer off. 0.16.0 released
+schema 7. Schema 8 is schema 7's keys and what the release after 0.16.0
+adds: `ui`/`lib_view`, the **Library's view** (a u8, the root's
+`LibrarySegment`: 0 Artists, 1 Albums, 2 Folders), queued when a view
+tile is picked (the playlists design's B: the root header's view pill
+opens the tiles) and read once at boot (`Ui::begin()`): no key, or a
+value this firmware doesn't know (a later one's view), reads as Artists
+(`nvslayout::libraryViewFrom()`), where every boot opened the Library
+before. Now Playing's Go to artist / album / folder moves the root
+without saving it (a jump, not a choice). The `migrate(7, 8)` step does
+nothing; 0.16.0 leaves a schema-8 NVS as it is and never reads the key
+(it opens on Artists), and back here the view is as it was. The
+listening stats' S6 (`clock`/`tz`, the time zone, an i16:
 [LISTENING-STATS.md](LISTENING-STATS.md) 5.10), not merged yet, needs a
-number too: 7 if it ships in this release as well, else the next one, 8.
+number too: 8 if it ships in the release after 0.16.0 as well, else the
+next one, 9.
 The rules:
 
 - **Never reuse a key name** (or a namespace) for anything else, even after
@@ -2256,7 +2268,7 @@ The rules:
   test_save_later). The screen's off-after, brightness and Touch when
   off, the idle
   power-off, the Bluetooth power, the repeat mode, Auto DJ's keys, the
-  search keys and the equalizer's setting are
+  search keys, the equalizer's setting and the Library's view are
   queued (the value applies at once) and written 1.5 s after the last
   change, 6 s after the first at most, each namespace opened once, with
   one `[nvs] saved ...` line; a key queued again is written once, with its
@@ -2271,17 +2283,19 @@ The rules:
   position and resume point and the Bluetooth stack's keys are written as
   before.
 
-The keys of schema 7, by namespace: `meta` (schema); `input` (cal,
+The keys of schema 8, by namespace: `meta` (schema); `input` (cal,
 cal_ask, haptics, railtick); `player` (bt_name, bt_forgot, bt_fresh);
 ESP32-A2DP's `connected_bda` (last_bda: the remembered headphones); `power` (cpu_mhz,
 bt_tx, boot_cpu, idle_after, off_idle); `screen` (off_after, bright, and
 schema 6's touch_off); `ui`
-(coach, schema 3's lang, and schema 7's search_keys); `queue` (gen, pos,
+(coach, schema 3's lang, schema 7's search_keys and schema 8's lib_view);
+`queue` (gen, pos,
 resume, and schema 2's
 repeat); `autodj` (schema 4's on, mode, floor, match, and schema 5's
 moods); `plays` (schema 6's epoch, seq, boots); `clock` (schema 6's
-phase, an i32, and set, a u8); `eq` (schema 7's setting). Schema 6's are
-the same without `search_keys` and `eq`, schema 5's without `touch_off`,
+phase, an i32, and set, a u8); `eq` (schema 7's setting). Schema 7's are
+the same without `lib_view`, schema 6's without `search_keys` and `eq`
+too, schema 5's without `touch_off`,
 `plays` and
 `clock` too (a unit that ran PR #27's builds has the last two all the same,
 but for `clock`/`set`),
@@ -4053,9 +4067,9 @@ Queue, Dance and Output (with its Pair and About pages).
   step pushed alone, the signal bars). The Library tab's list pages are
   two objects since 2026-11-29 (one `LibraryPage` served its eight kinds
   until then, the stats' three through 25 tests of its kind): `LibraryPage`,
-  the Library's own lists (the root's three segments, an artist, an album,
-  all an artist's tracks, a folder; the Albums list's mood filter; the
-  Artists root's first row, the way in to the stats), and `StatsPage`, the
+  the Library's own lists (the root's views, an artist, an album, all an
+  artist's tracks, a folder; the Albums list's mood filter; the view
+  tiles' faces and their Stats, the way in to the stats), and `StatsPage`, the
   listening stats' hub, shelves and Last 7 days (`src/ui/StatsPage.cpp`,
   `LibraryStats.cpp` until then). What they share is `LibraryTabPage`
   (`src/ui/LibraryTabPage.cpp`: the place shown and the way in, what plays
@@ -4285,7 +4299,9 @@ Queue, Dance and Output (with its Pair and About pages).
   centred with 2 px a side or more, and drawn in Small when its own font still
   doesn't fit (the Dialog's rule: the Bluetooth card's buttons, the
   lists' and the Queue's bars, the settings' and the sleep timer's pills,
-  the Library's segments, the header's pill past its budget); a button
+  the header's pill past its budget; the Library's view pill and view
+  tiles draw their names from a fixed x instead, Bold, else Small, in
+  their room); a button
   with an icon shows the icon (the toast's, the tab bar's); a line with
   counts or a name has a shorter form (About's library, the Library row's
   title) or cuts the name and keeps the rest (the hold sheet's title).
@@ -5440,7 +5456,7 @@ Queue, Dance and Output (with its Pair and About pages).
     px). Go to artist opens the Library at the artist, Go to album at the
     album (one Back from its artist), each **scrolled to the playing item
     and tinted**; Go to folder opens the chain of folders from /music down
-    to the track's, one Back apart, on the Folders segment, the playing
+    to the track's, one Back apart, on the Folders view, the playing
     file tinted (what "Show in folders" did). The Library's page is
     drawn over the sheet, Now Playing not again under it first
     (`Ui::sheetLeaves()`, as the playback menu's Auto DJ row below: a
@@ -5661,9 +5677,23 @@ Queue, Dance and Output (with its Pair and About pages).
   what the glance shows.
 - **The Library** (spec §6.2, mockups 07-15, with the grafts): the root's
   header is the search's magnifier (the Library's search, below) and the
-  segmented control **Artists | Albums | Folders** (the root PageRef's id
-  is the segment; each keeps its own scroll; the Library opens
-  on the last one). Artists A-Z (a disc with the initial, "1 album, 14
+  **view pill** (the playlists design's B, picked 2026-12-07, in place of
+  the segmented control **Artists | Albums | Folders** it had until then:
+  a fourth view couldn't fit a segment): the view's icon, its name, the
+  list's row count (Small, drawn whole or not at all) and a caret,
+  `lib/core/SearchLayout`'s numbers. A tap opens the **view tiles**
+  (`src/ui/LibraryTiles`, an overlay as the jump grid is, over the list's
+  band; `lib/core/ViewTiles`' geometry and hits, host-tested on the
+  calibrated and the lab's uncorrected panel): Artists | Albums, Playlists'
+  place | Folders, Stats | Tracks' place (the playlists work's next step
+  and a title sort, neither built), 149 x 50 px each, the view shown
+  ringed in the accent. A tile switches the view (the root PageRef's id;
+  each keeps its own scroll; the view shown again goes to its top) and is
+  saved (`ui`/`lib_view`, schema 8: the next boot opens on it); a tap on
+  the header closes them, a touch within 300 ms of the opening goes
+  nowhere. The tiles' object is 3 B, in the Ui's padding (no growth); a
+  tile's face (label, icon, count, live) is built for each draw
+  (`LibraryPage::tileFaces()`). Artists A-Z (a disc with the initial, "1 album, 14
   tracks") > an artist (its Play / Play next / + Queue bar, "All tracks",
   its albums with covers, newest first: "2001 · 14 tracks") > an album's
   or all its tracks (a track's own artist under it where it isn't the
@@ -5714,9 +5744,9 @@ Queue, Dance and Output (with its Pair and About pages).
   when a filter goes on); `rowAt`, `rows` and `railRows` read it, so the
   rail (only over 30), the jump grid, the covers and the tint follow, and
   none fitting leaves "No albums match these filters" under the row.
-  Scrolled 42 px or more, a dot on the Albums segment says a filter is on
-  (redrawn only while the list rests; a tap on the segment goes to the
-  top). A closed editor with a change reloads the list at its top, once.
+  Scrolled 42 px or more, a dot after the pill's "Albums" says a filter is
+  on (redrawn only while the list rests; the Albums tile picked again goes
+  to the top). A closed editor with a change reloads the list at its top, once.
   The filter is the page's, in RAM: kept through the other pages and
   tabs, forgotten by a boot (D6). The fence and a rebuild drop the albums
   and keep the filter (`Ui::libraryUpdating()`, `libraryChanged()`):
@@ -5724,17 +5754,13 @@ Queue, Dance and Output (with its Pair and About pages).
   albums, 14-31 ms idle at 1,707 albums: MOOD-FILTERS.md 9.6). A card
   with no mood data drops it; no memory for the albums keeps the old
   filter, with `toast.no_memory`. **Listening stats** (docs/LISTENING-STATS.md
-  7; S3b, host-tested, not yet on a device): on the card's library with
-  the stats on and the card in (not behind the fence, not `uil<n>`'s,
-  with artists), the Artists list's first row is the way in, a top row
-  that scrolls as the Filters row does: the fixed bars, "Listening
-  stats" and the lifetime, "74 h 10 min since 1 Sep" (Small in 204 px,
-  else the time alone: the owner's "Time alone", 2026-11-22), "Counting
-  plays…" while the boot's fold runs (drawn again at its end), "Plays
-  show up as you listen" with nothing played. It is decided at
-  `enter()`, so no artist moves under it; a row latched while folding
-  whose fold ends with the stats off reads "Couldn't read the stats" and
-  opens nothing. It opens the **hub**: the lifetime in its header, then
+  7; S3b, host-tested, not yet on a device): the view tiles' **Stats** is
+  the way in (until the view pill, 2026-12-08, the Artists list's first
+  row, with the lifetime line: its helpers, `statsview::entryDue()` and
+  `entryLine()`, are still in lib/core with their tests), live while the
+  hub can show (`statsview::hubReachable()`: the stats on, not behind the
+  fence, not `uil<n>`'s; with the card out the hub says so), else FAINT,
+  its tap the double buzz. It opens the **hub**: the lifetime in its header, then
   six rows (Last 7 days, Most played, New finds, Old favourites, Not
   played yet, Recently played), each open with its line from the visit's
   snapshot (or the phase's, "Counting plays…"), or disabled with its
@@ -5767,11 +5793,8 @@ Queue, Dance and Output (with its Pair and About pages).
   them, the setting Output > Search keys choosing: below; built and
   host-tested, not yet
   on a device): two ways in, a magnifier at the left of the root's
-  header (the segments narrowed beside it: Artists 100 px, Albums 99,
-  Folders 73, measured in the ten languages first: Folders' 69 px of room
-  drops Spanish, French and Italian to Small and fits Japanese フォルダ in
-  Bold by 1 px; the Albums dot moved to x 230, 1 px inside its segment)
-  and the jump grid's last cell over a Library list (above). The keys
+  header (beside the segments until the view pill took their place: the
+  pill's x 36-311 then) and the jump grid's last cell over a Library list (above). The keys
   are a page of their own, `SearchPage` (`src/ui/SearchPage.cpp`,
   PageKind `Search`: no list, no status line): ‹, the field (a magnifier,
   the query in Bold, its end after "…" when long, the caret; "Search"
@@ -6419,7 +6442,7 @@ Queue, Dance and Output (with its Pair and About pages).
   card's again (`g0` or a new `g<n>` re-points it). **`uiS`**: the
   listening stats as the UI reads them (the lifetime and its counting
   days, the held condition and its edge, the phase, the snapshot served;
-  then the page shown: Artists' first row, the hub's rows, a shelf's
+  then the page shown: whether the view tiles' Stats opens the hub, the hub's rows, a shelf's
   window, tray and rows, Last 7 days' look, and the counting days the
   page latched), a dark screen left dark; `uiSh`, `uiSw` and
   `uiS<shelf>[w]` open the hub, Last 7 days or a shelf over the hub, as
@@ -6484,7 +6507,11 @@ Queue, Dance and Output (with its Pair and About pages).
   2026-11-27 a 6 s drag of 160 px did that on the owner's Core2, and the
   touch after it lifted on the sheet's Play). So on a list a session
   flings (`uis`), holds a finger only where nothing acts (the Library's
-  own selected segment), reads `ui`'s overlays before each touch, and
+  own selected segment until 2026-12-08; since the view pill, a hold on
+  the root's header is a slow tap, the pill's opening the view tiles and
+  the magnifier's the search, so the title of a page one level below the
+  root instead: an artist's or an album's), reads `ui`'s overlays before
+  each touch, and
   starts with `z`. It also reads the log after every command for a press
   on the device itself (a `[button]` line, a `[touch]` line that isn't
   `scripted`) and sends nothing more after one: the same day someone

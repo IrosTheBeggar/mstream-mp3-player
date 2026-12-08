@@ -42,7 +42,7 @@ Labels:
 - A tap opens the editor. Choices apply at once, and the cross closes it.
 - The list then shows only albums where most analysed tracks fit.
 - The first row says what is set and how many albums remain. A cross on it clears the filter.
-- Scrolled past the first row, a dot on the Albums segment says a filter is on. A tap on the segment goes to the top.
+- Scrolled past the first row, a dot after "Albums" in the Library's view pill says a filter is on. Picking the Albums tile again (the pill opens the view tiles) goes to the top. (Until 2026-12-08: a dot on the Albums segment, a tap on the segment.)
 - A boot forgets the filter.
 - On a card with no mood data nothing changes: no row.
 
@@ -166,7 +166,7 @@ A NULL head fails only its own scale. A song with no row matches nothing. An alb
 | No data | `hasMoods()` false, or synthetic browse | Today's list, no row. A filter still held is dropped at `enter()` | As today |
 | At rest | Moods, no active filter | First row: funnel DIM, "Filters", "1,741 albums", chevron | Row opens the editor |
 | Filter on, at top | Active filter, offset under 42 | Funnel in the accent on a 40x40 plate, summary in the accent, "312 of 1,741 albums", cross on a disc | Cross clears, list reloads. The rest opens the editor |
-| Scrolled past | Active, offset >= 42 | Dot on the Albums segment | Segment goes to the top (`src/ui/LibraryPage.cpp:351`) |
+| Scrolled past | Active, offset >= 42 | Dot after the view pill's "Albums" (on the Albums segment until 2026-12-08) | The Albums tile, picked again, goes to the top (`LibraryPage::pickView()`) |
 | Widths | Filtered rows | 284 over 30 rows with a rail (`src/ui/ListView.h:91`), 312 with a scrollbar, 320 with neither | Cross x follows |
 | Nothing fits | Active, 0 albums | First row and "No albums match these filters", Body DIM centred, y 150 | Row as above |
 | Updating | `index()` null, behind the fence | "Updating the library…", no row. Filter kept, array dropped | None |
@@ -539,6 +539,13 @@ Opaque panel, y 36-239, card CARD with top r 12, tab bar stays. It paints its ow
 | Picked chip | Accent, DARK. Pressed SOFT. Unpicked pressed BTN_HI |
 
 ### 7.2 The first row's geometry
+
+> **Since 2026-12-08 (the playlists design's B):** the Library root's
+> header has a view pill in place of the Artists | Albums | Folders
+> segments, so the dot below sits 4 px after the pill's "Albums"
+> (`searchlayout::viewDotX()`), not at x 230 on the Albums segment, and
+> "a tap on the segment goes to the top" is the Albums tile picked again
+> (the pill opens the view tiles). The rest of this section stands.
 
 An album row's metrics: 42 tall, scrolls with the list, divider ROW_DIV at y+41. `right` is 284, 312 or 320.
 

@@ -5,7 +5,8 @@
 // S3b's C22): the hub and its empty state, and what a stats page does each
 // pass (its shape, its minute, the stats' news). StatsPage's shape is in
 // Pages.h; what it shares with the Library's own lists is LibraryTabPage's,
-// and the way in (the Artists root's first row) is ui/LibraryPage.cpp's.
+// and the way in (the view tiles' Stats: LibraryPage::openStats()) is
+// ui/LibraryPage.cpp's.
 // What a page shows and its words are lib/core's (statsview, statstext),
 // host-tested in test_ui_stats; this reads the host through Ui's accessors
 // (the lifetime, the phase, the snapshot) at each draw and act, and keeps
