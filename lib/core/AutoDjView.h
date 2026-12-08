@@ -15,18 +15,20 @@
 // (test_ui_autodj). app/AutoDj fills a State for the UI's snapshot each
 // pass (AppState::autoDj); ui/ draws from it:
 //   - Now Playing's "..." sheet: a 4th row, "Auto DJ", its state the
-//     detail (rowState(): On, Off, Waiting, Paused); a tap switches it,
-//     the sheet staying up (as Shuffle).
-//     With a mood filter on, its detail says what is set, in the accent;
-//     waiting for want of a track that fits, amber (sheetDetail()).
-//   - Output > Auto DJ (a row with its line, rootLine(), and a page): the
-//     switch, Anchor (a tap swaps), Match strictness (a tap takes the next
-//     step: nextFloor()), Smart filters (the mood filter's editor:
-//     filterValue()), BPM continuity, Harmonic mixing, and a status row
-//     (statusLines(), statusAmber()); Anchor, Match strictness and the two
-//     switches dim with "needs an Auto DJ index" while the card has none it
-//     can use, Smart filters with "No mood data" while it has no mood
-//     scores (rowLive(); docs/MOOD-FILTERS.md 4.4).
+//     detail (rowState(): On, Off, Waiting, Paused); a tap opens Auto DJ's
+//     page. With a mood filter on, its detail says what is set, in the
+//     accent; waiting for want of a track that fits, amber (sheetDetail()).
+//     Now Playing's "DJ" (the transport's first zone) switches it in place,
+//     its look by rowState().
+//   - Auto DJ's page, over Now Playing (until 0.16.0 Output > Auto DJ, with
+//     a row on the Output tab's root): the switch, Anchor (a tap swaps),
+//     Match strictness (a tap takes the next step: nextFloor()), Smart
+//     filters (the mood filter's editor: filterValue()), BPM continuity,
+//     Harmonic mixing, and a status row (statusLines(), statusAmber());
+//     Anchor, Match strictness and the two switches dim with "needs an Auto
+//     DJ index" while the card has none it can use, Smart filters with "No
+//     mood data" while it has no mood scores (rowLive(); docs/MOOD-FILTERS.md
+//     4.4).
 //   - The empty states (Now Playing, the Queue): [Open Library] [Auto DJ]
 //     in Shuffle all's place while the card has a usable index (D4), and
 //     not while Auto DJ's mood filter fits no track (emptyNoFit());
@@ -103,19 +105,11 @@ enum class Ink : uint8_t { Dim, Accent, Amber };
 // "Waiting" in amber; else rowText(), dim. Returns the ink.
 Ink sheetDetail(const State& s, char* buf, size_t size);
 
-// ---- Output's row: "On · Follow the vibe", "Waiting · Stay on seed", "Off" ----
-uistr::S modeText(autodj::Mode m);  // autodj.anchor_rolling / _locked
-// The state with the Anchor in use when `withMode` and the index is usable
-// (without one the Anchor does nothing: its picks are random); else the
-// state alone ("On", "Waiting", "Paused": the "..." row's words); "Off"
-// off. OutputPage draws the line with the Anchor when it fits whole in the
-// row's room (uitext::kAutoDjRowW), else the state alone: the Anchor keeps
-// the mobile app's words in every language (docs/I18N.md's one word for
-// one thing).
-char* rootLine(const State& s, char* buf, size_t size, bool withMode = true);
-
 // ---- the page ----
 enum PageRow : uint8_t { OnRow, AnchorRow, StrictRow, FilterRow, BpmRow, KeyRow, StatusRow, kPageRows };
+// Anchor's value: autodj.anchor_rolling ("Follow the vibe") or _locked
+// ("Stay on seed"), the mobile app's words.
+uistr::S modeText(autodj::Mode m);
 // Live (else drawn dim, a tap a note): the switch and the status always;
 // Smart filters exactly while the card has mood data, whatever the index
 // (with none, the picks are random inside the filter; with no mood data,
@@ -163,7 +157,7 @@ uistr::S anchorHint(autodj::Mode m);
 void statusLines(const State& s, char* line1, size_t size1, char* line2, size_t size2);
 // The first line in amber: the failure pause, a filter nothing fits
 // (waiting, or 0 tracks fit while off), or 1 to 50 that fit; else it is
-// soft (OutputPage). The second line is always dim.
+// soft (AutoDjPage). The second line is always dim.
 bool statusAmber(const State& s);
 
 // ---- the empty states' second button (D4) ----

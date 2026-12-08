@@ -47,7 +47,7 @@ Labels:
 - On a card with no mood data nothing changes: no row.
 
 **On Auto DJ.**
-- Output > Auto DJ gains "Smart filters" as its fourth row. It opens the same editor, in blue, counting tracks.
+- Auto DJ's page gains "Smart filters" as its fourth row. It opens the same editor, in the page's accent, counting tracks. (The page was Output > Auto DJ, in blue, until 0.16.0; Now Playing's "..." menu opens it now, in Now Playing's coral.)
 - Every pick then stays inside the mood down the whole ladder: neighbours first, then any track that fits, then repeats, oldest first.
 - If no track fits, Auto DJ adds nothing, reads Waiting and says why.
 - The filter is saved.
@@ -185,7 +185,7 @@ A NULL head fails only its own scale. A song with no row matches nothing. An alb
 | Press | Finger down | That tray or chip alone: BTN_HI, or SOFT if picked | Acts on Tap |
 | Level alone | Level moved, nothing set | Level cell dim, label kept. Clear TXT. Count as nothing set | Cycles. Filters nothing |
 | Zero | Count 0 | Count amber. Stays open | Everything still works |
-| From Auto DJ | `AutoDjPage` owner (`OutputPage` until the Output tab's pages were split, 2026-11-27) | Blue accent, "1,204 of 19,412 tracks" | Applied and saved at each tap |
+| From Auto DJ | `AutoDjPage` owner (`OutputPage` until the Output tab's pages were split, 2026-11-27) | Its tab's accent (Now Playing's coral; the Output tab's blue until 0.16.0), "1,204 of 19,412 tracks" | Applied and saved at each tap |
 | Wide language | pl, ru | Small for the whole grid. One ru tag on two Small lines | |
 | A toast at opening | A toast is up as it opens | It goes, its Undo with it | |
 | A toast while up | A toast arrives while it is up | Toast over y 36-71, as over any sheet | A Down above y 72 goes nowhere, so an unseen Clear can't be hit. The sleep timer's buttons stay first (`src/ui/Ui.cpp:1654`) |

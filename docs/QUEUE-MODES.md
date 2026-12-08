@@ -2200,7 +2200,7 @@ next pick comes when the pick starts.
   above, or the failure pause) leaves the queue to wrap to its first
   entry, as Repeat All does; Auto DJ then waits until the last entry
   starts again.
-- **One is a hold:** the "..." row says Waiting, Output > Auto DJ's status
+- **One is a hold:** the "..." row says Waiting, Auto DJ's page's status
   "Waiting: Repeat One is on". The track loops as Repeat One does and
   nothing is added; the session stays. Repeat set to Off or All while the
   last entry plays: the pick comes in that pass.

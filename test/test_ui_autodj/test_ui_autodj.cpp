@@ -3,11 +3,11 @@
 
 // Host tests for Auto DJ on the screen (lib/core/AutoDjView: the engine
 // design's 5 and 2.14, its milestone M5): the "..." row's state and its
-// detail under a mood filter, the Output row's line, the page's live and
-// dim rows (Smart filters by the card's mood data, the rest by the index),
-// Smart filters' value, Match strictness's steps and the value an index's
-// own floor makes of it, the status row's two lines in each state of the
-// index and each hold, with a mood filter on and off, and which are amber,
+// detail under a mood filter, the page's live and dim rows (Smart filters
+// by the card's mood data, the rest by the index), Smart filters' value,
+// Match strictness's steps and the value an index's own floor makes of
+// it, the status row's two lines in each state of the index and each
+// hold, with a mood filter on and off, and which are amber,
 // the empty states' button (and none when the filter fits no track), and
 // which toast Auto DJ's news makes (and when: picks by id once a switch
 // on, only picks appended; none of the old ones for a mood filter's jumps,
@@ -46,11 +46,6 @@ std::string line(const State& s, int k) {
   char a[96], b[96];
   statusLines(s, a, sizeof(a), b, sizeof(b));
   return k == 0 ? a : b;
-}
-
-std::string root(const State& s, bool withMode = true) {
-  char b[96];
-  return rootLine(s, b, sizeof(b), withMode);
 }
 
 // Relaxed and Instrumental (MoodFilter.h's q).
@@ -118,44 +113,6 @@ void test_the_row_state() {
   // Its own ids, not Shuffle's (the agreement differs in Polish).
   TEST_ASSERT_TRUE(rowText(RowState::On) != S::now_playing_on);
   TEST_ASSERT_TRUE(rowText(RowState::Off) != S::now_playing_off);
-}
-
-// The state and the Anchor in use; the state alone when asked (the line
-// with the Anchor doesn't fit: OutputPage) or with no usable index (the
-// Anchor does nothing then: its picks are random).
-void test_the_output_row_line() {
-  State s;
-  s.usable = true;
-  TEST_ASSERT_EQUAL_STRING("Off", root(s).c_str());
-  s.mode = Mode::Locked;  // (off: no mode)
-  TEST_ASSERT_EQUAL_STRING("Off", root(s).c_str());
-  s.on = true;
-  TEST_ASSERT_EQUAL_STRING("On \xC2\xB7 Stay on seed", root(s).c_str());
-  TEST_ASSERT_EQUAL_STRING("On", root(s, false).c_str());
-  s.mode = Mode::Rolling;
-  TEST_ASSERT_EQUAL_STRING("On \xC2\xB7 Follow the vibe", root(s).c_str());
-  s.hold = Hold::RepeatOne;
-  TEST_ASSERT_EQUAL_STRING("Waiting \xC2\xB7 Follow the vibe", root(s).c_str());
-  TEST_ASSERT_EQUAL_STRING("Waiting", root(s, false).c_str());
-  s.hold = Hold::NoFit;
-  TEST_ASSERT_EQUAL_STRING("Waiting \xC2\xB7 Follow the vibe", root(s).c_str());
-  s.hold = Hold::Failures;
-  s.mode = Mode::Locked;
-  TEST_ASSERT_EQUAL_STRING("Paused \xC2\xB7 Stay on seed", root(s).c_str());
-  TEST_ASSERT_EQUAL_STRING("Paused", root(s, false).c_str());
-  // No usable index: the state alone (the "..." row's words), whatever asked.
-  s.usable = false;
-  TEST_ASSERT_EQUAL_STRING("Paused", root(s).c_str());
-  s.hold = Hold::None;
-  TEST_ASSERT_EQUAL_STRING("On", root(s).c_str());
-  TEST_ASSERT_EQUAL_STRING(uistr::tr(rowText(RowState::On)), root(s).c_str());
-  s.on = false;
-  TEST_ASSERT_EQUAL_STRING("Off", root(s, false).c_str());
-  // A buffer too small: cut, never past it.
-  char tiny[6];
-  rootLine(s, tiny, sizeof(tiny));
-  TEST_ASSERT_TRUE(std::strlen(tiny) < sizeof(tiny));
-  TEST_ASSERT_NULL(rootLine(s, nullptr, 8));
 }
 
 // Without a usable index the four settings are dim; the switch and the
@@ -485,13 +442,13 @@ void test_the_status_row_under_a_filter() {
   s.fit = 1;
   TEST_ASSERT_EQUAL_STRING("Only 1 track fits", line(s, 0).c_str());
   TEST_ASSERT_TRUE(statusAmber(s));
-  // None: Waiting (the hold), its root line too.
+  // None: Waiting (the hold), the "..." row's state too.
   s.fit = 0;
   s.hold = Hold::NoFit;
   TEST_ASSERT_EQUAL_STRING("Waiting: no track fits the filters", line(s, 0).c_str());
   TEST_ASSERT_EQUAL_STRING("BPM 95% \xC2\xB7 key 97% \xC2\xB7 mood 92%", line(s, 1).c_str());
   TEST_ASSERT_TRUE(statusAmber(s));
-  TEST_ASSERT_EQUAL_STRING("Waiting \xC2\xB7 Follow the vibe", root(s).c_str());
+  TEST_ASSERT_TRUE(rowState(s) == RowState::Waiting);
   // Off: no hold, the count at 0.
   s.on = false;
   TEST_ASSERT_EQUAL_STRING("0 of 19,412 tracks fit", line(s, 0).c_str());
@@ -559,7 +516,7 @@ void test_the_status_row_under_a_filter_with_no_index() {
     TEST_ASSERT_EQUAL_STRING("Waiting: no track fits the filters", line(s, 0).c_str());
     TEST_ASSERT_EQUAL_STRING(first.c_str(), line(s, 1).c_str());
     TEST_ASSERT_TRUE(statusAmber(s));
-    TEST_ASSERT_EQUAL_STRING("Waiting", root(s).c_str());  // (no usable index: the state alone)
+    TEST_ASSERT_TRUE(rowState(s) == RowState::Waiting);  // (the "..." row's state)
   }
   TEST_ASSERT_EQUAL_STRING("No Auto DJ index on this card", line(State{}, 0).c_str());
 }
@@ -1283,7 +1240,6 @@ void test_the_index_names() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_the_row_state);
-  RUN_TEST(test_the_output_row_line);
   RUN_TEST(test_the_rows_without_an_index_are_dim);
   RUN_TEST(test_the_filter_value);
   RUN_TEST(test_strictness_steps);

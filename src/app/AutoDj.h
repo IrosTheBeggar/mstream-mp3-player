@@ -151,8 +151,8 @@ public:
   // The mood filter (the console's Dq; MOOD-FILTERS.md 4.4): saved, and the
   // tracks inside it counted at once (stepMood(): a filter nothing fits
   // holds from this pass); the session kept. Behind the update's fence the
-  // count waits for its end. False: invalid, or unchanged. Output > Auto
-  // DJ's editor calls it at each tap, then moodSettled() at its close.
+  // count waits for its end. False: invalid, or unchanged. Auto DJ's
+  // page's editor calls it at each tap, then moodSettled() at its close.
   bool setMoods(uint16_t q);
   // stepMood()'s last count: the library's tracks inside the filter (all
   // of them with none on, or with no mood data); behind the fence, the

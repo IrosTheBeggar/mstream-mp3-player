@@ -991,7 +991,7 @@ READ from the firmware's code.
 - One small read: the header and the directory are the file's first 256 or
   512 bytes (3.3). The device checks them (8.1, 8.2) and the root's COMP
   entry (7.2), whether Auto DJ is on or off: 5.5-6.5 ms (MEASURED). A
-  failure makes the file absent; the device says why (Output > Auto DJ's
+  failure makes the file absent; the device says why (Auto DJ's page's
   status row, the console's `D`).
 - The file then stays open (11.3).
 

@@ -716,7 +716,7 @@
   },
   "toast.autodj_on_empty": "Auto DJ on: it follows the next track you play",
   "@toast.autodj_on_empty": {
-    "context": "Toast after Auto DJ is switched on (Output > Auto DJ) with nothing queued: nothing plays by itself; once the listener plays a track, Auto DJ adds after it.",
+    "context": "Toast after Auto DJ is switched on (the Auto DJ page) with nothing queued: nothing plays by itself; once the listener plays a track, Auto DJ adds after it.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -829,7 +829,7 @@
   },
   "toast.autodj_needs_index": "Needs an Auto DJ index: a transfer to the card adds one",
   "@toast.autodj_needs_index": {
-    "context": "Note on a tap on a dimmed row of Output > Auto DJ (Anchor, Match strictness, BPM continuity, Harmonic mixing) when the card has no index: the transfer software writes one to the card; also on a tap on the empty states' Auto DJ button when the index went since it was drawn.",
+    "context": "Note on a tap on a dimmed row of the Auto DJ page (Anchor, Match strictness, BPM continuity, Harmonic mixing) when the card has no index: the transfer software writes one to the card; also on a tap on the empty states' Auto DJ button when the index went since it was drawn.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -843,7 +843,7 @@
     "other": "Only {0} tracks fit: they will repeat"
   },
   "@toast.autodj_few": {
-    "context": "Note (amber) when Auto DJ's mood filter (Output > Auto DJ, Smart filters) fits only 1 to 50 of the card's tracks: fewer than the 50 it waits before playing a track again, so its picks repeat. Said when the filter changes (the editor closing), when Auto DJ is switched on, or at its first pick after a boot or a Play that switched it on; not again until the filter changes, or more than 50 fit and then 50 or fewer again.",
+    "context": "Note (amber) when Auto DJ's mood filter (the Auto DJ page, Smart filters) fits only 1 to 50 of the card's tracks: fewer than the 50 it waits before playing a track again, so its picks repeat. Said when the filter changes (the editor closing), when Auto DJ is switched on, or at its first pick after a boot or a Play that switched it on; not again until the filter changes, or more than 50 fit and then 50 or fewer again.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -884,7 +884,7 @@
   },
   "toast.autodj_no_mood": "No mood data: sync this card from mStream",
   "@toast.autodj_no_mood": {
-    "context": "Note (amber) on a tap on Output > Auto DJ's Smart filters row when it is dim: the card has no mood scores, which a sync from the mStream server writes to it with the music (from its analysis). A filter set before is kept; Auto DJ's picks are unfiltered until the card has scores. mood.no_data's words before the ': '.",
+    "context": "Note (amber) on a tap on the Auto DJ page's Smart filters row when it is dim: the card has no mood scores, which a sync from the mStream server writes to it with the music (from its analysis). A filter set before is kept; Auto DJ's picks are unfiltered until the card has scores. mood.no_data's words before the ': '.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -1415,7 +1415,7 @@
   },
   "now_playing.autodj": "Auto DJ",
   "@now_playing.autodj": {
-    "context": "Playback sheet row 4 ('...' button): Auto DJ on or off, its state as the detail (On, Off, Waiting, Paused); a tap switches it, the sheet staying up.",
+    "context": "Playback sheet row 4 ('...' button): Auto DJ, its state as the detail (On, Off, Waiting, Paused); a tap opens the Auto DJ page (its switch and settings, output.autodj its title). Now Playing's DJ button (now_playing.dj) switches it.",
     "room": {
       "font": "Body",
       "px": 288
@@ -1424,19 +1424,12 @@
   },
   "now_playing.autodj_on": "On",
   "@now_playing.autodj_on": {
-    "context": "The Auto DJ row's state (the playback menu): Auto DJ is on. Its own id: it agrees with 'Auto DJ', not with Shuffle (now_playing.on). Beside the row's label when it fits whole there (213 px in English), else under it: never cut. Also Output's Auto DJ row's line alone (Small 242 px) when the line with the Anchor (output.autodj_sub_on) doesn't fit there, or the card has no usable index.",
-    "room": [
-      {
-        "font": "Small",
-        "px": 288,
-        "const": "sheet::kTwoLineW"
-      },
-      {
-        "font": "Small",
-        "px": 242,
-        "const": "uitext::kAutoDjRowW"
-      }
-    ],
+    "context": "The Auto DJ row's state (the playback menu): Auto DJ is on. Its own id: it agrees with 'Auto DJ', not with Shuffle (now_playing.on). Beside the row's label when it fits whole there (213 px in English), else under it: never cut.",
+    "room": {
+      "font": "Small",
+      "px": 288,
+      "const": "sheet::kTwoLineW"
+    },
     "bytes": 96
   },
   "now_playing.autodj_off": "Off",
@@ -1451,36 +1444,22 @@
   },
   "now_playing.autodj_waiting": "Waiting",
   "@now_playing.autodj_waiting": {
-    "context": "The Auto DJ row's state: on, but it adds nothing while Repeat One is on or the sleep timer ends at the queue's end. As now_playing.autodj_on. Also Output's Auto DJ row's line alone (Small 242 px) when the line with the Anchor (output.autodj_sub_waiting) doesn't fit there, or the card has no usable index.",
-    "room": [
-      {
-        "font": "Small",
-        "px": 288,
-        "const": "sheet::kTwoLineW"
-      },
-      {
-        "font": "Small",
-        "px": 242,
-        "const": "uitext::kAutoDjRowW"
-      }
-    ],
+    "context": "The Auto DJ row's state: on, but it adds nothing while Repeat One is on or the sleep timer ends at the queue's end. As now_playing.autodj_on.",
+    "room": {
+      "font": "Small",
+      "px": 288,
+      "const": "sheet::kTwoLineW"
+    },
     "bytes": 96
   },
   "now_playing.autodj_paused": "Paused",
   "@now_playing.autodj_paused": {
-    "context": "The Auto DJ row's state: on, but paused after three of its picks failed to play. As now_playing.autodj_on. Also Output's Auto DJ row's line alone (Small 242 px) when the line with the Anchor (output.autodj_sub_paused) doesn't fit there, or the card has no usable index.",
-    "room": [
-      {
-        "font": "Small",
-        "px": 288,
-        "const": "sheet::kTwoLineW"
-      },
-      {
-        "font": "Small",
-        "px": 242,
-        "const": "uitext::kAutoDjRowW"
-      }
-    ],
+    "context": "The Auto DJ row's state: on, but paused after three of its picks failed to play. As now_playing.autodj_on.",
+    "room": {
+      "font": "Small",
+      "px": 288,
+      "const": "sheet::kTwoLineW"
+    },
     "bytes": 96
   },
   "now_playing.dj": "DJ",
@@ -2956,7 +2935,7 @@
     "other": "{0} of {1} tracks"
   },
   "@mood.tracks_of": {
-    "context": "The mood filters' editor's count when it is opened from Output > Auto DJ (Smart filters): how many tracks fit, of the card's, between Clear and the cross (178 px beside English's Clear: another language's leaves it more or less). Where it doesn't fit, queue.summary_position (\"1,204 of 19,412\") is drawn instead.",
+    "context": "The mood filters' editor's count when it is opened from the Auto DJ page (Smart filters): how many tracks fit, of the card's, between Clear and the cross (178 px beside English's Clear: another language's leaves it more or less). Where it doesn't fit, queue.summary_position (\"1,204 of 19,412\") is drawn instead.",
     "room": {
       "font": "Small",
       "px": 178,
@@ -2989,7 +2968,7 @@
   },
   "mood.smart_filters": "Smart filters",
   "@mood.smart_filters": {
-    "context": "Output > Auto DJ, the page's fourth row (docs/MOOD-FILTERS.md 4.4): its title. A tap opens the mood filters' editor (the Albums list's, in Output's blue, counting tracks: mood.tracks_of), and every track Auto DJ adds then fits what is set. Its value (mood.any, mood.no_data, or what is set: the mood.* words joined by \" · \") is beside it when it fits whole there, else on the line under it. The mobile app's words (autoDjMoodTitle).",
+    "context": "The Auto DJ page, its fourth row (docs/MOOD-FILTERS.md 4.4): its title. A tap opens the mood filters' editor (the Albums list's, in the page's accent, counting tracks: mood.tracks_of), and every track Auto DJ adds then fits what is set. Its value (mood.any, mood.no_data, or what is set: the mood.* words joined by \" · \") is beside it when it fits whole there, else on the line under it. The mobile app's words (autoDjMoodTitle).",
     "room": {
       "font": "Body",
       "px": 288,
@@ -2998,7 +2977,7 @@
   },
   "mood.any": "Any",
   "@mood.any": {
-    "context": "Smart filters' value (Output > Auto DJ) with no mood filter set, or only its level (which filters nothing): Auto DJ may pick any track. Beside 'Smart filters' when it fits whole there, else on the row's second line. The mobile app's word (autoDjAny).",
+    "context": "Smart filters' value (the Auto DJ page) with no mood filter set, or only its level (which filters nothing): Auto DJ may pick any track. Beside 'Smart filters' when it fits whole there, else on the row's second line. The mobile app's word (autoDjAny).",
     "room": {
       "font": "Small",
       "px": 288,
@@ -3007,7 +2986,7 @@
   },
   "mood.no_data": "No mood data",
   "@mood.no_data": {
-    "context": "Smart filters' value (Output > Auto DJ) on a card with no mood scores: the row is drawn dim, a filter set before is kept but Auto DJ's picks are unfiltered, and a tap says toast.autodj_no_mood. Beside 'Smart filters' when it fits whole there, else on the row's second line. The mobile app's words (autoDjNoMoodData).",
+    "context": "Smart filters' value (the Auto DJ page) on a card with no mood scores: the row is drawn dim, a filter set before is kept but Auto DJ's picks are unfiltered, and a tap says toast.autodj_no_mood. Beside 'Smart filters' when it fits whole there, else on the row's second line. The mobile app's words (autoDjNoMoodData).",
     "room": {
       "font": "Small",
       "px": 288,
@@ -4454,7 +4433,7 @@
   },
   "empty.no_track_fits": "No track on this card fits these filters",
   "@empty.no_track_fits": {
-    "context": "The empty states' line under the title (Now Playing, Queue), in empty.pick_in_library's place, when Auto DJ's mood filter (Output > Auto DJ, Smart filters) fits no track on the card: Auto DJ's button goes (there is nothing it could play), and Shuffle all doesn't take its place: Open Library alone.",
+    "context": "The empty states' line under the title (Now Playing, Queue), in empty.pick_in_library's place, when Auto DJ's mood filter (the Auto DJ page, Smart filters) fits no track on the card: Auto DJ's button goes (there is nothing it could play), and Shuffle all doesn't take its place: Open Library alone.",
     "room": {
       "font": "Small",
       "px": 304,
@@ -4959,12 +4938,8 @@
   },
   "output.autodj": "Auto DJ",
   "@output.autodj": {
-    "context": "Output row (chevron): opens the Auto DJ page. Also that page's title, and its first row (a switch at the right).",
+    "context": "The Auto DJ page's title (the playback sheet's Auto DJ row, now_playing.autodj, opens it over Now Playing), and its first row (a switch at the right).",
     "room": [
-      {
-        "font": "Body",
-        "px": 242
-      },
       {
         "font": "Bold",
         "px": 282
@@ -4978,70 +4953,18 @@
   },
   "output.autodj_sub_on": "On · {0}",
   "@output.autodj_sub_on": {
-    "context": "The Auto DJ row's line when on: the Anchor in use. Drawn only when the whole line fits (242 px); else the state alone (now_playing.autodj_on), so the Anchor keeps the mobile app's words. Also the state alone without a usable index. Also the detail of Now Playing's \"...\" sheet's Auto DJ row while Auto DJ is on with a mood filter (docs/MOOD-FILTERS.md 4.4): {0} is then what is set, the mood.* words joined by \" · \" (\"On · Relaxed · Instrumental\").",
+    "context": "The detail of Now Playing's \"...\" sheet's Auto DJ row while Auto DJ is on with a mood filter (docs/MOOD-FILTERS.md 4.4): the state (now_playing.autodj_on's word), then {0}, what is set: the mood.* words joined by \" · \" (\"On · Relaxed · Instrumental\"), in the accent. Cut with \"…\" to the room beside the row's label (213 px in English), so it stays beside it, the state's word first. (Until 0.16.0 also the Output tab's Auto DJ row's line, {0} the Anchor in use.)",
     "room": {
       "font": "Small",
-      "px": 242,
-      "optional": true
+      "px": 288,
+      "const": "sheet::kTwoLineW"
     },
     "placeholders": {
       "0": {
-        "means": "the Anchor in use: autodj.anchor_rolling or autodj.anchor_locked",
-        "type": "message",
-        "worst": "autodj.anchor_rolling",
-        "or": [
-          "autodj.anchor_locked"
-        ]
+        "means": "what is set: the mood.* words joined by \" · \" (cut to fit)",
+        "type": "text",
+        "worst": "Relaxed · Instrumental"
       }
-    },
-    "bytes": 96
-  },
-  "output.autodj_sub_waiting": "Waiting · {0}",
-  "@output.autodj_sub_waiting": {
-    "context": "The Auto DJ row's line when on but waiting (Repeat One, or the sleep timer's End of queue): the Anchor in use. Drawn only when the whole line fits (242 px); else the state alone (now_playing.autodj_waiting), so the Anchor keeps the mobile app's words. Also the state alone without a usable index.",
-    "room": {
-      "font": "Small",
-      "px": 242,
-      "optional": true
-    },
-    "placeholders": {
-      "0": {
-        "means": "the Anchor in use: autodj.anchor_rolling or autodj.anchor_locked",
-        "type": "message",
-        "worst": "autodj.anchor_rolling",
-        "or": [
-          "autodj.anchor_locked"
-        ]
-      }
-    },
-    "bytes": 96
-  },
-  "output.autodj_sub_paused": "Paused · {0}",
-  "@output.autodj_sub_paused": {
-    "context": "The Auto DJ row's line when on but paused (its picks failed to play): the Anchor in use. Drawn only when the whole line fits (242 px); else the state alone (now_playing.autodj_paused), so the Anchor keeps the mobile app's words. Also the state alone without a usable index.",
-    "room": {
-      "font": "Small",
-      "px": 242,
-      "optional": true
-    },
-    "placeholders": {
-      "0": {
-        "means": "the Anchor in use: autodj.anchor_rolling or autodj.anchor_locked",
-        "type": "message",
-        "worst": "autodj.anchor_rolling",
-        "or": [
-          "autodj.anchor_locked"
-        ]
-      }
-    },
-    "bytes": 96
-  },
-  "output.autodj_sub_off": "Off",
-  "@output.autodj_sub_off": {
-    "context": "The Auto DJ row's line when off.",
-    "room": {
-      "font": "Small",
-      "px": 242
     },
     "bytes": 96
   },
@@ -5160,7 +5083,7 @@
   },
   "autodj.smart_sub": "keeps every pick inside these moods",
   "@autodj.smart_sub": {
-    "context": "Smart filters' line under it (Output > Auto DJ, the fourth row) when its value fits beside the title: with a mood filter set, every track Auto DJ adds fits it.",
+    "context": "Smart filters' line under it (the Auto DJ page, the fourth row) when its value fits beside the title: with a mood filter set, every track Auto DJ adds fits it.",
     "room": {
       "font": "Small",
       "px": 288,

@@ -112,10 +112,10 @@ struct Header {
 // it is). "..." opens the playback menu, "Playback": Shuffle (On/Off) and
 // Repeat (Off/All/One), which change in place with the sheet staying up,
 // then Sleep timer (its state; a tap opens the Sleep timer sheet), then
-// Auto DJ (On/Off/Waiting/Paused: autodjview::rowState()), in place as
-// Shuffle; the 4-row sheet rises into the header row. Every sheet ignores
-// a touch that starts within 300 ms of its opening, so a double tap never
-// picks a row.
+// Auto DJ (On/Off/Waiting/Paused: autodjview::rowState(); a tap opens
+// Auto DJ's page over this one, AutoDjPage, its Back coming here); the
+// 4-row sheet rises into the header row. Every sheet ignores a touch that
+// starts within 300 ms of its opening, so a double tap never picks a row.
 //
 // The progress line is a seek bar (docs/SEEK-BAR.md; lib/core/SeekBar): a
 // knob, or on a waveform a playhead, at where it plays. A tap goes to the
@@ -1362,14 +1362,16 @@ private:
 
 // ---- Output (spec §6.6, mockups 19-21, with the review's grafts) ----
 //
-// The Output tab is seven pages, each a list on the hardware scroll under
+// The Output tab is six pages, each a list on the hardware scroll under
 // the tab's header: its root (OutputPage: the cards, then the settings) and
-// what its rows open: Pair, Equalizer, Auto DJ, Language, About, and About's
-// Device info. One object each (Ui::pageFor()); what they share is
-// OutputTabPage and ui/OutputParts.h's pieces.
+// what its rows open: Pair, Equalizer, Language, About, and About's Device
+// info. One object each (Ui::pageFor()); what they share is OutputTabPage
+// and ui/OutputParts.h's pieces. Auto DJ's page is one of these lists too
+// (an OutputTabPage), on the Now Playing tab: its "..." menu opens it.
 
 // A page of the Output tab: its header (a "‹" where there is a way back, a
-// title, its line), the list under it, and a touch on either.
+// title, its line), the list under it, and a touch on either. (Auto DJ's
+// page, on the Now Playing tab, is one too.)
 class OutputTabPage : public Page, public ListView::Source {
 public:
   const char* name() const override { return "Output"; }
@@ -1423,7 +1425,6 @@ private:
 //   line out: the 3.5 mm / RCA module's place (not fitted yet)
 //   + Pair new headphones  >  the Pair screen
 //   Equalizer >  (its page: the preset under it, "Bass boost", "Off")
-//   Auto DJ >  (its page: "On · Follow the vibe", "Off" under it)
 //   Haptics (on / off), Screen off after (15 s ... Never), Brightness
 //   (Low ... Max), Touch when off (Nothing / Wake / Track), Turn off when
 //   idle (10 min ... Never), Touch calibration >, Language > (the one in
@@ -1456,7 +1457,6 @@ private:
     LineOut,
     PairNew,
     EqRow,
-    AutoDjRow,
     Haptics,
     ScreenOff,
     Brightness,
@@ -1522,7 +1522,6 @@ private:
   uint8_t drawnEqPreset_ = 0;    // the preset the Equalizer row shows (that padding's last byte)
   uint32_t drawnScreen_ = 0xFFFFFFFFu;  // the screen, idle and power settings drawn (screenSig())
   uint32_t drawnLibrary_ = 0xFFFFFFFFu;  // the Library row drawn (librarySig())
-  uint32_t drawnAutoDj_ = 0xFFFFFFFFu;   // Auto DJ's row drawn (AutoDjPage::autoDjSig())
   uint32_t nextSpinMs_ = 0;
   uint8_t spin_ = 0;  // the card's spinner's step (8 a turn)
   Ask ask_ = Ask::None;
@@ -1663,14 +1662,18 @@ private:
   bool firstBoot_ = false;  // the page as the first boot's picker
 };
 
-// Output > Auto DJ (the engine design's 5.1, the user's D6; lib/core/AutoDjView):
+// Auto DJ's page (the engine design's 5.1, the user's D6; lib/core/AutoDjView),
+// over Now Playing: the playback menu's Auto DJ row ("...") pushes it on
+// the Now Playing tab, and its Back goes there (until 0.16.0 it was Output
+// > Auto DJ, a row of the Output tab's root). In its tab's accent, as every
+// page: Now Playing's coral (Ui::accent()).
 // Language's list (no icons, from x 16): Auto DJ (a switch; on with
 // nothing queued, a toast: it follows the next track played, nothing
 // starts), Anchor (Follow the vibe / Stay on seed, its value right on the
 // title's line, its hint under it; a tap swaps), Match strictness ("55% or
 // closer", the steps 55-75 by 5: a tap the next), BPM continuity and
 // Smart filters (the mood filter: "Any", or what is set; a tap opens the
-// mood filters' editor, in the Output tab's blue, counting tracks:
+// mood filters' editor, in the page's accent, counting tracks:
 // docs/MOOD-FILTERS.md 4.4), BPM continuity and Harmonic mixing
 // (switches), and a status row that is no control (the index's coverage,
 // or how many tracks fit the filter, or why there is none, or why Auto DJ
@@ -1688,6 +1691,7 @@ private:
 class AutoDjPage : public OutputTabPage, public FilterOwner {
 public:
   explicit AutoDjPage(Ui& ui) : OutputTabPage(ui) {}
+  const char* name() const override { return "Auto DJ"; }
   void enter(NavModel::PageRef& ref) override;
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
   void describe(char* buf, size_t size) const override;
@@ -1708,21 +1712,21 @@ public:
   uint32_t filterTotal() override;
   filtergrid::Scope filterScope() override { return filtergrid::Scope::Tracks; }
   void onFiltersClosed(bool changed) override;
-  // What Auto DJ's rows show (this page's, and its row on the tab's root):
-  // drawn again when it changes.
-  static uint32_t autoDjSig(const autodjview::State& d);
-
   // ListView::Source
   uint32_t rows() override;
   void drawRow(ListView::Row& r) override;
   ListView::Tap onTapAt(uint32_t row, int x, bool rightEdge) override;
   bool pressable(uint32_t row) override;
+  // Its tab's (Ui::accent(): Now Playing's), not the Output tab's blue.
+  uint16_t accent() override;
 
 protected:
   PageKind kind() const override { return PageKind::AutoDj; }
   Header header() const override;
 
 private:
+  // What the page's rows show: drawn again when it changes.
+  static uint32_t autoDjSig(const autodjview::State& d);
   // A row of the page (autodjview::PageRow): its switch rows, its value
   // rows, and a tap on one.
   void drawAutoDjSwitch(ListView::Row& r, const char* title, const char* sub, bool on, bool live);

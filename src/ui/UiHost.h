@@ -164,7 +164,7 @@ struct AppState {
   uint8_t eqPrecutQ = 0;
   // Auto DJ (app/AutoDj::view(); lib/core/AutoDjView): on or off, its
   // settings, whether the card's index is usable (the empty states'
-  // button, "Auto DJ from here", Output > Auto DJ's live rows), what holds
+  // button, "Auto DJ from here", Auto DJ's page's live rows), what holds
   // it, the index's state and coverage, its appends (no badge flash).
   autodjview::State autoDj;
 };
@@ -311,7 +311,7 @@ public:
   virtual void saveSearchKeys(int board) = 0;
 
   // ---- Auto DJ (app/AutoDj; the engine design's 5.1) ----
-  // Its settings (Now Playing's "..." row, Output > Auto DJ): applied,
+  // Its settings (Now Playing's "DJ", Auto DJ's page): applied,
   // saved in NVS and logged. True: changed (false: as it was). Switching
   // on never starts playback: Auto DJ adds a track when the queue's last
   // one starts (a finished queue's pick is cued, paused).
@@ -319,7 +319,7 @@ public:
   virtual bool autoDjSetMode(autodj::Mode m) = 0;
   virtual bool autoDjSetFloor(uint8_t pct) = 0;
   virtual bool autoDjSetMatch(bool tempo, bool key) = 0;
-  // The mood filter (Output > Auto DJ's editor, each tap: MOOD-FILTERS.md
+  // The mood filter (Auto DJ's page's editor, each tap: MOOD-FILTERS.md
   // 4.3): applied and saved, and the tracks inside it counted at once.
   // Returns that count (all the library's tracks with no group set), so the
   // editor's count needn't wait for the next snapshot.

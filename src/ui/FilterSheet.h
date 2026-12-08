@@ -12,7 +12,8 @@
 // one-screen grid the design picked (docs/img/mood-filters/: grid-empty,
 // grid-two, grid-set, grid-press, grid-level, grid-zero, grid-dj), opened
 // from the Albums list's first row (the Library's violet, counting albums)
-// or, from S5, Auto DJ's page (the Output tab's blue, counting tracks):
+// or, from S5, Auto DJ's page (its tab's accent, Now Playing's coral; the
+// Output tab's blue until 0.16.0; counting tracks):
 //
 //   36-65    [Clear]   312 of 1,741 albums                       [✕]
 //   68-103   Happy | Neutral | Sad                  a tray: pick one

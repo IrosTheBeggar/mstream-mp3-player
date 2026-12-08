@@ -375,6 +375,14 @@ public:
   // owner's onSheet(row) acts, the row's highlight goes and its followed
   // detail shows the new state (Now Playing's Shuffle and Repeat).
   void sheetStays(int row);
+  // A tap on row `row` of the sheet just opened leaves the page: its
+  // owner's onSheet(row) shows another (push(), showLibrary()), whose first
+  // frame covers the sheet, so the page under isn't drawn again first.
+  // Drawn whole and covered at once, it flashed between the sheet and the
+  // next page (Now Playing's "..." > Auto DJ: the tap's event 90 ms with
+  // that draw, 47 without; its Go to rows 92 and 49, MEASURED). An owner
+  // that stays after all (a refusal's toast) has the page drawn then.
+  void sheetLeaves(int row);
   // An output's volume, as a sheet: -1 the active one (Now Playing's
   // volume button's, until the volume design's E1), 0 the speaker's, 1 the
   // headphones' (the Output cards).
@@ -577,6 +585,11 @@ private:
   void followSheet(int pressed = -1);
   SheetFollow sheetFollow_[Sheet::kMaxRows] = {};
   uint8_t sheetStays_ = 0;      // a bit per row
+  uint8_t sheetLeaves_ = 0;     // a bit per row (sheetLeaves())
+  // A leaving row tapped, its owner answering: the page under the sheet
+  // isn't drawn again yet. showTop() draws the next page instead; a page
+  // that stayed is drawn once its owner has answered (route()).
+  bool underOwed_ = false;
   uint32_t sheetOpenedMs_ = 0;  // (the settle: Sheet::kSettleMs; the sleep sheet's, the editor's, the jump grid's)
   // The shuffle mode the last pass saw, and a qu since: when the queue's
   // undo goes (a toggle drops it, qu uses it), an Undo toast up goes too.
@@ -678,7 +691,8 @@ private:
   // hub: statsview::shelfArg(); its push's ms).
   void statsPrint();
   void statsCommand(const char* a);
-  // The console's uiO<p|e|j|l|a|d>: a page of the Output tab pushed over its root.
+  // The console's uiO<p|e|l|a|d>: a page of the Output tab pushed over its
+  // root. (uiJ, Auto DJ's page over Now Playing, is command()'s own.)
   void outputCommand(char which);
   // ---- the Library's search ----
   // Its block given back when no Search page (nor a results page) is left

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 IrosTheBeggar
 
-// Output > Auto DJ (the engine design's 5.1; the page's shape is in
-// Pages.h, its rows lib/core's AutoDjView): the switch, the settings, the
-// status, and the mood filters' editor over it.
+// Auto DJ's page (the engine design's 5.1; the page's shape is in Pages.h,
+// its rows lib/core's AutoDjView), over Now Playing: its "..." menu's Auto
+// DJ row opens it. The switch, the settings, the status, and the mood
+// filters' editor over it.
 #include <cstdio>
 #include <cstring>
 
@@ -41,6 +42,8 @@ void AutoDjPage::enter(NavModel::PageRef& ref) {
   show(ref);
 }
 
+uint16_t AutoDjPage::accent() { return ui_.accent(); }
+
 Header AutoDjPage::header() const {
   Header h;
   h.subWhole = true;  // (a phrase: whole beside the title, or not at all)
@@ -75,7 +78,7 @@ void AutoDjPage::describe(char* buf, size_t size) const {
     snprintf(moods, sizeof(moods), "mood filter 0x%03X, %lu of %lu tracks fit", static_cast<unsigned>(d.moods),
              static_cast<unsigned long>(d.fit), static_cast<unsigned long>(d.fitOf));
   }
-  snprintf(buf, size, "Output (AutoDj): Auto DJ %s, %s, %u %% (shown %u %%), BPM %s, key %s, %s; the index %s%s",
+  snprintf(buf, size, "Auto DJ's page: Auto DJ %s, %s, %u %% (shown %u %%), BPM %s, key %s, %s; the index %s%s",
            tr(autodjview::rowText(autodjview::rowState(d))),
            d.mode == autodj::Mode::Locked ? "Stay on seed" : "Follow the vibe", static_cast<unsigned>(d.floorPct),
            static_cast<unsigned>(d.floorShown), d.matchTempo ? "on" : "off", d.matchKey ? "on" : "off", moods,
@@ -146,23 +149,23 @@ void AutoDjPage::drawRow(ListView::Row& r) {
 }
 
 // A switch row: the title over its line up to the switch (Haptics'), the
-// switch at the right; dim without the index it needs.
+// switch at the right (on: the accent); dim without the index it needs.
 void AutoDjPage::drawAutoDjSwitch(ListView::Row& r, const char* title, const char* sub, bool on, bool live) {
   const int x = r.x + uitext::kAutoDjX;
   ListView::lines(r, x, x + uitext::kAutoDjSwitchW, title, strlen(title), sub, strlen(sub), live ? col::TXT : col::FAINT);
   const int sx = r.right - 58;
-  const uint16_t track = !live ? col::DIV : on ? accent::Output : col::BTN;
+  const uint16_t track = !live ? col::DIV : on ? ui_.accent() : col::BTN;
   r.c.fillRoundRect(sx, 11, 44, 20, 10, track);
   r.c.fillCircle(on ? sx + 34 : sx + 10, 21, 8, !live ? col::FAINT : on ? col::DARK : col::DIM);
 }
 
-// A value row: the title and its value (the section's blue) on the first
-// line when the value fits whole beside it (uitext::autoDjValueBeside()),
+// A value row: the title and its value (the accent) on the first line
+// when the value fits whole beside it (uitext::autoDjValueBeside()),
 // the hint under them; else the value on the second line, in the hint's
 // place (the value is the setting). Dim without the index the same, the
 // hint being why ("needs an Auto DJ index"): a value under its title
-// takes that line too (uitext::autoDjSecondLine(); UiText.h's Output >
-// Auto DJ note says why). The hint in `hintInk`.
+// takes that line too (uitext::autoDjSecondLine(); UiText.h's note on
+// Auto DJ's page says why). The hint in `hintInk`.
 void AutoDjPage::drawAutoDjValue(ListView::Row& r, const char* title, const char* value, const char* hint,
                                  bool live, uint16_t hintInk) {
   using namespace uitext;
@@ -171,7 +174,7 @@ void AutoDjPage::drawAutoDjValue(ListView::Row& r, const char* title, const char
   const int tw = f.width(Font::Body, title);
   const int vw = f.width(Font::Small, value);
   const uint16_t ink = live ? col::TXT : col::FAINT;
-  const uint16_t valueInk = live ? accent::Output : col::FAINT;
+  const uint16_t valueInk = live ? ui_.accent() : col::FAINT;
   const bool beside = autoDjValueBeside(tw, vw);
   f.draw(r.c, Font::Body, title, x, 13, beside ? kAutoDjLineW - vw - kAutoDjValueGap : kAutoDjLineW, ink, r.bg);
   if (beside) f.draw(r.c, Font::Small, value, x + kAutoDjLineW, 13, vw, valueInk, r.bg, Fonts::Align::Right);
@@ -179,7 +182,7 @@ void AutoDjPage::drawAutoDjValue(ListView::Row& r, const char* title, const char
          r.bg);
 }
 
-// A tap on a row of Output > Auto DJ: saved and applied at once (app/AutoDj,
+// A tap on a row of Auto DJ's page: saved and applied at once (app/AutoDj,
 // NVS); the rows follow from the next snapshot. A dim row: why, as a note.
 // Smart filters: the editor, or its own note (editMoods()), before the
 // index's: it needs mood data, not the index (MOOD-FILTERS.md 4.4).
@@ -200,7 +203,7 @@ void AutoDjPage::onAutoDjTap(uint32_t row) {
   UiHost& h = ui_.host();
   switch (r) {
     case dv::OnRow:
-      Serial.printf("[ui] output: Auto DJ %s\n", d.on ? "off" : "on");
+      Serial.printf("[ui] auto dj page: Auto DJ %s\n", d.on ? "off" : "on");
       // On with nothing queued: nothing starts (B stays inert); it follows
       // the next track the listener plays. (No usable index: its toast,
       // random picks, comes from app/AutoDj.)
@@ -209,21 +212,22 @@ void AutoDjPage::onAutoDjTap(uint32_t row) {
       }
       break;
     case dv::AnchorRow:
-      Serial.printf("[ui] output: Auto DJ's Anchor: %s\n", d.mode == autodj::Mode::Locked ? "Follow the vibe" : "Stay on seed");
+      Serial.printf("[ui] auto dj page: Auto DJ's Anchor: %s\n",
+                    d.mode == autodj::Mode::Locked ? "Follow the vibe" : "Stay on seed");
       h.autoDjSetMode(d.mode == autodj::Mode::Locked ? autodj::Mode::Rolling : autodj::Mode::Locked);
       break;
     case dv::StrictRow: {
       const uint8_t next = dv::tapFloor(d);  // (the step after the value shown)
-      Serial.printf("[ui] output: Auto DJ's Match strictness %u %%\n", static_cast<unsigned>(next));
+      Serial.printf("[ui] auto dj page: Auto DJ's Match strictness %u %%\n", static_cast<unsigned>(next));
       h.autoDjSetFloor(next);
       break;
     }
     case dv::BpmRow:
-      Serial.printf("[ui] output: BPM continuity %s\n", d.matchTempo ? "off" : "on");
+      Serial.printf("[ui] auto dj page: BPM continuity %s\n", d.matchTempo ? "off" : "on");
       h.autoDjSetMatch(!d.matchTempo, d.matchKey);
       break;
     case dv::KeyRow:
-      Serial.printf("[ui] output: Harmonic mixing %s\n", d.matchKey ? "off" : "on");
+      Serial.printf("[ui] auto dj page: Harmonic mixing %s\n", d.matchKey ? "off" : "on");
       h.autoDjSetMatch(d.matchTempo, !d.matchKey);
       break;
     default: break;
@@ -243,7 +247,7 @@ bool AutoDjPage::editMoods() {
     return false;
   }
   if (!autodjview::rowLive(autodjview::FilterRow, d)) {
-    Serial.println("[ui] output: Smart filters: no mood data on this card");
+    Serial.println("[ui] auto dj page: Smart filters: no mood data on this card");
     ui_.warn(tr(S::toast_autodj_no_mood));
     return false;
   }

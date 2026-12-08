@@ -394,9 +394,6 @@ enum class S : uint16_t {
   output_about_sub,  // battery, storage, library, version
   output_autodj,  // Auto DJ
   output_autodj_sub_on,  // On · {0}
-  output_autodj_sub_waiting,  // Waiting · {0}
-  output_autodj_sub_paused,  // Paused · {0}
-  output_autodj_sub_off,  // Off
   output_eq,  // Equalizer
   autodj_subtitle,  // keeps the queue going
   autodj_on_sub,  // adds a track as the last one starts
@@ -794,7 +791,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 785;
+inline constexpr unsigned kStrings = 782;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO
