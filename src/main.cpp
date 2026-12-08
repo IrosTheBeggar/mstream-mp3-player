@@ -1098,6 +1098,11 @@ struct MainUiHost : ui::UiHost {
   void saveSearchKeys(int board) override {
     nvslater::putU8(nvslayout::kUiNamespace, nvslayout::kSearchKeysKey, static_cast<uint8_t>(board));
   }
+  // The Library's view (a view tile picked: LibraryPage::pickView()):
+  // written once the taps rest; read back at the next boot (Ui::begin()).
+  void saveLibraryView(int view) override {
+    nvslater::putU8(nvslayout::kUiNamespace, nvslayout::kLibraryViewKey, static_cast<uint8_t>(view));
+  }
   bool touchLandedUnattended() const override { return screen.landedUnattended(); }
   void idleKeepOn() override {
     idleInput = true;

@@ -174,6 +174,7 @@ enum class S : uint16_t {
   library_segment_artists,  // Artists
   library_segment_albums,  // Albums
   library_segment_folders,  // Folders
+  library_view_stats,  // Stats
   library_action_play,  // Play
   library_action_play_next,  // Play next
   library_action_queue,  // + Queue
@@ -791,7 +792,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 782;
+inline constexpr unsigned kStrings = 783;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

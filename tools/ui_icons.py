@@ -666,6 +666,64 @@ BACKSPACE = [
 ]
 
 
+# The Library's views (the root header's view pill, the view tiles: the
+# playlists design's B, picked 2026-12-07): an artist, a head and
+# shoulders (16 x 18); an album, a sleeve with a record's ring (18 x 18).
+# Folders keep the folder, Stats the chart.
+ARTIST = [
+    "......####......",
+    ".....######.....",
+    "....########....",
+    "....########....",
+    "....########....",
+    "....########....",
+    ".....######.....",
+    "......####......",
+    "................",
+    "....########....",
+    "..############..",
+    ".##############.",
+    ".##############.",
+    "################",
+    "################",
+    "################",
+    "################",
+    "................",
+]
+
+ALBUM = [
+    "##################",
+    "##################",
+    "##..............##",
+    "##..............##",
+    "##.....####.....##",
+    "##....######....##",
+    "##...###..###...##",
+    "##..###....###..##",
+    "##..##..##..##..##",
+    "##..##..##..##..##",
+    "##..###....###..##",
+    "##...###..###...##",
+    "##....######....##",
+    "##.....####.....##",
+    "##..............##",
+    "##..............##",
+    "##################",
+    "##################",
+]
+
+
+# The view pill's caret (10 x 6): down at rest, up while the view tiles
+# are open.
+CARET_DOWN = [
+    "##......##",
+    "###....###",
+    ".###..###.",
+    "..######..",
+    "...####...",
+    "....##....",
+]
+
 ICONS = [
     ("Library", library),
     ("Queue", queue),
@@ -712,6 +770,10 @@ ICONS = [
     ("Search", lambda: from_art(SEARCH)),
     ("Space", lambda: from_art(SPACE)),
     ("Backspace", lambda: from_art(BACKSPACE)),
+    ("Artist", lambda: from_art(ARTIST)),
+    ("Album", lambda: from_art(ALBUM)),
+    ("CaretDown", lambda: from_art(CARET_DOWN)),
+    ("CaretUp", lambda: from_art(CARET_DOWN[::-1])),
 ]
 
 

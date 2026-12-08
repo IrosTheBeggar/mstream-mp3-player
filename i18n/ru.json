@@ -200,6 +200,7 @@
   },
   "library.segment_albums": "Альбомы",
   "library.segment_folders": "Папки",
+  "library.view_stats": "Статистика",
   "library.action_play": "Играть",
   "library.action_play_next": "Следом",
   "library.action_queue": "В конец",
@@ -342,7 +343,7 @@
   "mood.no_data": "Нет данных о настроении",
   "stats.title": "Статистика",
   "@stats.title": {
-    "note": "Статистика, the terminal player's name for its stats pages (sta.title), departing from the ARB: the mobile app's Статистика прослушиваний (listeningTitle) is 234 px in the entry row's Body 204."
+    "note": "Статистика, the terminal player's name for its stats pages (sta.title), departing from the ARB: the mobile app's Статистика прослушиваний (listeningTitle) was 234 px in the Artists root's entry row's Body 204 (that row is gone since 2026-12-08; the hub's header, Bold 282, is the room now)."
   },
   "stats.entry_empty": "Копится, пока вы слушаете",
   "@stats.entry_empty": {

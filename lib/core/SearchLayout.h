@@ -12,9 +12,10 @@
 // smart keys and QWERTY, each in its own section below) and the key ids
 // every board shares; the keys page's header (the back zone, the field,
 // the count pill); and the Library root's header that leads there (the
-// search button, the three segments, their hits, the Albums segment's
-// mood-filter dot). ui/SearchPage and ui/LibraryPage draw them; the jump
-// grid (ui/Overlays) shares the letter grid's look and its numbers.
+// search button, the view pill, their hits, the mood-filter dot; the tiles
+// the pill opens are lib/core/ViewTiles'). ui/SearchPage and ui/LibraryPage
+// draw them; the jump grid (ui/Overlays) shares the letter grid's look and
+// its numbers.
 //
 // The keys: the jump grid's geometry (JumpGrid's 44 x 41 cells from (6,
 // 74)): key c (0-27) is 40 x 37, radius 8, at x 8 + 44 (c % 7), y 76 + 41
@@ -45,21 +46,16 @@
 // tall, radius 13), hit from x 240 to the edge (uitext::kHeaderPillZoneX).
 //
 // The Library root's header: the plate fillRoundRect(6, 4, 308, 28, 10)
-// holds the search button (26 px, an icon) and Artists | Albums | Folders
-// (100, 99 and 73 px), 2 px apart, from x 8 to 311. The widths are the
-// measured rule (test_ui_library): every language's label fits its
-// segment less uitext::kSegmentPad in Bold, else Small (Japanese's
-// アーティスト needs 96 in Small: Artists stays 100), English's in Bold, and
-// the dot (filtergrid::kDotY, kDotD) kept 1 px inside the Albums segment's
-// right end clears its label in every language: Russian's "Альбомы" (83 px
-// in Bold) needs 99 px there, and any narrower width puts a label on it
-// (Spanish's "Álbumes", 77, under 93; English's "Albums", 66, under 81,
-// where the others fall to Small), so Albums and Folders can't be equal.
-// A tap's zone: the button from x 0 to its gap's middle, each segment to
-// the next gap's middle (`skewed`, no touch correction saved: moved right
-// by skew(), as the keys' splits), a reading clamped at the right edge
-// Folders. Portable, host-tested (test_ui_library; the other boards and
-// the ids, test_search_keys).
+// holds the search button (26 px, an icon) and the view pill, 2 px apart,
+// from x 8 to 311 (until 2026-12, Artists | Albums | Folders segments of
+// 100, 99 and 73 px there: the playlists design's B, picked 2026-12-07,
+// put one pill in their place, as a fourth segment couldn't fit). The pill
+// shows the view (its icon, its label, the list's row count) and a caret;
+// a tap opens the view tiles (lib/core/ViewTiles). The rule (test_ui_
+// library): every language's view label fits kViewLabelRoom in Bold
+// (Japanese's アーティスト is 102 px), and with the dot and the count at
+// their widest the caret stays clear. Portable, host-tested
+// (test_ui_library; the other boards and the ids, test_search_keys).
 namespace searchlayout {
 
 // ---- the keys ----
@@ -563,36 +559,46 @@ constexpr int headerHit(int x, bool rightEdge, bool pill) {
 inline constexpr int kPlateX = 6, kPlateY = 4, kPlateW = 308, kPlateH = 28, kPlateR = 10;
 inline constexpr int kButtonX = 8, kButtonW = 26;
 inline constexpr int kRootGap = 2;
-inline constexpr int kSegmentWs[3] = {100, 99, 73};  // Artists, Albums, Folders
-inline constexpr int kSegmentY = 6, kSegmentH = 24, kSegmentR = 8;  // an active or pressed one's plate
-inline constexpr int kLabelY = 18;                                  // the labels' and the icon's centre
-
-constexpr int segmentW(int k) { return kSegmentWs[k]; }
-constexpr int segmentX(int k) {
-  return k <= 0 ? kButtonX + kButtonW + kRootGap : segmentX(k - 1) + segmentW(k - 1) + kRootGap;
-}
-// Its label's centre (Fonts' Centre: x + w / 2) and room (Bold, else Small).
-constexpr int segmentCentre(int k) { return segmentX(k) + segmentW(k) / 2; }
-constexpr int segmentRoom(int k) { return segmentW(k) - uitext::kSegmentPad; }
+inline constexpr int kSegmentY = 6, kSegmentH = 24, kSegmentR = 8;  // the button's or the pill's plate
+inline constexpr int kLabelY = 18;                                  // the texts' and the icons' centre
 inline constexpr int kButtonCentre = kButtonX + kButtonW / 2;
-// Where zone k ends (one past it): 0 the button, 1-3 a segment.
-constexpr int zoneEnd(int k) { return k <= 0 ? kButtonX + kButtonW : segmentX(k - 1) + segmentW(k - 1); }
-// Zone k + 1 (k 0-2) starts here: the gap after zone k, its middle
-// (`skewed`, no touch correction saved: moved right by skew()).
-constexpr int rootSplit(int k, bool skewed) {
-  return zoneEnd(k) + 1 + (skewed ? filtergrid::skew(zoneEnd(k) + 1) : 0);
+
+// The view pill (the playlists design's B: one pill in place of the
+// segments): from the button's gap to 2 px inside the plate, x 36-311. The
+// view's icon centred at 52 (22 px at most: Folders' kFolder), its label from 68 (Bold, else
+// Small, in kViewLabelRoom), the mood dot 4 px after the label (the Albums
+// list with a filter on, its first row scrolled away), the row count 8 px
+// after the label or the dot (Small, DIM, drawn whole or not at all, ending
+// before the caret's 8 px gap), the caret centred at 296.
+inline constexpr int kViewX = kButtonX + kButtonW + kRootGap;  // 36
+inline constexpr int kViewW = kPlateX + kPlateW - 2 - kViewX;  // 276
+inline constexpr int kViewIconX = kViewX + 16;                  // 52
+inline constexpr int kViewLabelX = kViewX + 32;                 // 68
+inline constexpr int kViewLabelRoom = 140;
+inline constexpr int kViewCaretX = kViewX + kViewW - 16;  // 296 (the caret is 10 px wide)
+inline constexpr int kViewDotGap = 4, kViewCountGap = 8;
+inline constexpr int kViewTextEnd = kViewCaretX - 5 - 8;  // 283
+// The mood dot's x after a label `labelW` px wide; the count's x and room.
+constexpr int viewDotX(int labelW) { return kViewLabelX + labelW + kViewDotGap; }
+constexpr int viewCountX(int labelW, bool dot) {
+  return kViewLabelX + labelW + (dot ? kViewDotGap + filtergrid::kDotD : 0) + kViewCountGap;
 }
-// What a tap in the root's header is: 0 the search button, 1 + its segment
-// (Artists 1, Albums 2, Folders 3). Every reading is one of them.
+constexpr int viewCountRoom(int labelW, bool dot) { return kViewTextEnd - viewCountX(labelW, dot); }
+
+// A tap's zone: the button from x 0 to its gap's middle (`skewed`, no touch
+// correction saved: moved right by skew(), as the keys' splits), the pill
+// from there to the right edge (a clamped reading is it).
+enum RootHit : int { kRootSearch = 0, kRootView = 1 };
+constexpr int rootSplit(bool skewed) {
+  return kButtonX + kButtonW + 1 + (skewed ? filtergrid::skew(kButtonX + kButtonW + 1) : 0);
+}
 constexpr int rootHit(int x, bool rightEdge, bool skewed) {
-  return rightEdge || x >= rootSplit(2, skewed) ? 3 : x >= rootSplit(1, skewed) ? 2 : x >= rootSplit(0, skewed) ? 1 : 0;
+  return rightEdge || x >= rootSplit(skewed) ? kRootView : kRootSearch;
 }
-// The dot on Albums (MOOD-FILTERS.md 7.2): filtergrid::kDotD px, 1 px
-// inside its right end, at filtergrid::kDotY.
-inline constexpr int kDotX = segmentX(1) + segmentW(1) - filtergrid::kDotD - 1;
 
 static_assert(kButtonW >= 26, "the search button is 26 px at least");
-static_assert(segmentX(2) + segmentW(2) == kPlateX + kPlateW - 2, "Folders ends 2 px inside the plate, as before");
-static_assert(segmentW(0) >= 100, "Artists keeps 100 px: Japanese's アーティスト is 96 in Small");
+static_assert(kViewX + kViewW == kPlateX + kPlateW - 2, "the pill ends 2 px inside the plate, as Folders did");
+static_assert(kViewLabelX + kViewLabelRoom < kViewTextEnd, "a label at its widest leaves the caret clear");
+static_assert(kViewIconX + 11 < kViewLabelX, "Folders' 22 px icon clears the label");
 
 }  // namespace searchlayout

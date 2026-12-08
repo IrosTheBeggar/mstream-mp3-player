@@ -55,8 +55,11 @@ enum class PageKind : uint8_t {
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).
 constexpr uint32_t kFirstBootPicker = 1;
-// The Library root's segments (its PageRef::id).
+// The Library root's views (its PageRef::id; NVS "ui"/"lib_view" keeps the
+// one a view tile picked: nvslayout::libraryViewFrom()). Still called
+// segments, after the three the root's header had until the view pill.
 enum class LibrarySegment : uint8_t { Artists = 0, Albums = 1, Folders = 2 };
+inline constexpr uint32_t kLibrarySegments = 3;
 const char* pageKindName(uint8_t kind);
 
 // PageRef::scrollPx for a page opened from Now Playing: open at the playing

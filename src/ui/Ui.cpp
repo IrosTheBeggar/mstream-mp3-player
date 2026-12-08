@@ -73,10 +73,14 @@ using uistr::S;
 // setting and that quarter dB again, 7 B and 1 of padding; less 4 B of
 // the Ui's alignment that the two took up. The Equalizer row's preset as
 // drawn is OutputPage's last padding byte before drawnScreen_: no growth
-// there). A byte that isn't accounted for fails here: it goes to the owner
-// with the figure, not into the carve.
+// there). The Library's view tiles (the playlists design's B, 2026-12-08)
+// are 3 B, in the Ui's padding after volumeSheetBt_; the Artists root's
+// stats row they replaced gave LibraryPage nothing back (its state was in
+// LibraryPage's padding): no growth. A byte that isn't accounted for fails
+// here: it goes to the owner with the figure, not into the carve.
 static_assert(sizeof(Ui) == 9640, "ui::Ui is 9,640 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
+static_assert(kLibrarySegments == nvslayout::kLibraryViews, "NVS \"ui\"/\"lib_view\" keeps every Library view");
 // lib/core's statsview names the stats pages' kinds (its pure rules over a
 // nav stack: onStatsPages()) as these.
 static_assert(static_cast<uint8_t>(PageKind::StatsHub) == statsview::kKindHub &&
@@ -195,17 +199,27 @@ bool Ui::begin() {
   // The waveform index the boot's root names (setup(): after the library).
   waves_.begin();
   nav_.setRoot(NavModel::Tab::NowPlaying, ref(PageKind::NowPlaying));
-  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, static_cast<uint32_t>(LibrarySegment::Artists)));
   nav_.setRoot(NavModel::Tab::Queue, ref(PageKind::Queue));
   nav_.setRoot(NavModel::Tab::Dance, ref(PageKind::Dance));
   nav_.setRoot(NavModel::Tab::Output, ref(PageKind::Output));
   // The first-boot tips seen (NVS "ui"/"coach"), and a fresh unit's
-  // language picker (no language saved either: nvslayout).
+  // language picker (no language saved either: nvslayout). The Library's
+  // view a tile picked ("ui"/"lib_view", schema 8): none saved, or a later
+  // firmware's, is Artists, every boot's view before it.
   Preferences prefs;
+  bool haveView = false;
+  uint8_t storedView = 0;
   if (prefs.begin(nvslayout::kUiNamespace, true)) {
     coachSeen_ = prefs.getBool(nvslayout::kCoachKey, false);
+    haveView = prefs.isKey(nvslayout::kLibraryViewKey);
+    if (haveView) storedView = prefs.getUChar(nvslayout::kLibraryViewKey, 0);
     prefs.end();
   }
+  const uint8_t view = nvslayout::libraryViewFrom(haveView, storedView);
+  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, view));
+  static const char* const kViewNames[kLibrarySegments] = {"Artists", "Albums", "Folders"};
+  Serial.printf("[ui] library view: %s%s\n", kViewNames[view],
+                !haveView ? " (none saved)" : view != storedView ? " (the saved one is a later firmware's)" : "");
   pickerDue_ = nvslayout::langPickerDue(uilang::chosen(), coachSeen_);
   return true;
 }
@@ -837,7 +851,7 @@ void Ui::resetLibraryTab() {
 
 void Ui::setLibraryRoot() {
   const uint32_t seg = nav_.at(NavModel::Tab::Library, 0).id;
-  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, seg <= 2 ? seg : 0));
+  nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, seg < kLibrarySegments ? seg : 0));
 }
 
 void Ui::libraryChanged() {
@@ -1058,7 +1072,7 @@ void Ui::applyCover() {
   }
   // The dancer is drawn by DanceMode, outside the pages: keep it off the overlays.
   const int top = toast_.bottom();
-  const int bottom = jumpGrid_.up() || coach_.up() || filters_.up() ? top
+  const int bottom = jumpGrid_.up() || coach_.up() || filters_.up() || tiles_.up() ? top
                      : sheet_.up()       ? sheet_.top()
                      : sleepSheet_.up()  ? SleepSheet::kY
                      : volumeSheet_.up() ? VolumeSheet::kY
@@ -1092,6 +1106,10 @@ bool Ui::closeModal(bool notify) {
   if (jumpGrid_.up()) {
     jumpGrid_.close();
     jumpRail_ = nullptr;
+    closed = true;
+  }
+  if (tiles_.up()) {
+    tiles_.close();  // (the pill's caret: drawn down with the page, repaintUnder() or the next page)
     closed = true;
   }
   if (filters_.up()) {
@@ -1354,6 +1372,55 @@ void Ui::openFilters(FilterOwner* owner) {
   applyCover();
   Serial.printf("[ui] filters: the editor (%s, filter 0x%03X)\n", tracks ? "Auto DJ's tracks" : "the albums",
                 static_cast<unsigned>(filters_.word()));
+}
+
+void Ui::openTiles() {
+  if (!started_ || suspended_ || page_ != &libraryPage_) return;
+  endPageTouch();
+  closeModal(true);
+  sheetOpenedMs_ = millis();  // (the settle, as a sheet's: a double tap on the pill)
+  LibraryTiles::Face faces[viewtiles::kSlots];
+  libraryPage_.tileFaces(faces);
+  tiles_.open(viewtiles::slotOf(static_cast<int>(libraryPage_.segmentShown())), faces);
+  applyCover();
+  libraryPage_.repaintHeader();  // (the pill open: BTN_HI, its caret up)
+  Serial.printf("[ui] library: the view tiles (on %s; Stats %s)\n",
+                libraryPage_.segmentShown() == LibrarySegment::Artists  ? "Artists"
+                : libraryPage_.segmentShown() == LibrarySegment::Albums ? "Albums"
+                                                                        : "Folders",
+                faces[viewtiles::kStats].live ? "opens the hub" : "FAINT: no hub now");
+}
+
+void Ui::onTile(int slot) {
+  if (slot == viewtiles::kStats) {
+    LibraryTiles::Face faces[viewtiles::kSlots];
+    libraryPage_.tileFaces(faces);
+    if (!faces[slot].live) {
+      input_.missBuzz();  // (the tiles stay: a FAINT tile does nothing, as a dead key)
+      Serial.println("[ui] library: the Stats tile is FAINT: no hub now (the stats off, the fence, uil's library)");
+      return;
+    }
+    // A page that leaves: drawn over the tiles' pixels, nothing under them
+    // first (a sheet row that leaves does the same).
+    tiles_.close();
+    applyCover();
+    if (!libraryPage_.openStats()) repaintUnder();
+    return;
+  }
+  const int seg = viewtiles::segmentOf(slot);
+  if (seg < 0) return;  // (no tile there: openTiles() draws none)
+  tiles_.close();
+  applyCover();
+  statusHash_ = 0;  // the status line again, if it shows (the tiles covered it)
+  if (static_cast<uint32_t>(seg) == static_cast<uint32_t>(libraryPage_.segmentShown())) {
+    // The view shown: the page under the tiles, then its top.
+    repaintUnder();
+    libraryPage_.pickView(static_cast<LibrarySegment>(seg));
+    return;
+  }
+  // Another view: switchSegment() draws the header and attaches the list,
+  // whose band draws whole at the next frame (no flash of the old view).
+  libraryPage_.pickView(static_cast<LibrarySegment>(seg));
 }
 
 void Ui::refreshSleepSheet() {
@@ -2401,7 +2468,7 @@ void Ui::route(const InputEvent& e) {
       Serial.println("[ui] format: a touch right after the second question opened, ignored");
     } else if (dialog_.up()) {
       touch_ = TouchOn::Dialog;
-    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up()) &&
+    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up()) &&
                static_cast<int32_t>(e.ms - sheetOpenedMs_) < static_cast<int32_t>(Sheet::kSettleMs)) {
       // The settle: a touch that starts this soon after a sheet opened is
       // the finger that opened it coming back (a double tap on "..." or on
@@ -2411,8 +2478,9 @@ void Ui::route(const InputEvent& e) {
       // letters' button: M or T; on a big letter: its second level; on
       // '<': the search's key).
       touch_ = TouchOn::None;
-      Serial.println(jumpGrid_.up() ? "[ui] jump grid: a touch right after it opened, ignored"
-                                    : "[ui] sheet: a touch right after it opened, ignored");
+      Serial.println(jumpGrid_.up()  ? "[ui] jump grid: a touch right after it opened, ignored"
+                     : tiles_.up() ? "[ui] view tiles: a touch right after they opened, ignored"
+                                   : "[ui] sheet: a touch right after it opened, ignored");
     } else if (sheet_.up()) {
       touch_ = TouchOn::Sheet;
     } else if (sleepSheet_.up()) {
@@ -2422,6 +2490,10 @@ void Ui::route(const InputEvent& e) {
       // nowhere, so an unseen Clear (or count, or row 1's top) can't be hit
       // (MOOD-FILTERS.md 4.3). The sleep timer's buttons stay first, above.
       touch_ = toast_.up() && e.y < kListY ? TouchOn::None : TouchOn::Filters;
+    } else if (tiles_.up()) {
+      // Every touch under the bar: a tile, or the header (the pill again:
+      // close).
+      touch_ = TouchOn::Tiles;
     } else if (volumeSheet_.up()) {
       touch_ = TouchOn::Volume;
       input_.noHold();  // resting on the slider is no long press
@@ -2562,6 +2634,20 @@ void Ui::route(const InputEvent& e) {
       } else if (c >= 0) {
         tick();
         onJumpCell(c);
+      }
+      break;
+    }
+    case TouchOn::Tiles: {
+      LibraryTiles::Face faces[viewtiles::kSlots];
+      libraryPage_.tileFaces(faces);
+      const int s = tiles_.onEvent(e, faces, !input_.calibrated());
+      if (s == -2) {
+        tick();
+        closeModal(false);
+        repaintUnder();
+      } else if (s >= 0) {
+        if (faces[s].live) tick();
+        onTile(s);
       }
       break;
     }
@@ -2789,7 +2875,7 @@ void Ui::redrawAll() {
     // is over it; and the Library's status line, which updateStatus() leaves
     // alone under a modal (drawn again there once it may: statusHash_ 0).
     // The filters' editor covers the content: nothing of it shows.
-    if (gramStale_ && list_.attached() && !filters_.up()) {
+    if (gramStale_ && list_.attached() && !filters_.up() && !tiles_.up()) {
       if (list_.update(nowMs_, true, false)) clock_.drawn(nowMs_);
       if (statusBand_) {
         char text[64] = "";
@@ -2802,6 +2888,11 @@ void Ui::redrawAll() {
   if (sheet_.up()) sheet_.draw();
   if (sleepSheet_.up()) sleepSheet_.draw();
   if (filters_.up()) filters_.draw();
+  if (tiles_.up()) {
+    LibraryTiles::Face faces[viewtiles::kSlots];
+    libraryPage_.tileFaces(faces);
+    tiles_.draw(faces);
+  }
   if (volumeSheet_.up()) volumeSheet_.draw();
   if (dialog_.up()) dialog_.draw();
   if (toast_.up()) toast_.draw();
@@ -3119,7 +3210,7 @@ void Ui::statsEdge(const char* why) {
 }
 
 bool Ui::statsCloseReaders() {
-  // (The page statsLeave() found shown: a stats page, or the Artists root.)
+  // (The page statsLeave() found shown: a stats page.)
   LibraryTabPage* const p = page_ == &statsPage_ ? static_cast<LibraryTabPage*>(&statsPage_) : &libraryPage_;
   bool closed = false;
   if (sheet_.up() && sheetOwner_ == p) {
@@ -3136,11 +3227,8 @@ bool Ui::statsCloseReaders() {
   return closed;
 }
 
-bool Ui::statsLeave(bool entryToo) {
-  // A stats page, or (`entryToo`) the Artists root, whose first row reads the
-  // lifetime.
-  const bool shown = started_ && !suspended_ &&
-                     (page_ == &statsPage_ || (entryToo && page_ == &libraryPage_ && libraryPage_.statsReads()));
+bool Ui::statsLeave() {
+  const bool shown = started_ && !suspended_ && page_ == &statsPage_;
   if (!shown) return false;
   if (statsCloseReaders()) statusHash_ = 0;  // (the status line under the sheet: drawn again)
   page_->leave();  // (its place into its ref while its rows are there)
@@ -3158,7 +3246,7 @@ void Ui::statsEnter() {
 }
 
 void Ui::statsReattach(const char* why) {
-  const bool shown = statsLeave(false);
+  const bool shown = statsLeave();
   if (why) statsEdge(why);
   if (shown) statsEnter();
 }

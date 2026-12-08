@@ -70,7 +70,13 @@
 // has no search and no equalizer, and every other key reads as it wrote
 // it). A build of main from between the two (the search keys merged
 // first) wrote 7 with no "eq" namespace: the same number, the equalizer
-// off. A unit that
+// off. 0.16.0 released schema 7. Schema 8 is schema 7's keys and what the
+// release after 0.16.0 adds: "ui"/"lib_view", the Library's view (a u8,
+// the root's LibrarySegment: 0 Artists, 1 Albums, 2 Folders; the view
+// tiles' pick, the playlists design's B). Its migrate(7, 8) step does
+// nothing (no "lib_view" reads as Artists, where every boot opened the
+// Library before), and older firmware leaves a schema-8 NVS as it is (it
+// never reads the key: 0.16.0 opens on Artists). A unit that
 // ran the Opus work before it joined the queue modes (schema 1 with a
 // kind-3 resume blob, no repeat key) takes the same steps and keeps its
 // resume point: a blob's kinds are its own version's business
@@ -88,7 +94,7 @@ namespace nvslayout {
 
 inline constexpr const char* kMetaNamespace = "meta";
 inline constexpr const char* kSchemaKey = "schema";
-inline constexpr uint16_t kCurrent = 7;
+inline constexpr uint16_t kCurrent = 8;
 
 // What the boot does about the stored number.
 struct SchemaStep {
@@ -182,6 +188,19 @@ inline constexpr uint8_t kSearchBoards = 4;
 // or another value (a later firmware's keys, after a downgrade): 0
 // (Letters, the default).
 uint8_t searchKeysFrom(bool have, uint8_t stored);
+
+// ---- the Library's view ("ui"/"lib_view", schema 8) ----
+// A u8: the view the Library's root shows, its LibrarySegment (0 Artists,
+// 1 Albums, 2 Folders; lib/core/ViewTiles' segmentOf()), queued when a
+// view tile is picked and written once the taps rest (app/NvsLater); read
+// once at boot (Ui::begin()). Now Playing's Go to artist / album / folder
+// moves the root without saving: a jump, not a choice.
+inline constexpr const char* kLibraryViewKey = "lib_view";
+inline constexpr uint8_t kLibraryViews = 3;
+// The view to open on: `stored` if the key is there (`have`) and known;
+// absent or another value (a later firmware's view, after a downgrade): 0
+// (Artists, every boot's view before the key).
+uint8_t libraryViewFrom(bool have, uint8_t stored);
 
 // ---- Auto DJ ("autodj", schema 4; "moods" schema 5) ----
 // Four u8s and a u16, all five queued whenever one changes and written

@@ -11,7 +11,7 @@
 // The mood filters' editor and the Albums list's first row, as numbers
 // (docs/MOOD-FILTERS.md 7.1-7.4): the editor's cells, their font, widths
 // and hit tests, what a tap does to the filter; the first row's summary,
-// count, cross and the Albums segment's dot. Portable, host-tested
+// count, cross and the view pill's dot. Portable, host-tested
 // (test_ui_filter; test_ui_library with the firmware's fonts in every
 // language); ui/FilterSheet and ui/LibraryPage draw them. The fonts come
 // as TextFit views (ui/Fonts::fit()), as librarytext's do.
@@ -215,12 +215,13 @@ constexpr int textRoom(int right, bool on) { return on ? crossX(right) - 72 : ri
 enum class Top : uint8_t { Editor, Cross, Rail };
 Top topHit(int x, bool rightEdge, int right, bool on);
 
-// The dot on the Albums segment (7.2): fillRoundRect(x, 15, 6, 6, 3) in
-// the header strip's coordinates (y 54 on the screen), the Library's
-// accent, 1 px inside the segment's right end: its x is the root header's
-// (searchlayout::kDotX, from the segments' widths; 203 until the search
-// button narrowed them, 230 since). Shown while a filter is on, Albums is
-// the segment on show, and the list is scrolled past its first row.
+// The dot after the view pill's "Albums" (7.2): fillRoundRect(x, 15, 6, 6,
+// 3) in the header strip's coordinates (y 54 on the screen), the Library's
+// accent, 4 px after the label: its x is the root header's
+// (searchlayout::viewDotX(); 1 px inside the Albums segment's right end
+// until the view pill replaced the segments, 230). Shown while a filter is
+// on, Albums is the view on show, and the list is scrolled past its first
+// row.
 inline constexpr int kDotY = 15, kDotD = 6;
 constexpr bool dotShown(bool active, bool albums, int scrollPx) { return active && albums && scrollPx >= kTopRowH; }
 

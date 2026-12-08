@@ -40,6 +40,7 @@
 #include "TextInk.h"
 #include "UiStrings.h"
 #include "UiText.h"
+#include "ViewTiles.h"
 #include "catalogue.h"
 
 // The fonts' data, as the firmware has it (src/ui/VlwFonts.cpp: arrays only).

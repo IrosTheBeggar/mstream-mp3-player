@@ -18,6 +18,7 @@
 #include "app/Library.h"
 #include "app/Waves.h"
 #include "ui/FilterSheet.h"
+#include "ui/LibraryTiles.h"
 #include "ui/Input.h"
 #include "ui/ListScroller.h"
 #include "ui/ListView.h"
@@ -287,6 +288,12 @@ public:
   void toRoot();
   // Shows tab t (as a tab tap does, but never pops it).
   void showTab(NavModel::Tab t);
+  // The view the Library's root is on (its PageRef id: the nav's, not the
+  // page object's, which the tab's other lists share).
+  LibrarySegment libraryRootView() const {
+    const uint32_t v = nav_.at(NavModel::Tab::Library, 0).id;
+    return static_cast<LibrarySegment>(v < kLibrarySegments ? v : 0);
+  }
   // The Library tab showing `pages` above its root on segment `seg` (Now
   // Playing's navigation menu: Go to artist / album / folder); the stack
   // it had is replaced.
@@ -395,6 +402,12 @@ public:
   // goes, its Undo with it (its title row is under the toast's rows); a
   // touch that starts within Sheet::kSettleMs goes nowhere, as a sheet's.
   void openFilters(FilterOwner* owner);
+  // The Library's view tiles (the root header's view pill: LibraryTiles
+  // over the list's band, an overlay as the jump grid is; the playlists
+  // design's B). A touch that starts within Sheet::kSettleMs goes nowhere,
+  // a tap on the header (the pill again) closes them.
+  void openTiles();
+  bool tilesUp() const { return tiles_.up(); }
   // A stats page comes up (StatsPage::enter()): what every page of the Library
   // tab does on its way in, the albums' filter on a card it can't filter
   // goes (docs/MOOD-FILTERS.md 4.2).
@@ -533,7 +546,7 @@ public:
   bool pageShowing() const { return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp(); }
 
 private:
-  enum class TouchOn : uint8_t { None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters };
+  enum class TouchOn : uint8_t { None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters, Tiles };
 
   Page* pageFor(uint8_t kind);
   // A place for push() (its entry: the kind, and the id it shows).
@@ -576,7 +589,7 @@ private:
   bool volumeOnPage() const { return page_ == &nowPlaying_ && nowPlaying_.showsVolume() && !modalUp(); }
   bool modalUp() const {
     return sheet_.up() || dialog_.up() || volumeSheet_.up() || jumpGrid_.up() || coach_.up() || sleepSheet_.up() ||
-           filters_.up();
+           filters_.up() || tiles_.up();
   }
   // The sleep timer's sheet: its state as the snapshot has it.
   void refreshSleepSheet();
@@ -640,6 +653,9 @@ private:
   void onRailTap() override;
   void openJumpLetters();
   void onJumpCell(int cell);
+  // A view tile tapped (LibraryTiles' slot): its view, Stats' hub, or a dead
+  // tile's double buzz.
+  void onTile(int slot);
   void resetLibraryTab();
   // The Library tab's stack at its root (its segment kept): the nav only.
   void setLibraryRoot();
@@ -667,11 +683,10 @@ private:
   // enter(). Under a modal that stays (a dialog) nothing is drawn: the page
   // is drawn whole when it goes.
   void statsReattach(const char* why);
-  // Its two halves: the page shown that reads the stats left (what reads
-  // the snapshot closed, its place saved; `entryToo`: the Artists root too,
-  // its entry row decided again at its enter(), for a made-up view put on
-  // or ended: uiSx<n>), true if it shows; then entered again.
-  bool statsLeave(bool entryToo);
+  // Its two halves: the stats page shown left (what reads the snapshot
+  // closed, its place saved), true if one shows; then entered again. (The
+  // view tiles' Stats reads the stats as they open: nothing to leave.)
+  bool statsLeave();
   void statsEnter();
   // The stats' news (UiHost::statsNews(), consumed here once a pass): the
   // stats page shown follows it. Also at the wake (`why` "the wake"),
@@ -687,7 +702,7 @@ private:
   // the news, which then takes it to the page shown. True: released.
   bool statsUndated();
   // uiS (no wake: the dark's state can be read), uiSh (the hub, as the
-  // entry row's tap; its push's ms) and uiS<shelf>[w] (a shelf over the
+  // view tiles' Stats; its push's ms) and uiS<shelf>[w] (a shelf over the
   // hub: statsview::shelfArg(); its push's ms).
   void statsPrint();
   void statsCommand(const char* a);
@@ -713,8 +728,8 @@ private:
   // lent). While the held condition is up, the view written now (UiHost::
   // statsMadeUp(): whatever was held released first; 0 a made-up snapshot
   // released) with the shelves' bars folded (7.2: foldShelfBars()), else at
-  // its next rise; the page that reads the stats (a stats page, the Artists
-  // root's entry row) entered again in it. Ending one while held: the page's
+  // its next rise; the page that reads the stats (a stats page) entered
+  // again in it. Ending one while held: the page's
   // one ask (D9 as replaced) or the rise's card mark, as a rise would.
   void statsMadeUpCommand(uint8_t n);
 
@@ -748,6 +763,7 @@ private:
   LibraryIndex* browse_ = nullptr;  // uil<n>: a synthetic library in the Library tab
   int volumeAsked_ = -1;            // the volume sheet's last target (steps are relative)
   bool volumeSheetBt_ = false;      // the volume sheet's output
+  LibraryTiles tiles_;              // the Library's view tiles (3 B: the padding before jumpRail_)
   // The jump grid: its list, level (1 letters, 2 a letter's two-letter
   // starts) and each cell's first row.
   ListView::Rail* jumpRail_ = nullptr;

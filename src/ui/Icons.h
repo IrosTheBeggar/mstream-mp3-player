@@ -67,6 +67,14 @@ extern const Icon kRingPlay;  // Not played yet: the clock's ring and a play mar
 extern const Icon kSearch;
 extern const Icon kSpace;
 extern const Icon kBackspace;
+// The Library's views (the root header's view pill, the view tiles): an
+// artist (16 x 18) and an album (18 x 18); Folders keep kFolder, Stats
+// kChart.
+extern const Icon kArtist;
+extern const Icon kAlbum;
+// The view pill's caret (10 x 6): down, up while the view tiles are open.
+extern const Icon kCaretDown;
+extern const Icon kCaretUp;
 
 // Draws `icon` with its top-left at (x, y), or centred on (cx, cy).
 inline void draw(lgfx::LovyanGFX& g, const Icon& icon, int x, int y, uint16_t colour) {

@@ -30,7 +30,9 @@
 //     (nothing played). Idle with nothing served never reads "Couldn't read
 //     the stats" (that is for read faults only): with the stats off it is
 //     Off, with them on (a Cancelled ask) the Working line, one ask due.
-//   - The entry row (Library > Artists, item 0: 7.3): whether it is there,
+//   - The entry row (Library > Artists, item 0: 7.3; kept with its tests,
+//     unused by the firmware since the view tiles took its place, 2026-12-08):
+//     whether it is there,
 //     its line (the lifetime one, "74 h 10 min since 1 Sep", when it fits
 //     204 px and the first day is set, else the time alone: the owner's call
 //     1; no plays), and its fixed bars, kEntryBars.
@@ -405,9 +407,9 @@ HubTap hubTap(const HubLook& h, uint32_t row, const Lifetime& l, bool indexReady
 bool hubSubDue(const Lifetime& l);
 // The hub can be shown (4.4: not with the stats off, behind the update's
 // fence, nor over uil's synthetic library): console uiSh's refusal, and the
-// Artists root's latched entry row's tap (A20's "Couldn't read the stats",
-// or a row whose stats went off since its latch, opens nothing: the double
-// buzz). (The card out still shows it, its No card line.)
+// Library's view tiles' Stats (FAINT and refused otherwise: the double
+// buzz; until the view tiles, the Artists root's entry row's tap). (The card
+// out still shows it, its No card line.)
 bool hubReachable(const Lifetime& l, bool indexReady, bool synthetic);
 // What the hub draws, as a byte: its look (which gives its row count: 0, 6,
 // or 7 with Try again; and its open rows' line kind) and each row's kind

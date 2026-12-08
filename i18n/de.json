@@ -195,6 +195,7 @@
   "library.segment_artists": "Künstler",
   "library.segment_albums": "Alben",
   "library.segment_folders": "Ordner",
+  "library.view_stats": "Statistik",
   "library.action_play": "Play",
   "@library.action_play": {
     "note": "'Abspielen' is 87 px in Bold, the bar's button 77 px; 'Play' is what the device's own button is called (coach.click_play). Also the Queue row's 'Play now' (queue.action_play_now, 86 px)."

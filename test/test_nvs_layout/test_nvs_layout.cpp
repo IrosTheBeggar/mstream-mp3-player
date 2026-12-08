@@ -5,7 +5,7 @@
 // resume point's versioned blob, the repeat mode's key, the UI's language
 // (schema 3), Auto DJ's settings (schema 4), its mood filter (schema 5),
 // "Touch when off" and the play log's ids (schema 6), the search keys and
-// the equalizer (schema 7).
+// the equalizer (schema 7), the Library's view (schema 8).
 // Run: pio test -e native
 #include <unity.h>
 
@@ -17,6 +17,7 @@
 #include "RtcSync.h"
 #include "SearchBoards.h"
 #include "UiStrings.h"
+#include "ViewTiles.h"
 
 using nvslayout::SchemaStep;
 using uistr::Lang;
@@ -42,30 +43,33 @@ void test_schema_steps() {
   s = nvslayout::schemaStep(true, 2, 1);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(2, s.from);
-  TEST_ASSERT_EQUAL_UINT16(7, nvslayout::kCurrent);
-  s = nvslayout::schemaStep(true, 1);  // a schema-1 unit (v0.5.0 to v0.6.0): migrated to 7
+  TEST_ASSERT_EQUAL_UINT16(8, nvslayout::kCurrent);
+  s = nvslayout::schemaStep(true, 1);  // a schema-1 unit (v0.5.0 to v0.6.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(1, s.from);
-  s = nvslayout::schemaStep(true, 2);  // a schema-2 unit (0.7.0 to 0.9.0): migrated to 7
+  s = nvslayout::schemaStep(true, 2);  // a schema-2 unit (0.7.0 to 0.9.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(2, s.from);
-  s = nvslayout::schemaStep(true, 3);  // a schema-3 unit (0.10.0): migrated to 7
+  s = nvslayout::schemaStep(true, 3);  // a schema-3 unit (0.10.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(3, s.from);
-  s = nvslayout::schemaStep(true, 4);  // a schema-4 unit (0.11.0 to 0.12.0): migrated to 7
+  s = nvslayout::schemaStep(true, 4);  // a schema-4 unit (0.11.0 to 0.12.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(4, s.from);
-  s = nvslayout::schemaStep(true, 5);  // a schema-5 unit (PR #27's builds, 0.13.0): migrated to 7
+  s = nvslayout::schemaStep(true, 5);  // a schema-5 unit (PR #27's builds, 0.13.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(5, s.from);
-  s = nvslayout::schemaStep(true, 6);  // a schema-6 unit (0.14.0, 0.15.0): migrated to 7
+  s = nvslayout::schemaStep(true, 6);  // a schema-6 unit (0.14.0, 0.15.0): migrated to 8
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(6, s.from);
-  s = nvslayout::schemaStep(true, 7);  // this one's: as it is
+  s = nvslayout::schemaStep(true, 7);  // a schema-7 unit (0.16.0): migrated to 8
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Migrate), static_cast<int>(s.action));
+  TEST_ASSERT_EQUAL_UINT16(7, s.from);
+  s = nvslayout::schemaStep(true, 8);  // this one's: as it is
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::None), static_cast<int>(s.action));
-  s = nvslayout::schemaStep(true, 8);  // a later one's (a downgrade): left as it is
+  s = nvslayout::schemaStep(true, 9);  // a later one's (a downgrade): left as it is
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
-  TEST_ASSERT_EQUAL_UINT16(8, s.from);
+  TEST_ASSERT_EQUAL_UINT16(9, s.from);
   s = nvslayout::schemaStep(true, 3, 2);  // 0.9.0 on a schema-3 NVS: left as it is
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
   s = nvslayout::schemaStep(true, 4, 3);  // 0.10.0 on a schema-4 NVS: left as it is
@@ -77,9 +81,12 @@ void test_schema_steps() {
   s = nvslayout::schemaStep(true, 6, 5);  // 0.13.0 on 0.14.0's NVS: left as it is
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(6, s.from);
-  s = nvslayout::schemaStep(true, 7, 6);  // 0.15.0 on this firmware's NVS: left as it is
+  s = nvslayout::schemaStep(true, 7, 6);  // 0.15.0 on 0.16.0's NVS: left as it is
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
   TEST_ASSERT_EQUAL_UINT16(7, s.from);
+  s = nvslayout::schemaStep(true, 8, 7);  // 0.16.0 on this firmware's NVS: left as it is
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(s.action));
+  TEST_ASSERT_EQUAL_UINT16(8, s.from);
   TEST_ASSERT_EQUAL_STRING("meta", nvslayout::kMetaNamespace);
   TEST_ASSERT_EQUAL_STRING("schema", nvslayout::kSchemaKey);  // (NVS keys: 15 characters at most)
 }
@@ -293,9 +300,10 @@ void test_resume_blob_unknown_kind_keeps_the_position() {
 // wrote "plays" and the phase under 5: nvslayout's comment, and the matrix
 // below), schema 7 schema 6's, "ui"/"search_keys" and "eq"/"setting" (the
 // equalizer, merged after the search keys and before a release: it shares
-// their number, as "touch_off", "plays" and "clock" share 6).
-void test_the_schema_is_seven() {
-  TEST_ASSERT_EQUAL_UINT16(7, nvslayout::kCurrent);
+// their number, as "touch_off", "plays" and "clock" share 6), released in
+// 0.16.0; schema 8 schema 7's and "ui"/"lib_view" (the Library's view).
+void test_the_schema_is_eight() {
+  TEST_ASSERT_EQUAL_UINT16(8, nvslayout::kCurrent);
   TEST_ASSERT_EQUAL_UINT8(2, nvslayout::kResumeVersion);
   TEST_ASSERT_EQUAL_UINT32(64, nvslayout::kResumeMaxBytes);
 }
@@ -421,6 +429,32 @@ void test_search_keys_from_what_is_saved() {
   TEST_ASSERT_TRUE(std::strlen(nvslayout::kSearchKeysKey) <= 15);
   const char* others[] = {nvslayout::kLangKey, nvslayout::kCoachKey};
   for (const char* k : others) TEST_ASSERT_TRUE(std::strcmp(nvslayout::kSearchKeysKey, k) != 0);
+}
+
+// The Library's view as saved (schema 8, "ui"/"lib_view"): absent (every
+// unit before it), or a value this firmware doesn't know (a later one's
+// view, after a downgrade: Playlists, say), is Artists, every boot's view
+// before the key; 0-2 are themselves (LibrarySegment: Artists, Albums,
+// Folders; lib/core/ViewTiles' segmentOf()). The key fits NVS's 15
+// characters, in the UI's namespace, apart from its other keys.
+void test_library_view_from_what_is_saved() {
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(false, 0));
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(false, 2));  // (absent: whatever was read)
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 0));
+  TEST_ASSERT_EQUAL_UINT8(1, nvslayout::libraryViewFrom(true, 1));
+  TEST_ASSERT_EQUAL_UINT8(2, nvslayout::libraryViewFrom(true, 2));
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 3));
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 255));
+  for (int v = 0; v < 256; ++v) {
+    TEST_ASSERT_EQUAL_UINT8(v < 3 ? v : 0, nvslayout::libraryViewFrom(true, static_cast<uint8_t>(v)));
+  }
+  TEST_ASSERT_EQUAL_UINT8(3, nvslayout::kLibraryViews);
+  for (int v = 0; v < nvslayout::kLibraryViews; ++v) TEST_ASSERT_TRUE(viewtiles::slotOf(v) >= 0);
+  TEST_ASSERT_EQUAL_INT(-1, viewtiles::slotOf(nvslayout::kLibraryViews));
+  TEST_ASSERT_EQUAL_STRING("lib_view", nvslayout::kLibraryViewKey);
+  TEST_ASSERT_TRUE(std::strlen(nvslayout::kLibraryViewKey) <= 15);
+  const char* others[] = {nvslayout::kLangKey, nvslayout::kCoachKey, nvslayout::kSearchKeysKey};
+  for (const char* k : others) TEST_ASSERT_TRUE(std::strcmp(nvslayout::kLibraryViewKey, k) != 0);
 }
 
 // Each board's words (Output > Search keys: its pill and its line) and its
@@ -675,16 +709,18 @@ void test_the_clocks_set_mark() {
 // #27's card transfer builds before it took schema 6 (schema 5, with
 // "plays" and "clock", without "moods"), or 0.13.0 (schema 5), or 0.14.0
 // to 0.15.0 or the letter grid's builds (PR #82, before the setting:
-// schema 6), or a later firmware (schema 8: a downgrade to this one), or
-// none; schema 3 added "ui"/"lang", schema 4 "autodj", schema 5
-// "autodj"/"moods", schema 6 "screen"/"touch_off", "plays" and "clock",
-// schema 7 "ui"/"search_keys" and "eq"/"setting". The schema's step, the
-// repeat mode, the resume point, the UI's language, Auto DJ's settings,
-// "Touch when off", the play log's ids, the RTC's phase, the search keys
-// and the equalizer, as the boot reads them (NvsSchema::check(),
+// schema 6), or 0.16.0 or main's builds before the equalizer (schema 7),
+// or a later firmware (schema 9: a downgrade to this one), or none; schema
+// 3 added "ui"/"lang", schema 4 "autodj", schema 5 "autodj"/"moods",
+// schema 6 "screen"/"touch_off", "plays" and "clock", schema 7
+// "ui"/"search_keys" and "eq"/"setting", schema 8 "ui"/"lib_view". The
+// schema's step, the repeat mode, the resume point, the UI's language,
+// Auto DJ's settings, "Touch when off", the play log's ids, the RTC's
+// phase, the search keys, the equalizer and the Library's view, as the
+// boot reads them (NvsSchema::check(),
 // QueueStore::loadRepeat() and loadResume(), app/UiLang, app/AutoDjStore,
 // app/ScreenControl, app/PlayHistory, app/BoardClock, main.cpp's search
-// keys, app/EqSettings): the resume
+// keys, app/EqSettings, Ui::begin()'s view): the resume
 // point survives whole on every row, the mode where a unit had one, every
 // unit but a fresh one is in English with no language picker unless it
 // chose a language, Auto DJ is off with its defaults unless a firmware
@@ -696,10 +732,11 @@ void test_the_clocks_set_mark() {
 // @time); the RTC's time is this player's where 0.14.0 or later marked it
 // or such a build kept a phase, and nobody's on every other unit (0.13.0's
 // and older, a new one), whose clock is unset until a @time; the search
-// types on the letter grid unless this firmware (or a later one) saved
-// other keys; and the equalizer is off unless this firmware saved a
-// setting it can read (a build of main from before the equalizer wrote 7
-// too, with no "eq": off).
+// types on the letter grid unless 0.16.0 or later saved other keys; the
+// equalizer is off unless 0.16.0 or later saved a setting it can read (a
+// build of main from before the equalizer wrote 7 too, with no "eq": off);
+// and the Library opens on Artists unless this firmware saved a view it
+// knows.
 void test_migration_matrix() {
   using A = SchemaStep::Action;
   using Kind = ResumeAnchor::Kind;
@@ -735,16 +772,22 @@ void test_migration_matrix() {
     bool haveSet = false;
     uint8_t set = 0;
     bool wantOurs = false;
-    // "ui"/"search_keys" (schema 7: this firmware's and later) and the keys
+    // "ui"/"search_keys" (schema 7: 0.16.0's and later) and the keys
     // the boot reads (main.cpp): left out, none, so Letters.
     bool haveSearchKeys = false;
     uint8_t searchKeys = 0;
     uint8_t wantSearchKeys = 0;
-    // "eq"/"setting" (schema 7 too: this firmware's and later) and what the
+    // "eq"/"setting" (schema 7 too: 0.16.0's and later) and what the
     // boot reads of it (app/EqSettings): left out, none, so Off.
     bool haveEq = false;
     uint32_t eq = 0;
     eqcurve::EqSetting wantEq{};
+    // "ui"/"lib_view" (schema 8: this firmware's and later) and the view
+    // the boot opens the Library on (Ui::begin()): left out, none, so
+    // Artists.
+    bool haveLibView = false;
+    uint8_t libView = 0;
+    uint8_t wantLibView = 0;
   };
   // This firmware's equalizer: Loudness, with a curve of their own kept.
   eqcurve::EqSetting loud;
@@ -845,36 +888,50 @@ void test_migration_matrix() {
       {"the letter grid's builds (PR #82, before the setting: schema 6, no search_keys)", true, 6, true, 1, Kind::Mp3,
        "de", true, A::Migrate, 1, Lang::De, false, moody, moodyRead, true, 2, 2, logged, 0x1122334455667788ull, true,
        -5, true, 1, true},
-      {"this firmware (schema 7, Search keys: Phone, Touch when off: Track, a play log, a @time's phase)", true, 7,
-       true, 0, Kind::Opus, "en", true, A::None, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
+      {"0.16.0 (schema 7, Search keys: Phone, Touch when off: Track, a play log, a @time's phase)", true, 7,
+       true, 0, Kind::Opus, "en", true, A::Migrate, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
        0x1122334455667788ull, true, 37, true, 1, true, true, 1, 1},
-      {"this firmware, back from a downgrade to 0.15.0 (schema 7 kept, QWERTY too)", true, 7, true, 2, Kind::Flac,
-       "pl", true, A::None, 2, Lang::Pl, false, moody, moodyRead, true, 1, 1, logged, 0x1122334455667788ull, false, 0,
+      {"0.16.0, back from a downgrade to 0.15.0 (schema 7 kept, QWERTY too)", true, 7, true, 2, Kind::Flac,
+       "pl", true, A::Migrate, 2, Lang::Pl, false, moody, moodyRead, true, 1, 1, logged, 0x1122334455667788ull, false, 0,
        true, 1, true, true, 3, 3},
-      {"this firmware, Smart, no play yet (schema 7)", true, 7, false, 0, Kind::None, "en", true, A::None, 0, Lang::En,
+      {"0.16.0, Smart, no play yet (schema 7)", true, 7, false, 0, Kind::None, "en", true, A::Migrate, 0, Lang::En,
        false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, true, 2, 2},
-      {"this firmware, back on Letters (schema 7, the key 0)", true, 7, true, 1, Kind::Mp3, "en", true, A::None, 1,
+      {"0.16.0, back on Letters (schema 7, the key 0)", true, 7, true, 1, Kind::Mp3, "en", true, A::Migrate, 1,
        Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, true, 0, 0},
-      {"this firmware, Search keys never changed (schema 7, no key)", true, 7, false, 0, Kind::None, nullptr, false,
-       A::None, 0, Lang::En, true, none, off},
-      {"this firmware (schema 7, the equalizer on Loudness, a curve of their own kept)", true, 7, true, 0, Kind::Mp3,
-       "en", true, A::None, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged, 0x1122334455667788ull, true, 37,
+      {"0.16.0, Search keys never changed (schema 7, no key)", true, 7, false, 0, Kind::None, nullptr, false,
+       A::Migrate, 0, Lang::En, true, none, off},
+      {"0.16.0 (schema 7, the equalizer on Loudness, a curve of their own kept)", true, 7, true, 0, Kind::Mp3,
+       "en", true, A::Migrate, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged, 0x1122334455667788ull, true, 37,
        true, 1, true, true, 1, 1, true, loudWord, loud},
-      {"this firmware, back from a downgrade to 0.15.0 (schema 7 kept, their own curve playing)", true, 7, true, 1,
-       Kind::Opus, "de", true, A::None, 1, Lang::De, false, stayOnSeed, stayOnSeedRead, false, 0, 0, {}, 0, false, 0,
+      {"0.16.0, back from a downgrade to 0.15.0 (schema 7 kept, their own curve playing)", true, 7, true, 1,
+       Kind::Opus, "de", true, A::Migrate, 1, Lang::De, false, stayOnSeed, stayOnSeedRead, false, 0, 0, {}, 0, false, 0,
        false, 0, false, false, 0, 0, true, customWord, custom},
-      {"this firmware after a later one's (schema 7, an equalizer setting it can't read)", true, 7, true, 0,
-       Kind::None, "en", true, A::None, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false,
+      {"0.16.0 after a later one's (schema 7, an equalizer setting it can't read)", true, 7, true, 0,
+       Kind::None, "en", true, A::Migrate, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false,
        false, 0, 0, true, 0x80000000u | loudWord, eqcurve::EqSetting{}},
       {"main's builds from before the equalizer (schema 7, Search keys: Phone, no \"eq\")", true, 7, true, 2,
-       Kind::Flac, "en", true, A::None, 2, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
+       Kind::Flac, "en", true, A::Migrate, 2, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
        0x1122334455667788ull, true, 37, true, 1, true, true, 1, 1},
-      {"a later firmware's, back on this one (schema 8, keys this firmware doesn't know)", true, 8, true, 1,
+      {"this firmware (schema 8, the Library on Albums, Search keys: Phone, the equalizer on Loudness)", true, 8,
+       true, 0, Kind::Opus, "en", true, A::None, 0, Lang::En, false, moody, moodyRead, true, 2, 2, logged,
+       0x1122334455667788ull, true, 37, true, 1, true, true, 1, 1, true, loudWord, loud, true, 1, 1},
+      {"this firmware, back from a downgrade to 0.16.0 (schema 8 kept, the Library on Folders)", true, 8, true, 2,
+       Kind::Flac, "pl", true, A::None, 2, Lang::Pl, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false,
+       false, 0, 0, false, 0, eqcurve::EqSetting{}, true, 2, 2},
+      {"this firmware, back on Artists (schema 8, the key 0)", true, 8, true, 1, Kind::Mp3, "en", true, A::None, 1,
+       Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, false, 0, 0, false, 0,
+       eqcurve::EqSetting{}, true, 0, 0},
+      {"this firmware, the Library's view never picked (schema 8, no key)", true, 8, false, 0, Kind::None, nullptr,
+       false, A::None, 0, Lang::En, true, none, off},
+      {"a later firmware's, back on this one (schema 9, a Library view this firmware doesn't know)", true, 9, true,
+       0, Kind::Mp3, "en", true, A::Newer, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0,
+       false, false, 0, 0, false, 0, eqcurve::EqSetting{}, true, 3, 0},
+      {"a later firmware's, back on this one (schema 9, keys this firmware doesn't know)", true, 9, true, 1,
        Kind::Opus, "en", true, A::Newer, 1, Lang::En, false, moody, moodyRead, true, 1, 1, logged,
        0x1122334455667788ull, true, 37, true, 1, true, true, 4, 0},
-      {"a later firmware's, back on this one (schema 8, Smart kept)", true, 8, false, 0, Kind::None, "de", true,
+      {"a later firmware's, back on this one (schema 9, Smart kept)", true, 9, false, 0, Kind::None, "de", true,
        A::Newer, 0, Lang::De, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, true, 2, 2},
-      {"a later firmware's, back on this one (schema 8, the equalizer's setting kept)", true, 8, true, 0, Kind::Mp3,
+      {"a later firmware's, back on this one (schema 9, the equalizer's setting kept)", true, 9, true, 0, Kind::Mp3,
        "en", true, A::Newer, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, false, 0, 0,
        true, loudWord, loud},
   };
@@ -918,6 +975,9 @@ void test_migration_matrix() {
     // The equalizer (app/EqSettings): migrate(6, 7) writes nothing; absent,
     // or a later firmware's word, is Off.
     TEST_ASSERT_TRUE_MESSAGE(nvslayout::eqFrom(u.haveEq, u.eq) == u.wantEq, u.ran);
+    // The Library's view (Ui::begin()): migrate(7, 8) writes nothing;
+    // absent, or a later firmware's view, is Artists.
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(u.wantLibView, nvslayout::libraryViewFrom(u.haveLibView, u.libView), u.ran);
     QueueResume saved = u.kind == Kind::None ? sample() : anchored();
     saved.anchor.kind = u.kind;
     if (u.kind == Kind::Flac || u.kind == Kind::Opus) {  // the FLAC model: no byte fields
@@ -942,14 +1002,18 @@ void test_migration_matrix() {
   // 0.13.0 (schema 5) from 0.14.0 or later: the same, "touch_off", "plays"
   // and "clock" never read (a touch wakes the screen there, it keeps no
   // play log and reads the RTC to the second), and back here each is as it
-  // was. To 0.15.0 (schema 6) from this firmware: the same, "search_keys"
-  // and "eq" never read (it has no search and no equalizer), and back here
-  // the keys and the setting are as they were.
+  // was. To 0.15.0 (schema 6) from 0.16.0 or later: the same,
+  // "search_keys" and "eq" never read (it has no search and no equalizer),
+  // and back here the keys and the setting are as they were. To 0.16.0
+  // (schema 7) from this firmware: the same, "lib_view" never read (it
+  // opens the Library on Artists), and back here the view is as it was.
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 5, 4).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 6, 4).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 6, 5).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 7, 6).action));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 7, 5).action));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 8, 7).action));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(A::Newer), static_cast<int>(nvslayout::schemaStep(true, 8, 6).action));
   // The downgrades from schema 2 (perhaps an Opus anchor),
   // each modelled by the rule that build has: to the queue modes build
   // (schema 2: nothing to do; its reader knew the kinds up to FLAC, so an
@@ -982,13 +1046,14 @@ int main(int, char**) {
   RUN_TEST(test_resume_blob_unknown_is_ignored);
   RUN_TEST(test_resume_blob_opus_anchor);
   RUN_TEST(test_resume_blob_unknown_kind_keeps_the_position);
-  RUN_TEST(test_the_schema_is_seven);
+  RUN_TEST(test_the_schema_is_eight);
   RUN_TEST(test_eq_from_what_is_saved);
   RUN_TEST(test_touch_when_off_from_what_is_saved);
   RUN_TEST(test_repeat_from_what_is_saved);
   RUN_TEST(test_language_from_what_is_saved);
   RUN_TEST(test_language_picker_and_its_migration);
   RUN_TEST(test_search_keys_from_what_is_saved);
+  RUN_TEST(test_library_view_from_what_is_saved);
   RUN_TEST(test_search_boards_words);
   RUN_TEST(test_auto_dj_from_what_is_saved);
   RUN_TEST(test_auto_dj_mood_filter_from_what_is_saved);

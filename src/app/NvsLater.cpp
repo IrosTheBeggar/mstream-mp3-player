@@ -22,11 +22,11 @@ struct Entry {
   uint8_t width = 1;  // bytes: 1 (putUChar), 2 (putUShort) or 4 (putULong)
 };
 
-// As many as the keys queued (13: the screen's 3, idle_after, bt_tx,
-// repeat, Auto DJ's 5, ui/search_keys, eq/setting). A 14th key would flush
-// the queue early when every one is pending; more room is RAM (16 B an
-// entry, its value a u32 since the equalizer's).
-constexpr int kMax = 13;
+// As many as the keys queued (14: the screen's 3, idle_after, bt_tx,
+// repeat, Auto DJ's 5, ui/search_keys, eq/setting, ui/lib_view). A 15th
+// key would flush the queue early when every one is pending; more room is
+// RAM (16 B an entry, its value a u32 since the equalizer's).
+constexpr int kMax = 14;
 Entry queue_[kMax];
 int n_ = 0;
 SaveLater later_;

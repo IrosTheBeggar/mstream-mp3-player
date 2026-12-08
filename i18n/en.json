@@ -1997,32 +1997,66 @@
   },
   "library.segment_artists": "Artists",
   "@library.segment_artists": {
-    "context": "The Library's root header: the Artists segment (the first of three, after the search button); also the jump grid's title on that list.",
-    "room": {
-      "font": "Bold",
-      "else": "Small",
-      "px": 96,
-      "const": "searchlayout::segmentRoom(0)"
-    }
+    "context": "The Library's Artists view: its name in the root header's view pill (after its icon, before its row count and a caret) and on its view tile (after its icon, over its row count); also the jump grid's title on that list.",
+    "room": [
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 140,
+        "const": "searchlayout::kViewLabelRoom"
+      },
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 105,
+        "const": "viewtiles::kLabelRoom"
+      }
+    ]
   },
   "library.segment_albums": "Albums",
   "@library.segment_albums": {
-    "context": "The Library's root header: the Albums segment (the second of three; the mood filter's dot sits at its right end, and its word must end before it); also the jump grid's title on that list.",
-    "room": {
-      "font": "Bold",
-      "else": "Small",
-      "px": 95,
-      "const": "searchlayout::segmentRoom(1)"
-    }
+    "context": "The Library's Albums view: its name in the root header's view pill (the mood filter's dot after it, then its row count) and on its view tile; also the jump grid's title on that list.",
+    "room": [
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 140,
+        "const": "searchlayout::kViewLabelRoom"
+      },
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 105,
+        "const": "viewtiles::kLabelRoom"
+      }
+    ]
   },
   "library.segment_folders": "Folders",
   "@library.segment_folders": {
-    "context": "The Library's root header: the Folders segment (the last of three, the narrowest); also the jump grid's title on that list.",
+    "context": "The Library's Folders view (the card's folders from /music): its name in the root header's view pill and on its view tile; also the jump grid's title on that list.",
+    "room": [
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 140,
+        "const": "searchlayout::kViewLabelRoom"
+      },
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 105,
+        "const": "viewtiles::kLabelRoom"
+      }
+    ]
+  },
+  "library.view_stats": "Stats",
+  "@library.view_stats": {
+    "context": "The Library's view tiles (the root header's view pill opens them): the tile that opens the listening stats' hub, below Playlists' place, beside the views (Artists, Albums, Folders). Short: a 149 px tile with an icon, no count under it. The hub's own title is stats.title (\"Listening stats\").",
     "room": {
       "font": "Bold",
       "else": "Small",
-      "px": 69,
-      "const": "searchlayout::segmentRoom(2)"
+      "px": 105,
+      "const": "viewtiles::kLabelRoom"
     }
   },
   "library.action_play": "Play",
@@ -2995,21 +3029,15 @@
   },
   "stats.title": "Listening stats",
   "@stats.title": {
-    "context": "The listening stats' name (docs/LISTENING-STATS.md 7.3-7.5): the title of Library > Artists' first row (Body, the 204 px between its bars and its chevron) and of the hub's header (Bold, from x 28 to the header's right; its empty state's too). The mobile app's words (listeningTitle), in the house's sentence case.",
-    "room": [
-      {
-        "font": "Body",
-        "px": 204
-      },
-      {
-        "font": "Bold",
-        "px": 282
-      }
-    ]
+    "context": "The listening stats' name (docs/LISTENING-STATS.md 7.3-7.5): the title of the hub's header (Bold, from x 28 to the header's right; its empty state's too). The Library's view tile that opens it says library.view_stats. The mobile app's words (listeningTitle), in the house's sentence case.",
+    "room": {
+      "font": "Bold",
+      "px": 282
+    }
   },
   "stats.entry_empty": "Plays show up as you listen",
   "@stats.entry_empty": {
-    "context": "The line under Library > Artists' first row's title (docs/LISTENING-STATS.md 7.3) when nothing has been played yet (4.4's Empty): each play counts from now on. Small, 204 px.",
+    "context": "The line under Library > Artists' first row's title (docs/LISTENING-STATS.md 7.3) when nothing has been played yet (4.4's Empty): each play counts from now on. Small, 204 px. (That row is gone since 2026-12-08: the Library's view tiles' Stats is the way in. Its room stays while lib/core's statsview::entryLine(), which formats the row's line, does.)",
     "room": {
       "font": "Small",
       "px": 204
@@ -3018,7 +3046,7 @@
   },
   "stats.counting": "Counting plays…",
   "@stats.counting": {
-    "context": "While the stats are worked out (docs/LISTENING-STATS.md 4.4: Working, an ask under way; Folding, the boot's count of the card's plays): a line of the hub's rows (Small, 232 px), the lone line of a shelf or the hub with no rows yet (Body, the list's width less 20), and the line of Library > Artists' first row while the boot's count runs (Small, 204 px).",
+    "context": "While the stats are worked out (docs/LISTENING-STATS.md 4.4: Working, an ask under way; Folding, the boot's count of the card's plays): a line of the hub's rows (Small, 232 px), the lone line of a shelf or the hub with no rows yet (Body, the list's width less 20), and the line of Library > Artists' first row while the boot's count runs (Small, 204 px). (That row is gone since 2026-12-08: the Library's view tiles' Stats is the way in. Its room stays while lib/core's statsview::entryLine(), which formats the row's line, does.)",
     "room": [
       {
         "font": "Small",
@@ -3068,7 +3096,7 @@
   },
   "stats.unread": "Couldn't read the stats",
   "@stats.unread": {
-    "context": "The reason under the stats pages' Try again row when the stats on the card couldn't be read (docs/LISTENING-STATS.md 4.4, Unread: a read fault, never a wait). Small, 232 px on the hub and the shelves (Last 7 days' empty state: its line, 304 px); Body, 300 px, as a list's lone line; Small, 204 px, as the line of Library > Artists' first row.",
+    "context": "The reason under the stats pages' Try again row when the stats on the card couldn't be read (docs/LISTENING-STATS.md 4.4, Unread: a read fault, never a wait). Small, 232 px on the hub and the shelves (Last 7 days' empty state: its line, 304 px); Body, 300 px, as a list's lone line; Small, 204 px, as the line of Library > Artists' first row. (That row is gone since 2026-12-08: the Library's view tiles' Stats is the way in. Its room stays while lib/core's statsview::entryLine(), which formats the row's line, does.)",
     "room": [
       {
         "font": "Small",
@@ -3112,7 +3140,7 @@
   },
   "stats.since": "{0} since {1}",
   "@stats.since": {
-    "context": "Since the stats began (docs/LISTENING-STATS.md 7.3, 7.4): the lifetime line, \"74 h 10 min since 1 Sep\", on Library > Artists' first row (Small, 204 px, drawn only when it fits: else the time alone, format.hours_minutes) and as the hub's header line, under its title (Small, from x 28 to the header's right); and the line of the hub's Not played yet row, \"612 albums since 1 Sep\" (Small, 232 px).",
+    "context": "Since the stats began (docs/LISTENING-STATS.md 7.3, 7.4): the lifetime line, \"74 h 10 min since 1 Sep\", on Library > Artists' first row (Small, 204 px, drawn only when it fits: else the time alone, format.hours_minutes) and as the hub's header line, under its title (Small, from x 28 to the header's right); and the line of the hub's Not played yet row, \"612 albums since 1 Sep\" (Small, 232 px). (That row is gone since 2026-12-08: the Library's view tiles' Stats is the way in. Its room stays while lib/core's statsview::entryLine(), which formats the row's line, does.)",
     "room": [
       {
         "font": "Small",
@@ -9387,7 +9415,7 @@
   },
   "format.hours_minutes": "{0} h {1} min",
   "@format.hours_minutes": {
-    "context": "Hours and minutes: Device info's uptime (\"2 h 05 min\"), the Queue's time up next (\"2 h 5 min\"), and the listening stats' times (docs/LISTENING-STATS.md 4.1, 7.3-7.7: \"74 h 10 min\", up to 99,999 hours). Alone, it is the line of Library > Artists' first row when stats.since doesn't fit there or the stats have no first day yet (Small, 204 px), and the hub's header line when they have none (Small, 282 px). It is also inside stats.since, stats.time_plays and stats.big_day, and it is Last 7 days' figure, its numbers in Title and its words in Small (test_ui_library measures that one).",
+    "context": "Hours and minutes: Device info's uptime (\"2 h 05 min\"), the Queue's time up next (\"2 h 5 min\"), and the listening stats' times (docs/LISTENING-STATS.md 4.1, 7.3-7.7: \"74 h 10 min\", up to 99,999 hours). Alone, it is the line of Library > Artists' first row when stats.since doesn't fit there or the stats have no first day yet (Small, 204 px), and the hub's header line when they have none (Small, 282 px). It is also inside stats.since, stats.time_plays and stats.big_day, and it is Last 7 days' figure, its numbers in Title and its words in Small (test_ui_library measures that one). (That row is gone since 2026-12-08: the Library's view tiles' Stats is the way in. Its room stays while lib/core's statsview::entryLine(), which formats the row's line, does.)",
     "room": [
       {
         "font": "Body",

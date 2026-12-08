@@ -191,6 +191,7 @@
   },
   "library.segment_albums": "Albumy",
   "library.segment_folders": "Foldery",
+  "library.view_stats": "Statystyki",
   "library.action_play": "Odtwórz",
   "library.action_play_next": "Następny",
   "@library.action_play_next": {
