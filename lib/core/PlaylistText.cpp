@@ -97,6 +97,41 @@ const char* madeName(Made::What w) {
   return "?";
 }
 
+const char* addedName(Added::What w) {
+  switch (w) {
+    case Added::What::Ok: return "ok";
+    case Added::What::Already: return "already in it";
+    case Added::What::Full: return "full";
+    case Added::What::Nothing: return "nothing to add";
+    case Added::What::NoStore: return "no store";
+    case Added::What::Refused: return "refused";
+    case Added::What::NoStash: return "no tracks stashed";
+    case Added::What::Stale: return "another index's";
+    case Added::What::Missing: return "missing";
+    case Added::What::Bad: return "not a playlist's";
+    case Added::What::NotWhole: return "not whole";
+    case Added::What::CardFailed: return "the card failed";
+    case Added::What::NoMemory: return "no memory";
+    case Added::What::Failed: return "a write failed";
+  }
+  return "?";
+}
+
+const char* undidName(Undid u) {
+  switch (u) {
+    case Undid::Ok: return "ok";
+    case Undid::Nothing: return "nothing to undo";
+    case Undid::Changed: return "changed since the add";
+    case Undid::Missing: return "missing";
+    case Undid::NoStore: return "no store";
+    case Undid::Refused: return "refused";
+    case Undid::CardFailed: return "the card failed";
+    case Undid::NoMemory: return "no memory";
+    case Undid::Failed: return "a write failed";
+  }
+  return "?";
+}
+
 bool parseHeader(const char* line, Header* h) {
   if (!line || !h || std::strncmp(line, kMagic, kMagicLen) != 0) return false;
   const char* s = line + kMagicLen;

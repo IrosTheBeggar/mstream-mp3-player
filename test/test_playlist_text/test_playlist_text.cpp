@@ -3,7 +3,9 @@
 
 // Host tests for a playlist's text (lib/core PlaylistText; the playlists
 // step 2a): the line reader the queue's file and a playlist's share
-// (textlines::LineReader, its buffers the caller's); the header written and
+// (textlines::LineReader, its buffers the caller's; the bytes it has used
+// up, through each line's "\n", where an add copies the old lines from);
+// the header written and
 // read back, its refusals, its name cleaned; a playlist read whole into one
 // block (readDoc(): bounded by its header's count, so a file with more
 // lines than it says never writes past the block; every read through a
@@ -12,7 +14,8 @@
 // hidden and counted; a header line longer than the line buffer read, its
 // name cut; a cut create's tmp checked whole; the line under a
 // playlist's name ("24 tracks · 92 min", the count alone where the whole
-// doesn't fit); the listing's find().
+// doesn't fit); the listing's find(); the names an add's and its Undo's
+// outcomes log.
 // Run: pio test -e native -f test_playlist_text
 #include <unity.h>
 
@@ -193,6 +196,50 @@ void test_line_reader_takes_the_callers_buffers() {
   TEST_ASSERT_FALSE(overflow);  // the next read clean
   TEST_ASSERT_EQUAL_STRING("ef", got);  // a last line without its "\n"
   TEST_ASSERT_FALSE(lines.next(&got, &overflow));
+}
+
+// consumed(): the bytes through each line's "\n" (a "\r" before it, a line past the line buffer,
+// a line that ends exactly at the chunk's end), the last line without one up to the source's end;
+// whatever size the source's reads come in.
+void test_line_reader_consumed() {
+  const std::string text = "ab\r\nc\n0123456789\nd";
+  for (size_t piece : {SIZE_MAX, static_cast<size_t>(3)}) {
+    MemorySource in(text.data(), text.size(), piece);
+    char chunk[4];
+    char line[8];
+    textlines::LineReader lines(in, chunk, sizeof(chunk), line, sizeof(line));
+    char* got = nullptr;
+    bool overflow = false;
+    TEST_ASSERT_EQUAL_UINT32(0, lines.consumed());
+    TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+    TEST_ASSERT_EQUAL_STRING("ab", got);
+    TEST_ASSERT_EQUAL_UINT32(4, lines.consumed());  // "ab\r\n": with 4-byte reads, the first chunk's end
+    TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+    TEST_ASSERT_EQUAL_STRING("c", got);
+    TEST_ASSERT_EQUAL_UINT32(6, lines.consumed());
+    TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+    TEST_ASSERT_TRUE(overflow);
+    TEST_ASSERT_EQUAL_UINT32(17, lines.consumed());  // the whole line, cut or not
+    TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+    TEST_ASSERT_EQUAL_STRING("d", got);
+    TEST_ASSERT_EQUAL_UINT32(text.size(), lines.consumed());
+    TEST_ASSERT_FALSE(lines.next(&got, &overflow));
+    TEST_ASSERT_EQUAL_UINT32(text.size(), lines.consumed());
+  }
+  // A header that ends exactly where a 256-byte chunk does (the Undo's check of its length).
+  const std::string head = std::string("mstream-playlist 1 1 0 0 1 ") + std::string(228, 'x') + "\n";
+  TEST_ASSERT_EQUAL_UINT32(256, head.size());
+  const std::string file = head + kFiles[0] + "\n";
+  MemorySource in(file.data(), file.size());
+  static playlist::Work w;
+  textlines::LineReader lines(in, w.chunk, sizeof(w.chunk), w.line, sizeof(w.line));
+  char* got = nullptr;
+  bool overflow = false;
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_EQUAL_UINT32(256, lines.consumed());
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_EQUAL_STRING(kFiles[0], got);
+  TEST_ASSERT_EQUAL_UINT32(file.size(), lines.consumed());
 }
 
 // ---- the header ----
@@ -603,9 +650,39 @@ void test_catalogue_find() {
   TEST_ASSERT_EQUAL_STRING("in use", playlist::madeName(playlist::Made::What::Taken));
 }
 
+// Every outcome of an add and of its Undo has a name of its own (the store's lines).
+void test_added_and_undid_names() {
+  using W = playlist::Added::What;
+  const W added[] = {W::Ok,      W::Already,  W::Full,       W::Nothing,  W::NoStore,
+                     W::Refused, W::NoStash,  W::Stale,      W::Missing,  W::Bad,
+                     W::NotWhole, W::CardFailed, W::NoMemory, W::Failed};
+  std::vector<std::string> seen;
+  for (W w : added) {
+    const std::string n = playlist::addedName(w);
+    TEST_ASSERT_TRUE(!n.empty() && n != "?");
+    for (const std::string& o : seen) TEST_ASSERT_TRUE_MESSAGE(o != n, n.c_str());
+    seen.push_back(n);
+  }
+  TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(W::Failed) + 1, seen.size());
+  using U = playlist::Undid;
+  const U undid[] = {U::Ok,      U::Nothing,    U::Changed,  U::Missing, U::NoStore,
+                     U::Refused, U::CardFailed, U::NoMemory, U::Failed};
+  seen.clear();
+  for (U u : undid) {
+    const std::string n = playlist::undidName(u);
+    TEST_ASSERT_TRUE(!n.empty() && n != "?");
+    for (const std::string& o : seen) TEST_ASSERT_TRUE_MESSAGE(o != n, n.c_str());
+    seen.push_back(n);
+  }
+  TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(U::Failed) + 1, seen.size());
+  TEST_ASSERT_EQUAL_STRING("already in it", playlist::addedName(W::Already));
+  TEST_ASSERT_EQUAL_STRING("changed since the add", playlist::undidName(U::Changed));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_line_reader_takes_the_callers_buffers);
+  RUN_TEST(test_line_reader_consumed);
   RUN_TEST(test_header_round_trip);
   RUN_TEST(test_header_refuses);
   RUN_TEST(test_header_name_cleaned);
@@ -618,5 +695,6 @@ int main(int, char**) {
   RUN_TEST(test_check_whole_and_torn);
   RUN_TEST(test_sub_text);
   RUN_TEST(test_catalogue_find);
+  RUN_TEST(test_added_and_undid_names);
   return UNITY_END();
 }

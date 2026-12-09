@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 IrosTheBeggar
+
+// The playlist picker's side of the Ui (docs/ARCHITECTURE.md "Playlists";
+// the playlists design's step 2b): its way in (a hold sheet's
+// "+ Playlist…", Now Playing's "Add to playlist…", the Queue's Save as a
+// playlist…: the item stashed in the host's store, the picker pushed once
+// the sheet's answer is done), the edge that keeps it transient (no tab
+// keeps one, nor its stash), a pick and the add's toast, the add's Undo,
+// the library update's memory check's give-back, and the console's forms
+// for them. Members of ui::Ui in a file of their own, as ui/UiPlaylists.cpp
+// (the name pad, its Save, the news pass). The picker's page is
+// LibraryPage's (PageKind::PlaylistPick); every block it reads is the
+// host's (app/PlaylistStore's, PSRAM), read anew at each act, never kept.
+#include "ui/Ui.h"
+#include <M5Unified.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "LibraryText.h"
+#include "TrackCatalog.h"
+#include "UiStrings.h"
+#include "UiText.h"
+#include "ui/Fonts.h"
+#include "ui/Theme.h"
+
+namespace ui {
+
+using uistr::S;
+
+namespace {
+
+// uiYt's item: the playing track stashed for the picker as Now Playing's
+// Add to playlist… stashes it (its title: "…, 1 track"), refused where
+// that menu refuses (a line saying why). True: stashed, the picker due
+// (Ui::pickPlaylist(), whose own refusals say why). (A frame of its own:
+// the title's 96 B are never under the picker's listing.)
+__attribute__((noinline)) bool stashPlaying(Ui& ui) {
+  const AppState& s = ui.state();
+  const LibraryIndex* index = ui.library().index();
+  const char* no = s.current < 0                                                   ? "nothing is playing"
+                   : TrackCatalog::isBuiltin(s.trackId)                            ? "a built-in track"
+                   : !index || !index->ready() || s.trackId >= index->trackCount() ? "the Library isn't ready"
+                   : ui.browsingSynthetic()                                        ? "a synthetic library (uil)"
+                                                                                   : nullptr;
+  if (no) {
+    Serial.printf("[ui] playlists: uiYt: refused (%s)\n", no);
+    return false;
+  }
+  char t[96];
+  ui.player().catalog().title(s.trackId, t, sizeof(t));
+  Serial.printf("[ui] playlists: uiYt: \"%s\" (track %lu) to a playlist\n", t, static_cast<unsigned long>(s.trackId));
+  const uint32_t one = s.trackId;
+  return ui.pickPlaylist(IdView::of(&one, 1), t);  // (its line: "<title>, 1 track")
+}
+
+}  // namespace
+
+// ---- the way in ----
+
+bool Ui::pickPlaylist(const IdView& ids, const char* label) {
+  if (!started_ || suspended_ || ids.count == 0) return false;
+  if (state_.libraryFenced) {
+    Serial.println("[ui] playlists: + Playlist...: refused (the library is updating)");
+    toast(tr(S::library_updating_wait), false);
+    return false;
+  }
+  if (!host_.playlistsAvailable()) {
+    Serial.println("[ui] playlists: + Playlist...: refused (no store: the card's FatFs or PSRAM)");
+    warn(tr(S::playlist_not_saved));
+    return false;
+  }
+  const uint32_t n = ids.count < playlist::kMaxTracks ? ids.count : playlist::kMaxTracks;
+  // The item's name and its whole count, made for the header's room
+  // ("Discovery, 14 tracks"; a track's "Lanterns Over the Water, 1 track").
+  // (128: the store's label room, kLabelBytes.)
+  char line[128];
+  librarytext::holdTitle(Fonts::instance().fit(Font::Small), uitext::kPickTitleW, label ? label : "", ids.count, line,
+                         sizeof(line));
+  uint32_t* s = host_.playlistStash(n, ids.count, line);
+  if (!s) {
+    // The store dropped the stash held before it failed: a picker up
+    // (uiYt over it) has no item left.
+    dropPlaylistPick("its item went with the failed stash");
+    toast(tr(S::toast_no_memory), false);  // (its [playlist] line says why)
+    return false;
+  }
+  for (uint32_t k = 0; k < n; ++k) s[k] = ids[k];
+  pickDue_ = true;
+  return true;
+}
+
+bool Ui::openPlaylistPick() {
+  pickDue_ = false;
+  const uint32_t n = host_.playlistStashed();
+  if (!n) return false;
+  if (!started_ || suspended_) {
+    host_.playlistStashDrop("the UI isn't up");
+    return false;
+  }
+  if (state_.libraryFenced) {
+    host_.playlistStashDrop("the library is updating");
+    toast(tr(S::library_updating_wait), false);
+    return false;
+  }
+  push(ref(PageKind::PlaylistPick));
+  // The settle, as a sheet's (route()): the finger that opened it, coming
+  // back, lands on a playlist row, and a pick writes the card. Stamped
+  // after the push, so its listing's time doesn't use up the window.
+  sheetOpenedMs_ = millis();
+  Serial.printf("[ui] playlists: the picker for \"%s\" (%lu tracks) over %s\n", host_.playlistStashLabel(),
+                static_cast<unsigned long>(n), NavModel::name(nav_.tab()));
+  return true;
+}
+
+void Ui::playlistPickEdge() {
+  const auto pick = static_cast<uint8_t>(PageKind::PlaylistPick);
+  const uint8_t popped = nav_.popTopsOf(pick);  // (every tab but the current one)
+  for (int t = 0; t < NavModel::kTabs; ++t) {
+    if (!(popped & (1u << t))) continue;
+    Serial.printf("[ui] playlists: the picker left the %s tab (no tab keeps one)\n",
+                  NavModel::name(static_cast<NavModel::Tab>(t)));
+  }
+  if (nav_.top().kind != pick && host_.playlistStashed()) host_.playlistStashDrop("the picker closed");
+}
+
+// ---- a pick, and the add's toast ----
+
+__attribute__((noinline)) void Ui::playlistPicked(uint32_t id) {
+  const playlist::Added a = host_.playlistAdd(id);  // (its [playlist] line)
+  // The add's news (the list it freed, a page of it closed) is the page
+  // under's to read as it enters (back()'s showTop()); taken here, the next
+  // pass's news pass would read it again.
+  (void)host_.playlistsTakeNews();
+  if (playlistPickShown()) back();  // the picker goes, whatever the add said (the canvas's pick())
+  playlistAdded(a);
+}
+
+__attribute__((noinline)) void Ui::playlistAdded(const playlist::Added& a) {
+  using W = playlist::Added::What;
+  char t[128];
+  // The notes' time counts from now: the add's card work and the page
+  // under's re-entry (back()) ran since nowMs_ was read. (The toast with
+  // Undo takes its own clock: playlistToast().)
+  const uint32_t at = millis();
+  switch (a.what) {
+    case W::Ok:
+      if (a.added >= a.offered) {
+        trnf(t, sizeof(t), S::playlist_added_to, a.added, a.added, a.name);
+      } else {
+        trnf(t, sizeof(t), S::playlist_added_some, a.added, a.added, a.offered, a.name);
+      }
+      playlistToast(t, a.id, /*view=*/true, /*undo=*/true);
+      return;
+    case W::Already:
+      trf(t, sizeof(t), S::playlist_already_in, a.name);
+      warn(t, at);
+      return;
+    case W::Full:
+      trnf(t, sizeof(t), S::playlist_tracks_full, playlist::kMaxTracks, playlist::kMaxTracks);
+      warn(t, at);
+      return;
+    case W::Nothing:
+      warn(tr(S::now_playing_builtin_not_in_library), at);  // (test tones alone: queued from the console)
+      return;
+    case W::Refused:
+    case W::Stale:
+    case W::NoStash: toast(tr(S::library_updating_wait), false, QueueModel::kNone, at); return;
+    case W::NoMemory: toast(tr(S::toast_no_memory), false, QueueModel::kNone, at); return;
+    case W::Missing:
+    case W::Bad:
+    case W::NotWhole: toast(tr(S::playlist_cant_read), false, QueueModel::kNone, at); return;
+    default: warn(tr(S::playlist_not_saved), at); return;  // NoStore, CardFailed, Failed
+  }
+}
+
+// ---- the add's Undo ----
+
+__attribute__((noinline)) void Ui::undoPlaylistAdd(int was) {
+  const uint32_t id = viewKey_;
+  const playlist::Undid u = host_.playlistUndo(id);  // (its [playlist] line)
+  using U = playlist::Undid;
+  if (u == U::Refused || u == U::NoMemory) {
+    // Refused before any card call (the fence, the card held, no memory):
+    // the store kept the record, so the toast stays with its Undo for the
+    // rest of its time, drawn unpressed (the sleep toast's refused tap), and
+    // a tap after the fence lifts can still take the add back. (The buzz
+    // alone, no tick: the tap's tick waits for the store's answer.)
+    toast_.draw(0);
+    input_.missBuzz();
+    Serial.printf("[ui] undo: playlist %08lx: refused (%s): the toast stays, its Undo still offered\n",
+                  static_cast<unsigned long>(id),
+                  u == U::NoMemory ? "no memory" : state_.libraryFenced ? "the library is updating" : "the card held");
+    return;
+  }
+  tick();  // (it acted: the tap's tick, after the card work)
+  viewKey_ = QueueModel::kNone;
+  Serial.printf("[ui] undo: playlist %08lx: %s\n", static_cast<unsigned long>(id), playlist::undidName(u));
+  // The store's news (a rewrite: the held list freed, a page of it closed)
+  // read now, so a shown Playlists view, playlist page or picker reads anew
+  // before the answer's time starts.
+  playlistsNewsPass("the add's Undo");
+  const bool amber = u == U::NoStore || u == U::CardFailed || u == U::Failed;
+  const S text = u == U::Ok ? S::toast_undone
+                 : amber    ? S::playlist_not_saved
+                            : S::toast_nothing_to_undo;  // Nothing, Changed, Missing
+  // (millis(): the rewrite and the news pass ran since nowMs_ was read; its
+  // 1.8 s count from now.)
+  toast_.show(tr(text), false, false, amber ? col::AMBER : accent(), millis());
+  uncover(was);
+  // What Auto DJ held for this toast shows once the answer goes, not over
+  // it (not undone(): the queue didn't change).
+  djNews_.afterToast();
+}
+
+// ---- the picker's item gone under it (the memory check, a failed stash) ----
+
+void Ui::dropPlaylistPick(const char* why) {
+  if (!started_ || suspended_ || !playlistPickShown() || host_.playlistStashed()) return;
+  Serial.printf("[ui] playlists: the picker closed: %s\n", why);
+  (void)host_.playlistsTakeNews();  // (the page under enters anew)
+  back();  // (a pad over it closed by back()'s closeModal(); dark: drawn at the wake)
+}
+
+// ---- the console's forms ----
+
+// uiYt: the playing track to a playlist, as Now Playing's Add to
+// playlist… (the picker over the tab shown); uiYp: the picker's item and
+// its rows in its order (the New playlist row 0 while it shows); uiYp<8
+// hex>: that row picked, as its tap (exactly 8 hex digits; refused unless
+// the picker's list holds it); uiYpn: its New playlist row (the name pad
+// over it); uiYx: its ✕; uiYu: the toast's Undo as its tap, only when it is
+// a playlist add's. Each of the picker's needs it up (uiYq, uiYt, or
+// "+ Playlist…" first). Ui::command() asks here before playlistsCommand():
+// none of these letters is a hex digit, so uiY<8 hex> is never taken.
+// False: not one of these forms (playlistsCommand()'s help).
+bool Ui::playlistPickCommand(const char* a) {
+  const char c = a[0];
+  const bool hexId = c == 'p' && std::strlen(a + 1) == 8 && std::strspn(a + 1, "0123456789abcdefABCDEF") == 8;
+  const bool form = ((c == 't' || c == 'x' || c == 'u' || c == 'p') && !a[1]) || (c == 'p' && a[1] == 'n' && !a[2]) ||
+                    hexId;
+  if (!form) return false;
+  const char* drawn = dark_ ? " (in the dark: drawn at the wake)" : "";
+  if (c == 't') {
+    if (stashPlaying(*this)) openPlaylistPick();  // (its lines: up, or why not)
+    return true;
+  }
+  if (c == 'u') {
+    if (!toast_.up() || !toast_.undoesPlaylist()) {
+      Serial.println("[ui] playlists: uiYu: no playlist add's Undo on the toast");
+      return true;
+    }
+    undoPlaylistAdd(toast_.bottom());  // (its lines: the store's, the answer's; its tick or buzz)
+    return true;
+  }
+  if (!playlistPickShown()) {
+    Serial.printf("[ui] playlists: uiY%s: no picker up (uiYq, uiYt, or + Playlist... first)\n", a);
+    return true;
+  }
+  if (c == 'x') {
+    Serial.printf("[ui] playlists: uiYx: the picker's X%s\n", drawn);
+    tick();
+    back();  // (the edge drops its stash)
+    return true;
+  }
+  if (a[1] == 'n') {
+    tick();
+    openNamePad(NamePad::For::FromPicker);  // (its lines: up, or why not)
+    return true;
+  }
+  const playlist::Catalogue* list = host_.playlists();
+  if (hexId) {
+    const uint32_t id = static_cast<uint32_t>(std::strtoul(a + 1, nullptr, 16));
+    if (!list || !list->find(id)) {
+      Serial.printf("[ui] playlists: uiYp%s: not in the picker's list\n", a + 1);
+      return true;
+    }
+    tick();
+    playlistPicked(id);  // (its lines: the store's, the toast's)
+    return true;
+  }
+  const uint32_t stashed = host_.playlistStashed();
+  Serial.printf("[ui] playlists: uiYp: the picker over %s, its item \"%s\" (%lu of %lu tracks)%s\n",
+                NavModel::name(nav_.tab()), host_.playlistStashLabel(), static_cast<unsigned long>(stashed),
+                static_cast<unsigned long>(host_.playlistStashOffered()), drawn);
+  if (host_.playlistsAvailable()) Serial.println("[ui] playlists:   0 New playlist");
+  if (!list) {
+    Serial.println("[ui] playlists:   (no list held: the card held, failed or out, or no memory)");
+    return true;
+  }
+  if (!list->count) Serial.println("[ui] playlists:   (no playlists yet)");
+  for (uint32_t k = 0; k < list->count; ++k) {
+    const playlist::Entry& e = list->entries[list->recent ? list->recent[k] : k];
+    Serial.printf("[ui] playlists: %3lu %08lx \"%s\" %u track%s, seq %lu\n", static_cast<unsigned long>(k + 1),
+                  static_cast<unsigned long>(e.id), e.name, static_cast<unsigned>(e.tracks), e.tracks == 1 ? "" : "s",
+                  static_cast<unsigned long>(e.seq));
+  }
+  return true;
+}
+
+}  // namespace ui

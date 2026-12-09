@@ -287,10 +287,11 @@ private:
 };
 
 // The Ui's side of those toasts (Ui::autoDjNews(), MOOD-FILTERS.md 4.5):
-// what waits. A take's news waits while a toast with Undo is up (its Undo
-// stays offered for its 4 s; the failure pause doesn't wait), and while
-// the mood filters' editor is up (all of it, the failure pause too). Once
-// due, the toast is the one for all that waited and the new take merged:
+// what waits. A take's news waits while a toast with Undo is up (the
+// queue's or a playlist add's: its Undo stays offered for its 4 s; the
+// failure pause doesn't wait), and while the mood filters' editor is up
+// (all of it, the failure pause too). Once due, the toast is the one for
+// all that waited and the new take merged:
 // a Few or Jump it outranks waits for that toast to go, then shows (it
 // was raised in its own take, and NewsWatch doesn't raise it again).
 // The other bits it outranks go, as before the mood filter.
@@ -312,15 +313,22 @@ public:
   // that waited (Few, Jump, Once) were an older filter's; the change says
   // the new one's (NewsWatch::settled()).
   void filterChanged();
-  // An Undo tapped: what waited about that queue goes. Few stays, the
-  // filter's and not the queue's: after the Undo's own toast, while on.
+  // The queue's Undo tapped: what waited about that queue goes. Few stays,
+  // the filter's and not the queue's: after the Undo's own toast, while on.
   void undone();
+  // A toast's Undo answered that wasn't the queue's (a playlist add's: Ui::undoPlaylistAdd()):
+  // nothing about the queue changed, so what waited for that toast keeps all its news, and
+  // shows once the answer's toast goes (not over it).
+  void afterToast();
   uint8_t held() const { return held_; }
   uint8_t later() const { return later_; }
 
 private:
-  uint8_t held_ = 0;   // waiting for the Undo toast or the editor to go
-  uint8_t later_ = 0;  // a Few or Jump the toast shown outranked: waiting for it to go
+  uint8_t held_ = 0;   // waiting for an Undo toast (the queue's or a playlist add's) or the editor to go
+  // A Few or Jump the toast shown outranked, or what waited for a playlist add's Undo
+  // (afterToast(): a Once among it, which a filter's change drops here too): waiting for the
+  // toast up to go.
+  uint8_t later_ = 0;
 };
 
 }  // namespace autodjview

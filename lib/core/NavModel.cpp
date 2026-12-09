@@ -47,6 +47,18 @@ void NavModel::replaceAboveRoot(Tab t, const PageRef* pages, int n) {
 
 void NavModel::popToRoot(Tab t) { depth_[idx(t)] = 1; }
 
+uint8_t NavModel::popTopsOf(uint8_t kind) {
+  uint8_t popped = 0;
+  if (kind == 0) return popped;  // (0: no page's kind)
+  for (int i = 0; i < kTabs; ++i) {
+    // As back() on that tab: its top goes, the page under it is its top.
+    if (i == idx(tab_) || depth_[i] <= 1 || stack_[i][depth_[i] - 1].kind != kind) continue;
+    --depth_[i];
+    popped = static_cast<uint8_t>(popped | 1u << i);
+  }
+  return popped;
+}
+
 const char* NavModel::name(Tab t) {
   switch (t) {
     case Tab::NowPlaying: return "Now Playing";

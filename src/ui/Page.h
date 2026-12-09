@@ -51,9 +51,14 @@ enum class PageKind : uint8_t {
   // Output > Equalizer: its preset, five bands and level (docs/EQ.md).
   Eq,
   // A playlist's page (the Library's list of its tracks: LibraryPage's; id:
-  // the playlist's, its file's 8 hex digits, kept for life). The last: the
-  // kinds before it keep their numbers.
+  // the playlist's, its file's 8 hex digits, kept for life).
   Playlist,
+  // The playlist picker (LibraryPage's, pushed on any tab and never kept
+  // there: no tab change keeps one): what was held (or the track playing,
+  // or the ticked queue) added to a playlist, or to a new one. Its item is
+  // the host's (UiHost::playlistStash()), not its ref's (id kNone). The
+  // last: the kinds before it keep their numbers.
+  PlaylistPick,
 };
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).

@@ -72,11 +72,13 @@
 //        from 60 Hz up (Q6,3,0,0,0; -12..+12), Qb the filters' bench, Q? the list
 //        (Q, not "eq": e is the font probe, and its q closes it)
 //   Y... the playlists (docs/ARCHITECTURE.md "Playlists"; app/PlaylistStore): Y the list read
-//        now from the card (each: id, name, tracks, seconds, untimed, seq; the bad, unread, tmp
-//        files), Y<8 hex> one: its header and first 10 lines, whole or not, Yn<name> a new
-//        playlist of the whole queue's tracks, Ye<name> a new empty one, Yg the library
-//        update's memory check's give-back of the playlists' blocks (as when the new track
-//        table is short), Y? the list
+//        now from the card (each: id, name, tracks, seconds, untimed, seq; the picker's order;
+//        the bad, unread, tmp and twin files; what is held, the last add), Y<8 hex> one: its
+//        header and first 10 lines, whole or not, Yn<name> a new playlist of the whole queue's
+//        tracks, Ye<name> a new empty one, Ya<8 hex> the whole queue (its first 5,000) added to
+//        that playlist (deduped, the 5,000 cap; its Undo kept), Yu the last add's Undo, Yg the
+//        library update's memory check's give-back of the playlists' blocks (as when the new
+//        track table is short), Y? the list
 // '@' lines are a computer's, not commands (docs/USB-VISUALIZER.md: the USB
 // visualizer's protocol; HostLine): every byte from an '@' to the end of
 // its line goes to hostLine, never to the keys above, and is never echoed.

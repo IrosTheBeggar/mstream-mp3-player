@@ -384,6 +384,34 @@ void test_a_refusal_keeps_the_last_undo() {
   TEST_ASSERT_FALSE(k.undo);
 }
 
+// One toast offers the queue's Undo or a playlist add's (ui/Overlays'
+// Toast), told apart by a bit of its look byte: the queue's sites (its
+// undo dropped or watched) see only the queue's; Auto DJ's news waits for
+// either; the playlist glyph's and the two lines' bits change nothing.
+void test_toast_undo_owner() {
+  constexpr uint8_t kPlaylistUndo = 4;
+  for (uint8_t look = 0; look < 8; ++look) {
+    const ToastUndo none = toastUndo(false, look, kPlaylistUndo);
+    TEST_ASSERT_FALSE(none.queue);
+    TEST_ASSERT_FALSE(none.any);
+    TEST_ASSERT_FALSE(none.playlist);
+  }
+  const uint8_t queueLooks[] = {0, 1 | 2};  // the queue's toast; a playlist's look without the bit
+  for (uint8_t look : queueLooks) {
+    const ToastUndo q = toastUndo(true, look, kPlaylistUndo);
+    TEST_ASSERT_TRUE(q.queue);
+    TEST_ASSERT_TRUE(q.any);
+    TEST_ASSERT_FALSE(q.playlist);
+  }
+  const uint8_t playlistLooks[] = {4, 4 | 1 | 2};
+  for (uint8_t look : playlistLooks) {
+    const ToastUndo pl = toastUndo(true, look, kPlaylistUndo);
+    TEST_ASSERT_FALSE(pl.queue);
+    TEST_ASSERT_TRUE(pl.any);
+    TEST_ASSERT_TRUE(pl.playlist);
+  }
+}
+
 // Auto DJ's appends (the engine design's 2.14) aren't the listener's add:
 // after a + Queue they have higher keys, yet neither the highlight nor the
 // scroll-to takes them; with only its appends left, nothing shows.
@@ -444,6 +472,7 @@ int main(int, char**) {
   RUN_TEST(test_capped_texts);
   RUN_TEST(test_pushed_texts);
   RUN_TEST(test_a_refusal_keeps_the_last_undo);
+  RUN_TEST(test_toast_undo_owner);
   RUN_TEST(test_durations_are_learned_per_track);
   RUN_TEST(test_up_next_time_adds_what_is_known);
   RUN_TEST(test_summary_texts);

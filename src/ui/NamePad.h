@@ -41,9 +41,12 @@ namespace ui {
 
 class NamePad {
 public:
-  // What its Save makes. (2b: NewAndAdd, the picker's item; 2c: Rename,
-  // prefilled, no hint.)
-  enum class For : uint8_t { New, FromQueue };
+  // What its Save makes. New: the Playlists view's New playlist row (and
+  // uiYn): an empty playlist. FromPicker: the playlist picker's New
+  // playlist row: its Save makes the playlist with the picker's item (the
+  // picker keeps its stash; ‹ goes back to it). (2c: Rename, prefilled, no
+  // hint.)
+  enum class For : uint8_t { New, FromPicker };
   // What a touch did: nothing; ‹ (cancel); Save tapped; a key typed (the
   // field drawn again); a key refused (nothing changed: the double buzz).
   enum class Did : uint8_t { Nothing, Cancel, Save, Typed, Refused };
@@ -52,9 +55,9 @@ public:
   static constexpr int8_t kDownNone = -1, kDownSave = 28, kDownBack = 29;
 
   // Up for `what` with the default name's number `defaultN`, in `accent`
-  // (the tab's). `ownsList`: the open made the store's list (none was
-  // held): the close gives it back (Ui::closeNamePad()). Nothing drawn:
-  // draw() after.
+  // (the tab's; over the picker, its violet: Ui::accent()). `ownsList`:
+  // the open made the store's list (none was held): the close gives it
+  // back (Ui::closeNamePad()). Nothing drawn: draw() after.
   void open(For what, uint16_t defaultN, uint16_t accent, bool ownsList);
   For what() const { return for_; }
   const char* text() const { return text_; }

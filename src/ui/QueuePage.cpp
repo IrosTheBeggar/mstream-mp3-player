@@ -20,10 +20,10 @@
 //   - A long press (or Edit) is selection mode: checkboxes, All / None,
 //     and a bar under the list: Remove, Play next, and More… (a sheet:
 //     "Save as a playlist…" the ticked tracks, or with none the whole
-//     queue, through the name pad; "Clear up next" keeps the playing song,
-//     "Clear queue" stops it and asks first). The bar sits in the LCD's
-//     fixed area under a shorter scroll band, so it stays put while the
-//     list scrolls.
+//     queue, through the playlist picker, whose push ends selection mode;
+//     "Clear up next" keeps the playing song, "Clear queue" stops it and
+//     asks first). The bar sits in the LCD's fixed area under a shorter
+//     scroll band, so it stays put while the list scrolls.
 //   - Every edit shows a toast with Undo.
 //   - A track that failed to play keeps a small amber "!".
 //   - Coming back to a queue that changed meanwhile (Play on an album
@@ -71,8 +71,9 @@ void plural(char* buf, size_t size, S id, uint32_t n) { trnf(buf, size, id, n, n
 // Elsewhere, which="queue"): "Save as a playlist…" with its count (the
 // ticked tracks, or with none the whole queue), "Clear up next", "Clear
 // queue" (red: it asks first). Its title "12 of 16 selected", with none
-// ticked "Queue, 16 tracks". (A frame of its own: its texts are never on
-// onEvent()'s.)
+// ticked "Queue, 16 tracks". Save as a playlist… leaves the Queue (the
+// picker is pushed over it, so the Queue isn't drawn again first). (A
+// frame of its own: its texts are never on onEvent()'s.)
 __attribute__((noinline)) void openMoreSheet(Ui& ui, OverlayOwner* owner, uint32_t picked, uint32_t size) {
   const uint32_t n = picked ? picked : size;
   char title[96], detail[64];
@@ -86,11 +87,24 @@ __attribute__((noinline)) void openMoreSheet(Ui& ui, OverlayOwner* owner, uint32
   const char* const rows[3] = {tr(S::queue_save_as_playlist), tr(S::queue_clear_up_next), tr(S::queue_clear_all)};
   const char* const details[3] = {detail, tr(S::queue_clear_up_next_detail), tr(S::queue_clear_all_detail)};
   ui.openSheet(owner, title, rows, 3, details, -1, /*danger=*/2);
+  ui.sheetLeaves(0);  // (the picker is pushed over the Queue: the Queue isn't drawn again first)
+}
+
+// The picker's line for the queue's item (made for its header's room,
+// uitext::kPickTitleW): "12 of 16 selected", or with none ticked "Queue,
+// 16 tracks". (A frame of its own, as openMoreSheet().)
+__attribute__((noinline)) void pickerLine(char* buf, size_t bufSize, uint32_t picked, uint32_t queueSize) {
+  if (picked) {
+    trnf(buf, bufSize, S::queue_more_sheet_title, picked, picked, queueSize);
+  } else {
+    librarytext::holdTitle(Fonts::instance().fit(Font::Small), uitext::kPickTitleW, tr(S::queue_title), queueSize,
+                           buf, bufSize);
+  }
 }
 
 // Clear queue, the one edit that stops the music: asked once more. (A
-// frame of its own: its body's 256 B are never on onSheet()'s, under which
-// Save as a playlist… reads the playlists' folder for the name pad.)
+// frame of its own: its body's 256 B are never on onSheet()'s, which holds
+// Save as a playlist…'s line for the picker.)
 __attribute__((noinline)) void askClearQueue(Ui& ui, OverlayOwner* owner, uint32_t n) {
   const char* const buttons[2] = {tr(S::dialog_cancel), tr(S::queue_clear_confirm_button)};
   char body[256];
@@ -377,10 +391,6 @@ void QueuePage::setSelecting(bool on) {
   Serial.printf("[ui] queue: selection mode %s\n", on ? "on" : "off");
 }
 
-void QueuePage::endSelecting() {
-  if (selecting_) setSelecting(false);
-}
-
 void QueuePage::drawBar() {
   if (!selecting_) return;
   M5Canvas& c = gfx::strip();
@@ -539,10 +549,11 @@ void QueuePage::onSheet(int choice) {
   ask_ = Ask::None;
   if (choice == 0) {
     // Save as a playlist…: the ticked tracks in queue order (BitSet::list()
-    // gives the positions ascending: play order), or with none ticked the
-    // whole queue, stashed in the store (UiHost::playlistStash()) for the
-    // name pad's Save. Its Save ends selection mode (endSelecting()); a
-    // cancel keeps it, the ticks with it.
+    // gives the positions ascending: play order), or with none the whole
+    // queue, stashed for the playlist picker (UiHost::playlistStash(): a
+    // new playlist from its New row, or one it lists), which the Ui pushes
+    // once this answer is done (Ui::pickStashed()); its push leaves the
+    // Queue, ending selection mode (leave()).
     if (fenced()) return;  // (selection mode ends, the note)
     const uint32_t picked = selection_.count(), size = ui_.queue().size();
     if (picked && content_ != ui_.queue().contentVersion()) {
@@ -555,10 +566,15 @@ void QueuePage::onSheet(int choice) {
     }
     const uint32_t n = picked ? picked : size;
     if (n == 0) return;
-    uint32_t* ids = ui_.host().playlistStash(n);
+    // (128: the store's label room. The queue holds 5,000 at most: the
+    // whole of it fits a stash, so `offered` is n.)
+    char line[128];
+    pickerLine(line, sizeof(line), picked, size);
+    uint32_t* ids = ui_.host().playlistStash(n, n, line);
     if (!ids) {
-      // (No store, the flash fallback or no PSRAM at boot: the name pad's
-      // own refusal; else no memory. Its [playlist] line says which.)
+      // (No store, the flash fallback or no PSRAM at boot: the same
+      // refusal as "+ Playlist…"'s; else no memory. Its [playlist] line
+      // says which.)
       if (ui_.host().playlistsAvailable()) {
         ui_.toast(tr(S::toast_no_memory), false);
       } else {
@@ -574,9 +590,9 @@ void QueuePage::onSheet(int choice) {
     } else {
       for (uint32_t p = 0; p < n; ++p) ids[p] = q.trackAt(p);
     }
-    Serial.printf("[ui] queue: Save as a playlist: %lu %s\n", static_cast<unsigned long>(n),
+    Serial.printf("[ui] queue: Save as a playlist: %lu %s: the picker\n", static_cast<unsigned long>(n),
                   picked ? "selected" : "(the whole queue)");
-    ui_.openNamePad(NamePad::For::FromQueue);
+    ui_.pickStashed();
   } else if (choice == 1) {
     clearUpNext();
   } else if (choice == 2) {

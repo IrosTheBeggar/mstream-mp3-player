@@ -7,9 +7,10 @@
 // keys (the volume design's E1, 2026-11-29: the level between a - over the
 // A button and a + over C, which step it; nothing there takes a touch).
 // Two menus, one job each (docs/QUEUE-MODES.md): a tap anywhere on the
-// cover or the text opens the navigation menu (Go to artist, album,
-// folder), "..." the playback menu (Shuffle, Repeat, Sleep timer, Auto DJ:
-// that row opens Auto DJ's page over this one); the transport's first
+// cover or the text opens the navigation menu (Add to playlist…, the
+// playlist picker for the track; Go to artist, album, folder), "..." the
+// playback menu (Shuffle, Repeat, Sleep timer, Auto DJ: that row opens
+// Auto DJ's page over this one); the transport's first
 // zone, "DJ", switches Auto DJ (it was the volume button). While play
 // waits for the headphones, a spinner for play and the
 // waiting panel (PlayGate) in the title strip and the rows. The layout is
@@ -32,6 +33,7 @@
 
 #include "AutoDjJoin.h"
 #include "AutoDjView.h"
+#include "IdView.h"
 #include "IdlePolicy.h"
 #include "LibraryText.h"
 #include "SheetLayout.h"
@@ -1185,6 +1187,43 @@ NowPlayingPage::Zone NowPlayingPage::zoneAt(const InputEvent& e) const {
   return Nav;
 }
 
+namespace {
+
+// The menu's track still one it can act on (it may have changed while the
+// sheet was up: a rebuild): a library track of the card's index, not a
+// built-in, not uil's library. Else its toast.
+bool menuTrack(Ui& ui, uint32_t track) {
+  if (TrackCatalog::isBuiltin(track)) {
+    ui.toast(tr(S::now_playing_builtin_not_in_library), false);
+    return false;
+  }
+  const LibraryIndex* index = ui.library().index();
+  if (!index || !index->ready() || track >= index->trackCount()) {
+    ui.toast(tr(S::now_playing_library_not_ready), false);
+    return false;
+  }
+  if (ui.browsingSynthetic()) {
+    ui.toast(tr(S::now_playing_synthetic_library), false);
+    return false;
+  }
+  return true;
+}
+
+// "Add to playlist…": the track to the playlist picker (Ui::pickPlaylist():
+// pushed once the sheet's answer is done), called by its title and count
+// ("<title>, 1 track"). A frame of its own: its title's 96 B stay out of
+// onSheet()'s, under which the Go to rows enter the Library's pages.
+__attribute__((noinline)) void addToPlaylist(Ui& ui, uint32_t track) {
+  if (!menuTrack(ui, track)) return;
+  char t[96];
+  ui.player().catalog().title(track, t, sizeof(t));
+  Serial.printf("[ui] now playing: add to a playlist: \"%s\" (track %lu)\n", t, static_cast<unsigned long>(track));
+  const uint32_t one = track;
+  ui.pickPlaylist(IdView::of(&one, 1), t);  // (its line: "<title>, 1 track")
+}
+
+}  // namespace
+
 void NowPlayingPage::openNavMenu() {
   using namespace uitext;
   const AppState& s = ui_.state();
@@ -1224,30 +1263,35 @@ void NowPlayingPage::openNavMenu() {
   // the label where they don't fit beside it (Sheet::render(): Polish's
   // "(bez wykonawcy)" under "Przejdź do wykonawcy").
   const LibraryIndex::Track& t = index->track(navTrack_);
-  const char* details[3] = {librarytext::artistShown(*index, t.artist), librarytext::albumShown(*index, t.album),
-                            navFolder_};
+  const char* go[3] = {librarytext::artistShown(*index, t.artist), librarytext::albumShown(*index, t.album),
+                       navFolder_};
   const S labels[2] = {S::now_playing_go_to_artist, S::now_playing_go_to_album};
   const S phrases[2] = {S::library_no_artist_folder, S::library_loose_tracks};
   for (int k = 0; k < 2; ++k) {
-    if (details[k] == tr(phrases[k])) continue;
+    if (go[k] == tr(phrases[k])) continue;
     Fonts& f = Fonts::instance();
     const int room = sheet::detailRoom(f.width(Font::Body, tr(labels[k])));
     if (room <= sheet::kMinDetailRoom) continue;
-    textfit::fit(f.fit(Font::Small), details[k], std::strlen(details[k]), navNames_[k], sizeof(navNames_[k]), room);
-    details[k] = navNames_[k];
+    textfit::fit(f.fit(Font::Small), go[k], std::strlen(go[k]), navNames_[k], sizeof(navNames_[k]), room);
+    go[k] = navNames_[k];
   }
   char title[128];
   cat.title(navTrack_, title, sizeof(title));
   Serial.println("[ui] now playing: the navigation menu");
-  const char* const rows[3] = {tr(S::now_playing_go_to_artist), tr(S::now_playing_go_to_album),
-                               tr(S::now_playing_go_to_folder)};
-  ui_.openSheet(this, title, rows, 3, details);
-  // Each row leaves this page for the Library's (goToLibrary()), which is
-  // drawn over the sheet, this page not again under it first
-  // (Ui::sheetLeaves(): it flashed between the two). A refusal there (the
-  // index gone while the sheet was up) stays: this page then, under its
-  // toast.
-  for (int row = 0; row < 3; ++row) ui_.sheetLeaves(row);
+  // "Add to playlist…" first: the sheet rises to y 40 (SheetLayout.h), so
+  // the Go to rows stay where a 3-row sheet had them (as the Library's
+  // Auto DJ row on a track's sheet).
+  const char* const rows[4] = {tr(S::now_playing_add_to_playlist), tr(S::now_playing_go_to_artist),
+                               tr(S::now_playing_go_to_album), tr(S::now_playing_go_to_folder)};
+  const char* const details[4] = {nullptr, go[0], go[1], go[2]};
+  ui_.openSheet(this, title, rows, 4, details);
+  // Each row leaves this page: Add to playlist… for the playlist picker
+  // (pushed over the sheet once the answer is done), a Go to row for the
+  // Library's (goToLibrary()), each drawn over the sheet, this page not
+  // again under it first (Ui::sheetLeaves(): it flashed between the two).
+  // A refusal there (the index gone while the sheet was up, the fence, no
+  // store) stays: this page then, under its toast.
+  for (int row = 0; row < 4; ++row) ui_.sheetLeaves(row);
   ask_ = Ask::Nav;
 }
 
@@ -1288,20 +1332,9 @@ void NowPlayingPage::goToLibrary(Go where, uint32_t track) {
   // The track the menu was opened for (it acts on that one, even if
   // another plays now), with the menu's checks again: the index may have
   // gone while the sheet was up (a rebuild).
-  const LibraryIndex* index = ui_.library().index();
   if (track == TrackCatalog::kNone) return;
-  if (TrackCatalog::isBuiltin(track)) {
-    ui_.toast(tr(S::now_playing_builtin_not_in_library), false);
-    return;
-  }
-  if (!index || !index->ready() || track >= index->trackCount()) {
-    ui_.toast(tr(S::now_playing_library_not_ready), false);
-    return;
-  }
-  if (ui_.browsingSynthetic()) {
-    ui_.toast(tr(S::now_playing_synthetic_library), false);
-    return;
-  }
+  if (!menuTrack(ui_, track)) return;
+  const LibraryIndex* index = ui_.library().index();  // (ready, the track in it: menuTrack())
   const LibraryIndex::Track& t = index->track(track);
   NavModel::PageRef pages[NavModel::kMaxDepth];
   int n = 0;
@@ -1479,7 +1512,12 @@ void NowPlayingPage::onSheet(int choice) {
   }
   if (ask_ == Ask::Nav) {
     ask_ = Ask::None;
-    if (choice <= 2) goToLibrary(static_cast<Go>(choice), navTrack_);
+    // Add to playlist… (row 0), then Go to artist, album, folder.
+    if (choice == 0) {
+      addToPlaylist(ui_, navTrack_);
+    } else if (choice <= 3) {
+      goToLibrary(static_cast<Go>(choice - 1), navTrack_);
+    }
     return;
   }
   if (ask_ != Ask::Playback) return;

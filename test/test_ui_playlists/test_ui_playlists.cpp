@@ -2,13 +2,15 @@
 // Copyright (C) 2026 IrosTheBeggar
 
 // Host tests for the playlists' places and texts on screen (the playlists
-// design's step 2a), measured with the real fonts (the VLW DejaVu data the
-// firmware draws with) in every language with a catalogue: the name pad's
-// header (ui/NamePad: searchlayout::name), Save as wide as its word, the
-// field what it leaves, the default name's hint and the typed name's end in
-// their rooms; the header's and the keys' hits on a calibrated panel and on
-// one with no correction saved; the Queue's More… sheet (ui/QueuePage) and
-// the playlists' toasts (Ui::playlistToast(), Ui::warn()). The Playlists
+// design's steps 2a and 2b), measured with the real fonts (the VLW DejaVu
+// data the firmware draws with) in every language with a catalogue: the
+// name pad's header (ui/NamePad: searchlayout::name), Save as wide as its
+// word, the field what it leaves, the default name's hint and the typed
+// name's end in their rooms; the header's and the keys' hits on a
+// calibrated panel and on one with no correction saved; the Queue's More…
+// sheet (ui/QueuePage), the hold sheets' split row ("+ Queue | +
+// Playlist…", ui/Overlays' Sheet), the playlist picker's header, and the
+// playlists' toasts (Ui::playlistToast(), Ui::warn()). The Playlists
 // view's rows and a playlist's page are test_ui_library's.
 // Run: pio test -e native
 #include <unity.h>
@@ -487,6 +489,110 @@ void test_more_sheet_texts_fit() {
          under.empty() ? "none" : under.c_str());
 }
 
+// ---- the hold sheets' split row ----
+
+// The Library's long-press sheets' last row, "+ Queue | + Playlist…"
+// (Sheet::renderRow()): each half's label centred in sheet::kSplitLabelW
+// (the canvas's 144: 8 px clear of the half's edges), Body, else Small, in
+// every language; and "+ Playlist…" is the button playlist.empty_lines
+// tells to tap: its word (less the "…") is in that text.
+void test_split_row_labels_fit() {
+  const Vlw body(kVlwSans16), small(kVlwSans13);
+  TEST_ASSERT_EQUAL_INT(144, sheet::kSplitLabelW);
+  TEST_ASSERT_EQUAL_INT(160, sheet::kSplitX);
+  int least = 1000;
+  std::string leastAt, smallIn;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    for (S id : {S::library_action_queue, S::library_action_playlist}) {
+      const char* label = uistr::tr(id);
+      const Vlw& f = fitsIn(body, small, label, sheet::kSplitLabelW);
+      if (&f == &small) smallIn += std::string(uistr::tag(l)) + " \"" + label + "\" ";
+      if (sheet::kSplitLabelW - f.width(label) < least) {
+        least = sheet::kSplitLabelW - f.width(label);
+        leastAt = std::string(uistr::tag(l)) + " \"" + label + "\"";
+      }
+    }
+    // Keep its word: the empty playlist's lines name the button.
+    std::string word = uistr::tr(S::library_action_playlist);
+    const std::string ellipsis = "\xE2\x80\xA6";
+    TEST_ASSERT_TRUE(word.size() > ellipsis.size());
+    TEST_ASSERT_EQUAL_STRING(ellipsis.c_str(), word.substr(word.size() - ellipsis.size()).c_str());
+    word.resize(word.size() - ellipsis.size());
+    char msg[300];
+    snprintf(msg, sizeof(msg), "%s: \"%s\" isn't in \"%s\"", uistr::tag(l), word.c_str(),
+             uistr::tr(S::playlist_empty_lines));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(uistr::tr(S::playlist_empty_lines), word.c_str()), msg);
+  }
+  uistr::setLang(uistr::Lang::En);
+  TEST_ASSERT_EQUAL_STRING("+ Playlist\xE2\x80\xA6", uistr::tr(S::library_action_playlist));
+  printf("the split row: the least spare %d px (%s); Small in %s\n", least, leastAt.c_str(),
+         smallIn.empty() ? "none" : smallIn.c_str());
+}
+
+// ---- the playlist picker's header ----
+
+// The picker's header (Ui::drawHeader() with the ✕ at the left, no pill):
+// its title (playlist.pick_title, Bold) from x 36 to 310,
+// uitext::kPickTitleW; the item's line under it or beside it (Small, the
+// same room), made for that room: a container's name and its count
+// (librarytext::holdTitle(), the hold sheet's own form, the name cut and
+// the count kept), a track's title at its most (63 bytes) with its count
+// of 1 (library.hold_title's "one" form), the Queue's "5000 of 5000
+// selected". In every language; each in the store's 128-byte label.
+void test_picker_header_fits() {
+  const Vlw bold(kVlwSansBold16), small(kVlwSans13);
+  const textfit::Font f = viewOf(small);
+  TEST_ASSERT_EQUAL_INT(274, uitext::kPickTitleW);
+  const std::string track = "Lanterns Over the Water (Live at the Royal Albert Hall, Encore)";
+  TEST_ASSERT_EQUAL_size_t(63, track.size());
+  int leastTitle = 1000;
+  std::string titleAt;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    const char* title = uistr::tr(S::playlist_pick_title);
+    fits(bold, title, uitext::kPickTitleW);
+    if (uitext::kPickTitleW - bold.width(title) < leastTitle) {
+      leastTitle = uitext::kPickTitleW - bold.width(title);
+      titleAt = std::string(uistr::tag(l)) + " \"" + title + "\"";
+    }
+    // A container's line, and a track's: the name cut, the count's whole rest (the message
+    // with no name) ending it.
+    const std::pair<const char*, uint32_t> items[] = {
+        {"Sunday morning coffee", 99999}, {"Discovery", 14}, {track.c_str(), 1}, {track.c_str(), 5000}};
+    for (const auto& it : items) {
+      char t[128], rest[96];
+      const size_t len = librarytext::holdTitle(f, uitext::kPickTitleW, it.first, it.second, t, sizeof(t));
+      TEST_ASSERT_TRUE(len < sizeof(t) - 1);
+      fits(small, t, uitext::kPickTitleW);
+      uistr::trnf(rest, sizeof(rest), S::library_hold_title, it.second, "", it.second);
+      char msg[300];
+      snprintf(msg, sizeof(msg), "%s: \"%s\" doesn't end with \"%s\"", uistr::tag(l), t, rest);
+      TEST_ASSERT_TRUE_MESSAGE(strlen(t) >= strlen(rest) && strcmp(t + strlen(t) - strlen(rest), rest) == 0, msg);
+      if (it.first == track.c_str()) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(t, "\xE2\x80\xA6"), t);  // the title cut
+      }
+    }
+    // From the Queue: the ticked tracks at the cap.
+    char q[128];
+    const size_t qlen = uistr::trnf(q, sizeof(q), S::queue_more_sheet_title, 5000, 5000, 5000);
+    TEST_ASSERT_TRUE(qlen < sizeof(q) - 1);
+    fits(small, q, uitext::kPickTitleW);
+  }
+  uistr::setLang(uistr::Lang::En);
+  char t[128];
+  librarytext::holdTitle(f, uitext::kPickTitleW, track.c_str(), 1, t, sizeof(t));
+  const size_t len = strlen(t);
+  TEST_ASSERT_TRUE_MESSAGE(len > 9 && strcmp(t + len - 9, ", 1 track") == 0, t);
+  TEST_ASSERT_TRUE(strncmp(t, "Lanterns Over the Water", 23) == 0);
+  librarytext::holdTitle(f, uitext::kPickTitleW, "Discovery", 14, t, sizeof(t));
+  TEST_ASSERT_EQUAL_STRING("Discovery, 14 tracks", t);
+  TEST_ASSERT_EQUAL_STRING("Add to playlist", uistr::tr(S::playlist_pick_title));
+  printf("the picker's header: the title's least spare %d px (%s)\n", leastTitle, titleAt.c_str());
+}
+
 // ---- the playlists' toasts ----
 
 namespace {
@@ -537,8 +643,12 @@ void noteFits(const Vlw& body, const Vlw& small, const char* t) {
 // else Small. A typed name of 23 letters fits whole; the widest typed one
 // (24 bytes of W's) is cut beside View and whole without. The notes on one
 // line or split: "Name in use: Sunday morning coffee", "Playlists full: 200
-// at most", "Couldn't save it to the card". Each text in the toast's 128
-// bytes with a stored name of 63 (2c's rename keeps the room).
+// at most", "Couldn't save it to the card". An add that left some out:
+// "Added 3 of 12 to" over the name, with View and Undo (as icons: the same
+// 204 px), up to "5000 of 99999"; the add's amber notes, "Already in:
+// Kitchen" and "Playlist full: 5000 tracks at most", on one line or split.
+// Each text in the toast's 128 bytes with a stored name of 63 (2c's rename
+// keeps the room).
 void test_playlist_toasts_place_two_lines() {
   using namespace uitext;
   const Vlw body(kVlwSans16), small(kVlwSans13);
@@ -576,6 +686,14 @@ void test_playlist_toasts_place_two_lines() {
       twoLines(body, small, t, name, alone);
       uistr::trf(t, sizeof(t), S::playlist_name_taken, name);
       noteFits(body, small, t);
+      // An add that left some out (View and Undo as icons: 204 px, as View alone).
+      const std::pair<uint32_t, uint32_t> some[] = {{1, 2}, {3, 12}, {11, 12}, {4999, 5000}, {5000, 99999}};
+      for (const auto& ask : some) {
+        uistr::trnf(t, sizeof(t), S::playlist_added_some, ask.first, ask.first, ask.second, name);
+        note(twoLines(body, small, t, name, withView), t);
+      }
+      uistr::trf(t, sizeof(t), S::playlist_already_in, name);
+      noteFits(body, small, t);
     }
     // The widest typed name: whole without View (Made, a new one; the taken note), cut beside it.
     char t[128];
@@ -587,7 +705,11 @@ void test_playlist_toasts_place_two_lines() {
     if (small.width(widest.c_str()) > withView) ++widestCut;
     uistr::trf(t, sizeof(t), S::playlist_name_taken, widest.c_str());
     noteFits(body, small, t);
+    uistr::trf(t, sizeof(t), S::playlist_already_in, widest.c_str());
+    noteFits(body, small, t);
     uistr::trf(t, sizeof(t), S::playlist_full, playlist::kMaxPlaylists);
+    noteFits(body, small, t);
+    uistr::trnf(t, sizeof(t), S::playlist_tracks_full, 5000, 5000);
     noteFits(body, small, t);
     noteFits(body, small, uistr::tr(S::playlist_not_saved));
     // The buffers: a stored name of 63 bytes whole in each text (Toast's text_[128], playlistSaved()'s t[128]).
@@ -596,6 +718,10 @@ void test_playlist_toasts_place_two_lines() {
     TEST_ASSERT_TRUE(strlen(t) >= whole && strcmp(t + strlen(t) - whole, stored.c_str()) == 0);
     TEST_ASSERT_TRUE(uistr::trf(t, sizeof(t), S::playlist_made, stored.c_str()) < sizeof(t) - 1);
     TEST_ASSERT_TRUE(uistr::trf(t, sizeof(t), S::playlist_name_taken, stored.c_str()) < sizeof(t) - 1);
+    TEST_ASSERT_TRUE(uistr::trnf(t, sizeof(t), S::playlist_added_some, 5000, 5000, 99999, stored.c_str()) <
+                     sizeof(t) - 1);
+    TEST_ASSERT_TRUE(strlen(t) >= whole && strcmp(t + strlen(t) - whole, stored.c_str()) == 0);
+    TEST_ASSERT_TRUE(uistr::trf(t, sizeof(t), S::playlist_already_in, stored.c_str()) < sizeof(t) - 1);
   }
   uistr::setLang(uistr::Lang::En);
   char t[128];
@@ -607,6 +733,12 @@ void test_playlist_toasts_place_two_lines() {
   TEST_ASSERT_EQUAL_STRING("Name in use: Kitchen", t);
   uistr::trf(t, sizeof(t), S::playlist_full, playlist::kMaxPlaylists);
   TEST_ASSERT_EQUAL_STRING("Playlists full: 200 at most", t);
+  uistr::trnf(t, sizeof(t), S::playlist_added_some, 3, 3, 12, "Road trip");
+  TEST_ASSERT_EQUAL_STRING("Added 3 of 12 to: Road trip", t);
+  uistr::trf(t, sizeof(t), S::playlist_already_in, "Kitchen");
+  TEST_ASSERT_EQUAL_STRING("Already in: Kitchen", t);
+  uistr::trnf(t, sizeof(t), S::playlist_tracks_full, 5000, 5000);
+  TEST_ASSERT_EQUAL_STRING("Playlist full: 5000 tracks at most", t);
   printf("the playlists' toasts: the least spare beside View %d px (%s); the widest typed name cut beside View in %d "
          "language%s\n",
          least, leastAt.c_str(), widestCut, widestCut == 1 ? "" : "s");
@@ -618,6 +750,8 @@ int main(int, char**) {
   RUN_TEST(test_name_pad_field_keeps_the_typed_end);
   RUN_TEST(test_name_pad_hits_on_both_panels);
   RUN_TEST(test_more_sheet_texts_fit);
+  RUN_TEST(test_split_row_labels_fit);
+  RUN_TEST(test_picker_header_fits);
   RUN_TEST(test_playlist_toasts_place_two_lines);
   return UNITY_END();
 }

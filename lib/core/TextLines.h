@@ -10,7 +10,9 @@
 // QueueText) and a playlist's (lib/core PlaylistText). Its buffers are the
 // caller's: the queue's read keeps them on its stack, as before; a
 // playlist's puts them in PSRAM (playlist::Work), a page's way in being deep
-// on the loop task's 8 KB stack. Header only. Portable, host-tested
+// on the loop task's 8 KB stack. It counts the bytes it has used up
+// (consumed()): an add to a playlist (lib/core PlaylistFiles) copies the old
+// lines from the end of its header on. Header only. Portable, host-tested
 // (test_playlist_text, test_queue).
 namespace textlines {
 
@@ -30,6 +32,7 @@ public:
     *overflow = false;
     for (;;) {
       if (at_ == have_) {
+        base_ += have_;
         have_ = in_.read(chunk_, chunkSize_);
         at_ = 0;
         if (have_ == 0) break;
@@ -50,6 +53,10 @@ public:
     return true;
   }
 
+  // The source's bytes through the end of the last line returned, its "\n" in (a last line
+  // without one: up to the source's end). A playlist's add copies its body from there.
+  size_t consumed() const { return base_ + at_; }
+
 private:
   ByteSource& in_;
   char* chunk_;
@@ -57,6 +64,7 @@ private:
   char* line_;
   size_t lineSize_;
   size_t at_ = 0, have_ = 0;
+  size_t base_ = 0;  // the source's bytes before the chunk's first
 };
 
 }  // namespace textlines

@@ -1230,6 +1230,55 @@ void test_an_undo_keeps_a_waiting_few() {
   TEST_ASSERT_EQUAL_UINT8(0, u.held());
 }
 
+// A playlist add's Undo answered (Ui::undoPlaylistAdd()): the queue didn't
+// change, so what waited under that toast keeps all its news (undone()
+// would drop the Jump), and shows once the answer's toast has gone, not
+// over it; Auto DJ off: it all goes; the filter changed meanwhile: its
+// Once goes, as its Few and Jump.
+void test_news_after_a_playlist_undo() {
+  NewsWait u;
+  Toast t;
+  TEST_ASSERT_FALSE(u.take(kNewsJump | kNewsFew, up(false, true, true), 37, &t));
+  TEST_ASSERT_EQUAL_UINT8(kNewsJump | kNewsFew, u.held());
+  u.afterToast();
+  TEST_ASSERT_EQUAL_UINT8(0, u.held());
+  TEST_ASSERT_EQUAL_UINT8(kNewsJump | kNewsFew, u.later());
+  TEST_ASSERT_FALSE(u.due(up(false, false, true), true));  // ("Undone" up)
+  TEST_ASSERT_TRUE(u.due(up(false, false, false), true));
+  // The Few outranks the Jump (newsToast()'s order): it shows, the Jump next.
+  TEST_ASSERT_TRUE(u.take(0, up(false, false, false), 37, &t));
+  TEST_ASSERT_TRUE(t.text == S::toast_autodj_few && t.count == 37);
+  TEST_ASSERT_EQUAL_UINT8(kNewsJump, u.later());
+  TEST_ASSERT_FALSE(u.due(up(false, false, true), true));
+  TEST_ASSERT_TRUE(u.due(up(false, false, false), true));
+  TEST_ASSERT_TRUE(u.take(0, up(false, false, false), 37, &t));
+  TEST_ASSERT_TRUE(t.text == S::toast_autodj_no_close);
+  TEST_ASSERT_EQUAL_UINT8(0, u.later());
+  TEST_ASSERT_FALSE(u.due(up(false, false, false), true));
+  // What isn't Few or Jump waits too (a cue under the toast): all of it shows after.
+  TEST_ASSERT_FALSE(u.take(kNewsCued | kNewsJump, up(false, true, true), 37, &t));
+  u.afterToast();
+  TEST_ASSERT_EQUAL_UINT8(kNewsCued | kNewsJump, u.later());
+  TEST_ASSERT_TRUE(u.due(up(false, false, false), true));
+  TEST_ASSERT_TRUE(u.take(0, up(false, false, false), 37, &t));
+  TEST_ASSERT_TRUE(t.text == S::toast_autodj_cued);
+  TEST_ASSERT_EQUAL_UINT8(kNewsJump, u.later());
+  // Auto DJ switched off meanwhile: it all goes.
+  TEST_ASSERT_FALSE(u.take(kNewsJump | kNewsFew, up(false, true, true), 37, &t));
+  u.afterToast();
+  TEST_ASSERT_FALSE(u.due(up(false, false, false), false));
+  TEST_ASSERT_EQUAL_UINT8(0, u.held());
+  TEST_ASSERT_EQUAL_UINT8(0, u.later());
+  // A Once under the toast (the console's Dq), then the filter changed in the editor before the
+  // answer went: it was the older filter's, so it goes (the new one's settle says its own).
+  TEST_ASSERT_FALSE(u.take(kNewsOnce, up(false, true, true), 37, &t));
+  u.afterToast();
+  TEST_ASSERT_EQUAL_UINT8(kNewsOnce, u.later());
+  u.filterChanged();
+  TEST_ASSERT_EQUAL_UINT8(0, u.later());
+  TEST_ASSERT_FALSE(u.due(up(false, false, false), true));
+}
+
 void test_the_index_names() {
   for (Index i : {Index::None, Index::Bad, Index::Unreadable, Index::TooBig, Index::NoMemory, Index::Found,
                   Index::Reading, Index::Ready}) {
@@ -1267,6 +1316,7 @@ int main(int, char**) {
   RUN_TEST(test_a_mood_toast_the_merge_outranks_waits);
   RUN_TEST(test_a_few_raised_under_the_editor_is_said);
   RUN_TEST(test_an_undo_keeps_a_waiting_few);
+  RUN_TEST(test_news_after_a_playlist_undo);
   RUN_TEST(test_the_index_names);
   return UNITY_END();
 }

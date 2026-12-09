@@ -23,6 +23,7 @@ class NavModel {
 public:
   enum class Tab : uint8_t { NowPlaying, Library, Queue, Dance, Output };
   static constexpr int kTabs = 5;
+  static_assert(kTabs <= 8, "a bit a tab");
   // Deeper pushes drop the oldest page above the root (the Library tree is
   // 3-4 levels; folders could go deeper).
   static constexpr int kMaxDepth = 8;
@@ -63,6 +64,10 @@ public:
   void replaceAboveRoot(Tab t, const PageRef* pages, int n);
   // Back to the root page (its remembered state kept).
   void popToRoot(Tab t);
+  // A page no tab but the shown one keeps (the playlist picker): every other tab whose top is a
+  // page of `kind` (above its root: a root is never popped) loses it. The tabs popped, a bit each
+  // (1 << tab); 0: none. The current tab and its stack untouched.
+  uint8_t popTopsOf(uint8_t kind);
 
   // The page on screen, and each tab's.
   PageRef& top() { return stack_[idx(tab_)][depth_[idx(tab_)] - 1]; }

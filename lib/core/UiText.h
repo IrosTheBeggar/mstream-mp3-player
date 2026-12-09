@@ -252,11 +252,12 @@ inline constexpr int kSeekReadoutGap = 8;
 
 // ---- Now Playing's two menus (ui/NowPlayingPage; docs/QUEUE-MODES.md) ----
 // The navigation menu (a tap on the cover, the title, the artist or the
-// album): a 3-row sheet titled with the track's title, each row's detail
-// (Small, dim) right-aligned in what its label (Body) leaves
-// (sheet::detailRoom(): 183, 174 and 177 px): the artist or
-// library.no_artist_folder, the album or library.loose_tracks, the folder
-// cut from the left ("…/Daft Punk/Discovery").
+// album): a 4-row sheet titled with the track's title: Add to playlist…
+// (no detail), then the three Go to rows, each row's detail (Small, dim)
+// right-aligned in what its label (Body) leaves (sheet::detailRoom(): 183,
+// 174 and 177 px, unchanged): the artist or library.no_artist_folder, the
+// album or library.loose_tracks, the folder cut from the left ("…/Daft
+// Punk/Discovery").
 // Go to artist and Go to album open the folder entities Stage A keeps
 // (docs/METADATA.md 5.4), so their details name those: the artist's name
 // (its folder's, or the spelling its tags elected), the album's.
@@ -508,6 +509,10 @@ inline constexpr int kSearchClearW = 76 - 8;   // 68
 // kind_artist, _album, _song; Small, on a plate 5 px wider each side): the
 // canvas's chip, at most this wide.
 inline constexpr int kSearchKindW = 56;
+// The playlist picker's header (a page's, its ✕ at the left: the title from x 36, no pill, to
+// headerRight(0)): its title's room (Bold) and its line's under it (Small).
+inline constexpr int kPickTitleW = headerRight(0) - 36;  // 274
+static_assert(kPickTitleW == 274, "the picker's title runs from the ✕ (x 36) to x 310");
 
 // ---- the Library's names (ui/LibraryPage; librarytext, docs/METADATA.md 5.4) ----
 // An album of more than one disc: a divider row before each disc's first

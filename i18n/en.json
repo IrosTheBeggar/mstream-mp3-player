@@ -240,7 +240,7 @@
   },
   "toast.undone": "Undone",
   "@toast.undone": {
-    "context": "Toast after Undo worked.",
+    "context": "Toast after Undo worked; also a playlist add's Undo.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -251,7 +251,7 @@
   },
   "toast.nothing_to_undo": "Nothing to undo",
   "@toast.nothing_to_undo": {
-    "context": "Toast when Undo found nothing to take back.",
+    "context": "Toast when Undo found nothing to take back; also a playlist add's Undo.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -262,7 +262,7 @@
   },
   "toast.no_memory": "Not enough memory for that",
   "@toast.no_memory": {
-    "context": "Toast when a queue edit (play, add, remove, move) couldn't get the memory it needs; nothing changed.",
+    "context": "Toast when a queue edit (play, add, remove, move) couldn't get the memory it needs; nothing changed; also a playlist's add and its picker (an add's Undo short of memory keeps its toast instead).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -1270,9 +1270,18 @@
       "px": 296
     }
   },
+  "now_playing.add_to_playlist": "Add to playlist…",
+  "@now_playing.add_to_playlist": {
+    "context": "Now Playing's navigation sheet (a tap on the cover or the title), row 1, above Go to artist, album and folder (which stay where they were): adds the playing track to a playlist (the picker opens).",
+    "room": {
+      "font": "Body",
+      "px": 288
+    },
+    "bytes": 64
+  },
   "now_playing.go_to_artist": "Go to artist",
   "@now_playing.go_to_artist": {
-    "context": "Navigation sheet (tap on the cover/title): row 1 opens the track's artist in the Library; the artist's name is the detail.",
+    "context": "Navigation sheet (tap on the cover/title): row 2 opens the track's artist in the Library; the artist's name is the detail.",
     "room": {
       "font": "Body",
       "px": 288
@@ -1281,7 +1290,7 @@
   },
   "now_playing.go_to_album": "Go to album",
   "@now_playing.go_to_album": {
-    "context": "Navigation sheet row 2: opens the track's album.",
+    "context": "Navigation sheet row 3: opens the track's album.",
     "room": {
       "font": "Body",
       "px": 288
@@ -1290,7 +1299,7 @@
   },
   "now_playing.go_to_folder": "Go to folder",
   "@now_playing.go_to_folder": {
-    "context": "Navigation sheet row 3: opens the track's folder; the detail is the path cut from the left.",
+    "context": "Navigation sheet row 4: opens the track's folder; the detail is the path cut from the left.",
     "room": {
       "font": "Body",
       "px": 288
@@ -1299,7 +1308,7 @@
   },
   "now_playing.builtin_not_in_library": "A built-in track isn't in the Library",
   "@now_playing.builtin_not_in_library": {
-    "context": "Toast instead of the navigation menu when a built-in test track plays (queued from the console only).",
+    "context": "Toast instead of the navigation menu when a built-in test track plays (queued from the console only); also an add to a playlist whose tracks are all built-in test tones (queued from the console only).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -2080,7 +2089,7 @@
   },
   "playlist.new": "New playlist",
   "@playlist.new": {
-    "context": "The Playlists view's first row: makes a new playlist (the name pad opens).",
+    "context": "The Playlists view's first row: makes a new playlist (the name pad opens); also the playlist picker's first row (its Save adds what was held).",
     "room": {
       "font": "Body",
       "px": 204,
@@ -2090,7 +2099,7 @@
   },
   "playlist.new_sub": "Name it, then add from any list",
   "@playlist.new_sub": {
-    "context": "Under 'New playlist'.",
+    "context": "Under 'New playlist' (the view's, and the picker's).",
     "room": {
       "font": "Small",
       "px": 204,
@@ -2109,7 +2118,7 @@
   },
   "playlist.none_yet": "No playlists yet",
   "@playlist.none_yet": {
-    "context": "The Playlists view's line under 'New playlist' when this player has none.",
+    "context": "The Playlists view's line under 'New playlist' when this player has none; also the playlist picker's line under its New playlist row.",
     "room": {
       "font": "Body",
       "px": 300,
@@ -2145,7 +2154,7 @@
   },
   "playlist.empty_lines": "Hold an album, artist, folder or track,\nthen tap + Playlist.",
   "@playlist.empty_lines": {
-    "context": "Under 'Nothing in it yet': how to add tracks. '+ Playlist' is the hold sheet's button (playlists step 2b): keep its word.",
+    "context": "Under 'Nothing in it yet': how to add tracks. '+ Playlist' is library.action_playlist's word (less its '…'): keep them the same.",
     "room": {
       "font": "Small",
       "px": 304,
@@ -2174,7 +2183,7 @@
   },
   "playlist.cant_read": "Can't read this playlist",
   "@playlist.cant_read": {
-    "context": "A playlist's page when its file can't be read (gone, not whole, the card failed); also the toast when a Playlists row's sheet can't read one.",
+    "context": "A playlist's page when its file can't be read (gone, not whole, the card failed); also the toast when a Playlists row's sheet can't read one, or when a picked playlist can't be read.",
     "room": [
       {
         "font": "Body",
@@ -2237,7 +2246,7 @@
   },
   "playlist.made": "Made: {0}",
   "@playlist.made": {
-    "context": "Toast after a new playlist is made empty (its page shows), or from the queue with no track kept.",
+    "context": "Toast after a new playlist is made empty (its page shows), or from the queue with no track kept, or from the picker's New playlist when nothing could go in (test tones alone).",
     "room": {
       "font": "Body",
       "px": 158,
@@ -2258,7 +2267,7 @@
     "other": "Added {0} tracks to: {1}"
   },
   "@playlist.added_to": {
-    "context": "Toast after 'Save as a playlist…': the tracks saved, over the playlist's name (two lines), with View (opens it).",
+    "context": "Toast after an add to a playlist (the picker's pick, its New playlist, the Queue's Save as a playlist… through the picker) when every track went in: the tracks, over the playlist's name (two lines), with View (opens it), and Undo after a pick (not after a new playlist).",
     "room": {
       "font": "Body",
       "px": 158,
@@ -2272,6 +2281,38 @@
         "worst": 5000
       },
       "1": {
+        "means": "the playlist's name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "count": "0",
+    "bytes": 128
+  },
+  "playlist.added_some": {
+    "one": "Added {0} of {1} to: {2}",
+    "other": "Added {0} of {1} to: {2}"
+  },
+  "@playlist.added_some": {
+    "context": "Toast after an add to a playlist when not every track went in (some were in it already, it reached 5,000 tracks, or what was held had more than 5,000 or held test tones): how many of how many, over the playlist's name (two lines), with View (opens it), and Undo (takes the add back) after a pick (not after a new playlist).",
+    "room": {
+      "font": "Body",
+      "px": 158,
+      "layout": "toast",
+      "two_line_px": 204
+    },
+    "placeholders": {
+      "0": {
+        "means": "the tracks added (fewer than asked: the rest were in it already, past its 5,000, or test tones)",
+        "type": "digits",
+        "worst": 5000
+      },
+      "1": {
+        "means": "the tracks asked to add (what was held, its whole count)",
+        "type": "digits",
+        "worst": 99999
+      },
+      "2": {
         "means": "the playlist's name",
         "type": "text",
         "worst": "Sunday morning coffee"
@@ -2300,13 +2341,62 @@
   },
   "playlist.not_saved": "Couldn't save it to the card",
   "@playlist.not_saved": {
-    "context": "Amber note when Save couldn't write the playlist (no card, a write the card refused).",
+    "context": "Amber note when Save or an add couldn't write the playlist (no card, a write the card refused); also + Playlist… with no store.",
     "room": {
       "font": "Body",
       "px": 284,
       "layout": "toast",
       "two_line_px": 284
     },
+    "bytes": 128
+  },
+  "playlist.pick_title": "Add to playlist",
+  "@playlist.pick_title": {
+    "context": "The playlist picker's title (the page that adds what was held, the playing track or the ticked queue to a playlist), after its ✕; the item's line beside or under it (library.hold_title, a track's included: its title, 1 track; or queue.more_sheet_title).",
+    "room": {
+      "font": "Bold",
+      "px": 274,
+      "const": "uitext::kPickTitleW"
+    }
+  },
+  "playlist.already_in": "Already in: {0}",
+  "@playlist.already_in": {
+    "context": "Amber note when an add finds every track in the playlist already (nothing written): the playlist's name.",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
+    "placeholders": {
+      "0": {
+        "means": "the playlist's name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.tracks_full": {
+    "one": "Playlist full: {0} track at most",
+    "other": "Playlist full: {0} tracks at most"
+  },
+  "@playlist.tracks_full": {
+    "context": "Amber note when an add finds the playlist holding its 5,000 tracks (nothing written).",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
+    "placeholders": {
+      "0": {
+        "means": "the most tracks a playlist holds",
+        "type": "digits",
+        "worst": 5000
+      }
+    },
+    "count": "0",
     "bytes": 128
   },
   "library.action_play": "Play",
@@ -2331,11 +2421,30 @@
   },
   "library.action_queue": "+ Queue",
   "@library.action_queue": {
-    "context": "A Library row's action: add to the end of the queue ('+' = add). Also the Folders root's second button.",
+    "context": "A Library row's action: add to the end of the queue ('+' = add). Also the Folders root's second button, and the long-press sheet's last row, its left half (+ Playlist… right of it).",
+    "room": [
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 81
+      },
+      {
+        "font": "Body",
+        "else": "Small",
+        "px": 144,
+        "const": "sheet::kSplitLabelW"
+      }
+    ],
+    "bytes": 64
+  },
+  "library.action_playlist": "+ Playlist…",
+  "@library.action_playlist": {
+    "context": "The Library's long-press sheet (also a listening stats shelf's): its last row's right half, '+ Queue' (library.action_queue) left of it: adds what was held to a playlist ('+' = add; '…': the picker opens: a new playlist, or one of this player's). playlist.empty_lines quotes its word (less the '…'): keep them the same.",
     "room": {
       "font": "Body",
       "else": "Small",
-      "px": 81
+      "px": 144,
+      "const": "sheet::kSplitLabelW"
     },
     "bytes": 64
   },
@@ -2375,7 +2484,7 @@
     "other": "{0}, {1} tracks"
   },
   "@library.hold_title": {
-    "context": "The hold sheet's title on an artist, album or folder: its name and how many tracks.",
+    "context": "The hold sheet's title on an artist, album or folder: its name and how many tracks; also the playlist picker's line under its title (made for its 274 px), a track's too: its title, 1 track (the 'one' form).",
     "room": {
       "font": "Small",
       "px": 226
@@ -2734,7 +2843,7 @@
   },
   "library.empty_nothing": "Nothing here",
   "@library.empty_nothing": {
-    "context": "An empty list's line (the default for any list); also a toast when a Playlists row's Play, Play next or + Queue finds a playlist whose lines are none of the library's tracks (its page says the same).",
+    "context": "An empty list's line (the default for any list); also a toast when a Playlists row's Play, Play next or + Queue finds a playlist whose lines are none of the library's tracks (its page says the same); also the playlist picker with no list read.",
     "room": [
       {
         "font": "Body",
@@ -4017,7 +4126,7 @@
   },
   "stats.made_up": "Made-up stats: look only",
   "@stats.made_up": {
-    "context": "Toast when Play, Play next, + Queue, Auto DJ from here, Shuffle all or Try again is tapped on a listening stats page while a made-up test view is on (console command uiSx<n>, docs/LISTENING-STATS.md 9.3): the figures are invented, so nothing is played or asked. As library.synthetic.",
+    "context": "Toast when Play, Play next, + Queue, + Playlist…, Auto DJ from here, Shuffle all or Try again is tapped on a listening stats page while a made-up test view is on (console command uiSx<n>, docs/LISTENING-STATS.md 9.3): the figures are invented, so nothing is played or asked. As library.synthetic.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -4468,7 +4577,7 @@
     "other": "{0} of {1} selected"
   },
   "@queue.more_sheet_title": {
-    "context": "The More sheet's title with tracks ticked (with none: 'Queue, 16 tracks', library.hold_title).",
+    "context": "The More sheet's title with tracks ticked (with none: 'Queue, 16 tracks', library.hold_title); also the playlist picker's line under its title from the Queue.",
     "room": {
       "font": "Small",
       "px": 226,
@@ -4491,7 +4600,7 @@
   },
   "queue.save_as_playlist": "Save as a playlist…",
   "@queue.save_as_playlist": {
-    "context": "More sheet row 1: the ticked tracks (or the whole queue) as a new playlist; the name pad opens. Its detail is library.tracks_n.",
+    "context": "More sheet row 1: the ticked tracks (or the whole queue) to a playlist: the picker opens (a new playlist, or one of this player's). Its detail is library.tracks_n.",
     "room": {
       "font": "Body",
       "px": 288

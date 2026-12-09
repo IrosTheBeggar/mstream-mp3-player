@@ -7,7 +7,8 @@
 // what plays now and its mark in the rows, an album's cover arriving, the
 // rail's names, and what a row or a container does: Play, Play next and
 // + Queue, each with a toast and Undo (and View after an add: the Queue at
-// the added tracks), a held row's sheet, "Auto DJ from here". Browsing a
+// the added tracks), a held row's sheet (Play, Play next, + Queue |
+// + Playlist…: the playlist picker), "Auto DJ from here". Browsing a
 // synthetic library ('uil<n>' on the console, to see the lists at the
 // scale of thousands) is look-only: its ids aren't the player's.
 #include <algorithm>
@@ -62,8 +63,9 @@ const LibraryIndex* LibraryTabPage::index() const {
   }
 }
 
+// The store's list: the Playlists root's, or the picker's.
 const playlist::Catalogue* LibraryTabPage::catalogue() const {
-  return playlistsRoot() ? const_cast<Ui&>(ui_).host().playlists() : nullptr;
+  return playlistsRoot() || playlistPick() ? const_cast<Ui&>(ui_).host().playlists() : nullptr;
 }
 
 const playlist::Doc* LibraryTabPage::playlistDoc() const {
@@ -241,9 +243,11 @@ void LibraryTabPage::home() { ui_.list().scrollTo(0); }
 // Two levels down (the root > an artist > an album), the root crumb; never
 // on the search's results, whose ‹ goes back to the keys (the pill there
 // was the count's: a double tap would have left the search), nor on a
-// playlist's page (the header's one pill is its edit mode's, 2c's).
+// playlist's page (the header's one pill is its edit mode's, 2c's), nor on
+// the playlist picker (its header's only control is its ✕).
 bool LibraryTabPage::crumb() const {
-  return kind_ != PageKind::SearchResults && kind_ != PageKind::Playlist && ui_.nav().depth() > 2;
+  return kind_ != PageKind::SearchResults && kind_ != PageKind::Playlist && kind_ != PageKind::PlaylistPick &&
+         ui_.nav().depth() > 2;
 }
 
 bool LibraryTabPage::animating() const { return ui_.list().animating(); }
@@ -345,6 +349,15 @@ void LibraryTabPage::act(const IdView& span, int32_t start, int action, const ch
   // A single track is called by its title.
   char what[96];
   if (span.count == 1 || start >= 0) titleOf(span[start >= 0 ? static_cast<uint32_t>(start) : 0], what, sizeof(what));
+  // "+ Playlist…" (the hold sheet's right half): no queue edit. The ids
+  // (their first 5,000) go to the playlist picker, which the Ui pushes once
+  // this sheet's answer is done (Ui::pickPlaylist()): a container by its
+  // name and whole count, one track by its title.
+  if (action == libraryparts::kToPlaylist) {
+    const bool one = span.count == 1 && !(name && name[0]);
+    ui_.pickPlaylist(span, one ? what : name);  // ("Discovery, 14 tracks"; a track's "<title>, 1 track")
+    return;
+  }
   // An add is read off the queue after the call (queueview::addOutcome()),
   // never worked out before it: the call first takes a gapless join the
   // backend has heard, which moves the current entry, and what an add can
@@ -441,7 +454,8 @@ void LibraryTabPage::act(const IdView& span, int32_t start, int action, const ch
                 outcome);
   if (full) {
     // Nothing changed: the Undo (and View) the last toast offered stay on
-    // the note (docs/QUEUE-MODES.md 15.5).
+    // the note (docs/QUEUE-MODES.md 15.5): the queue's; a playlist's toast
+    // keeps neither (Ui::refuse()).
     char note[128];
     trnf(note, sizeof(note), S::queue_cap_full, QueueModel::kMaxEntries, uistr::grouped(QueueModel::kMaxEntries));
     ui_.refuse(note);
@@ -471,10 +485,18 @@ void LibraryTabPage::onHold(uint32_t row) {
     return;
   }
   char title[128];
+  // Every sheet's last row is split, "+ Queue | + Playlist…" (the
+  // playlists design's Hold frame): a sheet holds 4 rows, and a track Auto
+  // DJ knows uses them, so + Playlist… takes the right half of + Queue's
+  // row; Play and Play next stay where the thumb knows them. Its right half
+  // leaves the page: the playlist picker is pushed over the sheet
+  // (Ui::pickPlaylist()), the page not drawn again first; a refusal there
+  // stays, the page drawn under its toast.
   if (held_.kind == RowKind::Playlist) {
     // A Playlists row (the playlists design's hold({type:'pl'})): Play,
-    // Play next and + Queue (no Auto DJ row), the file read at the act
-    // (LibraryPage::actPlaylist()). Its name and the tracks its header says.
+    // Play next and + Queue | + Playlist… (no Auto DJ row), the file read
+    // at the act (LibraryPage::actPlaylist()). Its name and the tracks its
+    // header says.
     const playlist::Catalogue* c = catalogue();
     const playlist::Entry* e = c ? c->find(held_.id) : nullptr;
     if (!e) {
@@ -485,7 +507,9 @@ void LibraryTabPage::onHold(uint32_t row) {
                            sizeof(title));
     heldDj_ = false;
     const char* const rows[3] = {tr(kActions[0]), tr(kActions[1]), tr(kActions[2])};
-    ui_.openSheet(this, title, rows, 3, nullptr, /*primary=*/0);  // Play
+    const char* const details[3] = {nullptr, nullptr, tr(S::library_action_playlist)};
+    ui_.openSheet(this, title, rows, 3, details, /*primary=*/0, -1, nullptr, /*split=*/true);  // Play
+    ui_.sheetLeaves(3);
     return;
   }
   LibraryIndex::Span span;
@@ -509,13 +533,19 @@ void LibraryTabPage::onHold(uint32_t row) {
   heldDj_ = (held_.kind == RowKind::Track || held_.kind == RowKind::File || held_.kind == RowKind::Ranked) && real() &&
             s.autoDj.usable && !s.libraryFenced && ui_.host().autoDjHasNeighbours(held_.id);
   const char* const rows[4] = {tr(S::library_autodj_here), tr(kActions[0]), tr(kActions[1]), tr(kActions[2])};
+  const char* const details[4] = {nullptr, nullptr, nullptr, tr(S::library_action_playlist)};
   if (heldDj_) {
-    ui_.openSheet(this, title, rows, 4, nullptr, /*primary=*/1);  // Play
+    ui_.openSheet(this, title, rows, 4, details, /*primary=*/1, -1, nullptr, /*split=*/true);  // Play
+    ui_.sheetLeaves(4);
   } else {
-    ui_.openSheet(this, title, rows + 1, 3, nullptr, /*primary=*/0);  // Play
+    ui_.openSheet(this, title, rows + 1, 3, details + 1, /*primary=*/0, -1, nullptr, /*split=*/true);  // Play
+    ui_.sheetLeaves(3);
   }
 }
 
+// The 4-row sheet's first row is Auto DJ from here: the rest shift by one,
+// so the split row's right half (answering n) is action 3, kToPlaylist, on
+// both sheet sizes.
 void LibraryTabPage::onSheet(int choice) {
   if (choice < 0 || held_.kind == RowKind::None) return;
   const RowRef r = held_;

@@ -4,8 +4,8 @@
 // What the Library tab's two list pages say and draw alike
 // (ui/LibraryPage, the Library's own lists; ui/StatsPage, the listening
 // stats' pages; what they share as a page is LibraryTabPage): the three
-// actions' names, the stats rows' recipe and the hub's bars icon, an
-// album's row, and a place on the tab for Ui::push().
+// actions' names and + Playlist…'s action, the stats rows' recipe and the
+// hub's bars icon, an album's row, and a place on the tab for Ui::push().
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +25,11 @@ namespace libraryparts {
 // Play, Play next, + Queue: a container's bar, a row's, a held row's sheet.
 inline constexpr uistr::S kActions[3] = {uistr::S::library_action_play, uistr::S::library_action_play_next,
                                          uistr::S::library_action_queue};
+// A held row's sheet's last row's right half ("+ Playlist…", the split
+// row): its action, one past + Queue's (LibraryTabPage::onSheet()'s shift
+// gives it on both sheet sizes). act() hands its ids to the playlist
+// picker.
+inline constexpr int kToPlaylist = 3;
 
 // The stats' row recipe (docs/LISTENING-STATS.md 7.4; the Artists root's
 // entry row was drawn by it too until the view tiles, 7.3): the icon

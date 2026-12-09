@@ -2064,11 +2064,26 @@ device MUST NOT write `/.mstream` in any other role.
   up to 4 a listing: whole (its header, then exactly the lines it says,
   the last ended), renamed `<id>.txt` and listed; torn, removed; no
   verdict (the card failed the read, or its records are damaged), kept.
-  The step writes only new files: none is ever rewritten, so its
-  `replace()` never makes a twin; one comes only from a cut inside a
+  Step 2a wrote only new files: none was ever rewritten, so its
+  `replace()` never made a twin; one came only from a cut inside a
   Save's rename (`<id>.txt` and `<id>.tmp` on one chain: the next
-  listing renames the tmp `<id>.xl1`, the rule below). The software
-  doesn't read them (2.11's row).
+  listing renames the tmp `<id>.xl1`, the rule below). *Since
+  2026-12-09* (the playlists' step 2b) an add to a playlist and its Undo
+  rewrite `<id>.txt`: through `<id>.tmp` (written whole, synced, closed)
+  and `replace()`, the old file removed, or renamed to the next twin when
+  it shares a twin's chain. A cut between the remove and the rename
+  leaves the tmp alone, whole: the next listing promotes it (the new
+  file). A tmp beside its `<id>.txt` on a chain of its own (a cut before
+  the swap) is removed unchecked: the old file stands. A cut inside the
+  rename leaves both on one chain, and the listing (or the add's or the
+  Undo's own settle, at once, when its swap fails) moves the tmp to a
+  twin, `<id>.xl1`, the file the new one; each listing counts the twins
+  left and logs them, and the card wants a disk check (a twin is removed
+  only by a settle of its own playlist's tmp, a listing's or a failed
+  swap's, and only once it shares no chain: those a disk check parts
+  stay, counted, until then). Never torn: test_playlist_files cuts an
+  add and an Undo at every step of their writes. The software doesn't
+  read them (2.11's row).
 - **`device.txt`** is written through `device.tmp` and a rename.
 - **A cut inside one of these renames** (2.12.1, "Cut renames") leaves
   `X` and `X.tmp` on one cluster chain, and the device's next write of
@@ -4170,9 +4185,11 @@ falls from about 50 ms to about 2 ms (ESTIMATED, metascan section 5.2).
 | qfp checks (only after a PC wrote times the skew rule can't explain) | none | at most about 2.7 min once |
 | The update step's pause (3.4.2) | under 0.1 s | about 9-12 s idle, 11-14 s while an MP3 plays (a 20k-line queue; a full one since the cap is about 1-1.5 s less) |
 | MPDJ's whole-file check | none (MPDJ v2 has none: each slot is checked as it is read, AUTODJ-INDEX.md 8.5) | none (v1's DJNB check was 3.5-5 s of reads, 6 MB) |
-| The player's playlists listed (2026-12-08, the playlists' step 2a: at the Playlists view's way in, or a name pad's open with no list held; at the listener's act, not the boot) | ms (a few playlists) | about 0.4-1 s at the cap of 200 playlists (each file's open, 2-5 ms, and its first sector) |
+| The player's playlists listed (2026-12-08, the playlists' step 2a: at the Playlists view's way in, or a name pad's open with no list held; since step 2b at the playlist picker's way in too, at an add with no list held (the console's `Ya`), and again by a Playlists view under the picker once it goes, a pick or its ✕; at the listener's act, not the boot) | ms (a few playlists) | about 0.4-1 s at the cap of 200 playlists (each file's open, 2-5 ms, and its first sector) |
 | A playlist's page read (its file whole, a `findTrack` a line, as the queue's) | about 60-70 ms at 500 lines | about 0.5 s at the cap of 5,000 lines |
 | A playlist saved (its tmp in 4 KB pieces, the sync, the rename) | ms | about 0.4 s of writes at 5,000 tracks, with the sync and the rename |
+| An add to a playlist (2026-12-09, the playlists' step 2b: its file read twice, once to find what is in it already and once to copy it, and written once through its tmp; at the picker's pick) | about 0.07-0.14 s into 50 lines, 0.15-0.25 s into 500 | about 1.1 s into a playlist near 5,000 lines |
+| Its Undo (the file read once and written once through its tmp) | less than the add into the same file (read once, not twice) | about 0.8 s near the cap |
 
 If L2 measures more than 3 s for the queue, a binary fast path (track ids
 saved with the index's build stamp, used when the stamp matches) can come
