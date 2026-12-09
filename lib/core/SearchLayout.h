@@ -11,11 +11,12 @@
 // the other boards the Output tab's Search keys picks (the phone keys, the
 // smart keys and QWERTY, each in its own section below) and the key ids
 // every board shares; the keys page's header (the back zone, the field,
-// the count pill); and the Library root's header that leads there (the
-// search button, the view pill, their hits, the mood-filter dot; the tiles
-// the pill opens are lib/core/ViewTiles'). ui/SearchPage and ui/LibraryPage
-// draw them; the jump grid (ui/Overlays) shares the letter grid's look and
-// its numbers.
+// the count pill); the name pad's header (searchlayout::name, ui/NamePad:
+// the keys page's, Save in the count pill's place); and the Library root's
+// header that leads there (the search button, the view pill, their hits,
+// the mood-filter dot; the tiles the pill opens are lib/core/ViewTiles').
+// ui/SearchPage, ui/NamePad and ui/LibraryPage draw them; the jump grid
+// (ui/Overlays) shares the letter grid's look and its numbers.
 //
 // The keys: the jump grid's geometry (JumpGrid's 44 x 41 cells from (6,
 // 74)): key c (0-27) is 40 x 37, radius 8, at x 8 + 44 (c % 7), y 76 + 41
@@ -554,6 +555,28 @@ enum Hit : int { kHitNone = 0, kHitBack = 1, kHitPill = 2 };
 constexpr int headerHit(int x, bool rightEdge, bool pill) {
   return x < kBackZoneX ? kHitBack : pill && (x >= uitext::kHeaderPillZoneX || rightEdge) ? kHitPill : kHitNone;
 }
+
+// ---- the name pad's header (the playlists design's Name frame; ui/NamePad), strip coordinates ----
+// The keys page's ‹, field, caret and rule, its keys and their hits (keyAt()); no magnifier, so the
+// text from x 44; Save at the count pill's place, as wide as its label (Bold within
+// uitext::kNameSaveTextW, else Small) and 12 px each side, no chevron; the hint (the default name,
+// Body DIM) 2 px after the caret while nothing is typed.
+namespace name {
+inline constexpr int kTextX = kFieldX + 12;                        // 44
+inline constexpr int kHintX = kTextX + kCaretW + kPlaceholderGap;  // 48
+constexpr int saveW(int textW) { return textW + 2 * kPillTextPad; }
+constexpr int saveX(int w) { return pillX(w); }
+constexpr int textRoom(int fw) { return kFieldX + fw - kFieldPad - kTextX - kCaretGap - kCaretW; }
+constexpr int caretX(int textW) { return textW > 0 ? kTextX + textW + kCaretGap : kTextX; }
+constexpr int hintRoom(int fw) { return kFieldX + fw - kFieldPad - kHintX; }
+// 1 ‹ (x < 56), 2 Save (from uitext::headerPillZoneX(saveX, false), or the right edge), 0 nothing.
+constexpr int hit(int x, bool rightEdge, int saveX) {
+  return x < kBackZoneX ? kHitBack : rightEdge || x >= uitext::headerPillZoneX(saveX, false) ? kHitPill : kHitNone;
+}
+static_assert(kTextX == 44 && kHintX == 48, "the canvas's text and hint");
+static_assert(fieldW(saveW(44)) == 210, "English's Save leaves the canvas's 210 px field");
+static_assert(textRoom(fieldW(saveW(uitext::kNameSaveTextW))) >= 150, "the widest Save leaves the text 150 px");
+}  // namespace name
 
 // ---- the Library root's header (strip coordinates) ----
 inline constexpr int kPlateX = 6, kPlateY = 4, kPlateW = 308, kPlateH = 28, kPlateR = 10;

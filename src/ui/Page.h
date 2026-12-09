@@ -48,9 +48,12 @@ enum class PageKind : uint8_t {
   // pushed: nothing shows once that has changed).
   Search,
   SearchResults,
-  // Output > Equalizer: its preset, five bands and level (docs/EQ.md). The
-  // last: the kinds before it keep their numbers.
+  // Output > Equalizer: its preset, five bands and level (docs/EQ.md).
   Eq,
+  // A playlist's page (the Library's list of its tracks: LibraryPage's; id:
+  // the playlist's, its file's 8 hex digits, kept for life). The last: the
+  // kinds before it keep their numbers.
+  Playlist,
 };
 // PageRef::id of the Language page shown as a fresh unit's first screen
 // (no back arrow; a pick goes on to the touch check and the tips).
@@ -58,8 +61,10 @@ constexpr uint32_t kFirstBootPicker = 1;
 // The Library root's views (its PageRef::id; NVS "ui"/"lib_view" keeps the
 // one a view tile picked: nvslayout::libraryViewFrom()). Still called
 // segments, after the three the root's header had until the view pill.
-enum class LibrarySegment : uint8_t { Artists = 0, Albums = 1, Folders = 2 };
-inline constexpr uint32_t kLibrarySegments = 3;
+// Playlists: the playlists design's step 2a, this player's playlists
+// (/.player/playlists).
+enum class LibrarySegment : uint8_t { Artists = 0, Albums = 1, Folders = 2, Playlists = 3 };
+inline constexpr uint32_t kLibrarySegments = 4;
 const char* pageKindName(uint8_t kind);
 
 // PageRef::scrollPx for a page opened from Now Playing: open at the playing

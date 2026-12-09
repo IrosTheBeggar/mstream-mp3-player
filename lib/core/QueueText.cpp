@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "TextLines.h"
+
 namespace queuetext {
 
 namespace {
@@ -73,46 +75,6 @@ bool parseHeader(const char* line, Header* h) {
   h->shuffled = shuffled;
   return true;
 }
-
-// Lines from a source, through a small buffer. A line longer than the
-// buffer comes back as `overflow` (its text cut), so it matches nothing.
-class LineReader {
-public:
-  explicit LineReader(ByteSource& in) : in_(in) {}
-
-  // False at the end. `line` is NUL-terminated, without "\r\n".
-  bool next(char** line, bool* overflow) {
-    size_t n = 0;
-    bool any = false;
-    *overflow = false;
-    for (;;) {
-      if (at_ == have_) {
-        have_ = in_.read(chunk_, sizeof(chunk_));
-        at_ = 0;
-        if (have_ == 0) break;
-      }
-      any = true;
-      const char c = chunk_[at_++];
-      if (c == '\n') break;
-      if (n + 1 < sizeof(line_)) {
-        line_[n++] = c;
-      } else {
-        *overflow = true;
-      }
-    }
-    if (!any) return false;
-    if (n && line_[n - 1] == '\r') --n;
-    line_[n] = 0;
-    *line = line_;
-    return true;
-  }
-
-private:
-  ByteSource& in_;
-  char chunk_[256];
-  char line_[kRankRoom + TrackCatalog::kMaxPath + 2];  // (version 2: the rank first)
-  size_t at_ = 0, have_ = 0;
-};
 
 // A block of exactly `n` words from the hooks, given back at the end of
 // the read. The header says how many lines follow, so the read's ids (and,
@@ -217,7 +179,10 @@ bool writeEntry(const TrackCatalog& catalog, uint32_t track, bool shuffled, uint
 Restored read(ByteSource& in, const TrackCatalog& catalog, QueueModel& q, int32_t (*pickCurrent)(const Header&, void*),
               void* ctx, MemorySink::AllocFn alloc, MemorySink::FreeFn release, UnknownLines* unknown) {
   Restored r;
-  LineReader lines(in);
+  // The line reader's buffers, on this stack as they always were (textlines::LineReader).
+  char chunk[256];
+  char lineBuf[kRankRoom + TrackCatalog::kMaxPath + 2];  // (version 2: the rank first)
+  textlines::LineReader lines(in, chunk, sizeof(chunk), lineBuf, sizeof(lineBuf));
   char* line = nullptr;
   bool overflow = false;
   if (!lines.next(&line, &overflow) || overflow || !parseHeader(line, &r.header)) return r;

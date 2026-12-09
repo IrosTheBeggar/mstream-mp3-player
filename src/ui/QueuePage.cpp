@@ -18,10 +18,12 @@
 //     what was added and highlights it (the review's graft; the toast's
 //     View does the same at once).
 //   - A long press (or Edit) is selection mode: checkboxes, All / None,
-//     and a bar under the list: Remove, Play next, and Clear (a sheet:
-//     "Clear up next" keeps the playing song, "Clear queue" stops it and
-//     asks first). The bar sits in the LCD's fixed area under a shorter
-//     scroll band, so it stays put while the list scrolls.
+//     and a bar under the list: Remove, Play next, and More… (a sheet:
+//     "Save as a playlist…" the ticked tracks, or with none the whole
+//     queue, through the name pad; "Clear up next" keeps the playing song,
+//     "Clear queue" stops it and asks first). The bar sits in the LCD's
+//     fixed area under a shorter scroll band, so it stays put while the
+//     list scrolls.
 //   - Every edit shows a toast with Undo.
 //   - A track that failed to play keeps a small amber "!".
 //   - Coming back to a queue that changed meanwhile (Play on an album
@@ -32,7 +34,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "LibraryText.h"
 #include "QueueView.h"
+#include "SheetLayout.h"
 #include "TrackCatalog.h"
 #include "UiStrings.h"
 #include "UiText.h"
@@ -62,6 +66,37 @@ uint32_t hintMs(void* ctx, uint32_t id) { return static_cast<const TrackCatalog*
 
 // "Removed 3 tracks", "Playing next: 1 track", "Cleared 12 tracks".
 void plural(char* buf, size_t size, S id, uint32_t n) { trnf(buf, size, id, n, n); }
+
+// The More… sheet (selection mode's third button; the playlists canvas's
+// Elsewhere, which="queue"): "Save as a playlist…" with its count (the
+// ticked tracks, or with none the whole queue), "Clear up next", "Clear
+// queue" (red: it asks first). Its title "12 of 16 selected", with none
+// ticked "Queue, 16 tracks". (A frame of its own: its texts are never on
+// onEvent()'s.)
+__attribute__((noinline)) void openMoreSheet(Ui& ui, OverlayOwner* owner, uint32_t picked, uint32_t size) {
+  const uint32_t n = picked ? picked : size;
+  char title[96], detail[64];
+  if (picked) {
+    trnf(title, sizeof(title), S::queue_more_sheet_title, picked, picked, size);
+  } else {
+    librarytext::holdTitle(Fonts::instance().fit(Font::Small), sheet::kTitleW, tr(S::queue_title), size, title,
+                           sizeof(title));
+  }
+  trnf(detail, sizeof(detail), S::library_tracks_n, n, uistr::grouped(n));
+  const char* const rows[3] = {tr(S::queue_save_as_playlist), tr(S::queue_clear_up_next), tr(S::queue_clear_all)};
+  const char* const details[3] = {detail, tr(S::queue_clear_up_next_detail), tr(S::queue_clear_all_detail)};
+  ui.openSheet(owner, title, rows, 3, details, -1, /*danger=*/2);
+}
+
+// Clear queue, the one edit that stops the music: asked once more. (A
+// frame of its own: its body's 256 B are never on onSheet()'s, under which
+// Save as a playlist… reads the playlists' folder for the name pad.)
+__attribute__((noinline)) void askClearQueue(Ui& ui, OverlayOwner* owner, uint32_t n) {
+  const char* const buttons[2] = {tr(S::dialog_cancel), tr(S::queue_clear_confirm_button)};
+  char body[256];
+  trnf(body, sizeof(body), S::queue_clear_confirm_body, n, n);
+  ui.openDialog(owner, tr(S::queue_clear_confirm_title), body, buttons, 2, true);
+}
 }  // namespace
 
 QueuePage::QueuePage(Ui& ui) : Page(ui), selection_(psramAlloc, psramFree) {}
@@ -342,6 +377,10 @@ void QueuePage::setSelecting(bool on) {
   Serial.printf("[ui] queue: selection mode %s\n", on ? "on" : "off");
 }
 
+void QueuePage::endSelecting() {
+  if (selecting_) setSelecting(false);
+}
+
 void QueuePage::drawBar() {
   if (!selecting_) return;
   M5Canvas& c = gfx::strip();
@@ -385,15 +424,14 @@ void QueuePage::drawBar() {
     f.draw(c, f.fitting(Font::Body, label, room), label, kNextX + kNextW / 2, 21, room, on ? col::TXT : col::FAINT, fill,
            Fonts::Align::Centre);
   }
-  // Clear...: red outline.
+  // More…: a plain button (Clear…'s red outline until playlists step 2a:
+  // its sheet's danger is its last row now, Clear queue).
   {
-    const uint16_t fill = barPressed_ == 2 ? col::ROW_SEL : col::SURF;
+    const uint16_t fill = barPressed_ == 2 ? col::BTN_HI : col::BTN;
     c.fillRoundRect(kClearX, 5, kClearW, 32, 8, fill);
-    c.drawRoundRect(kClearX, 5, kClearW, 32, 8, col::RED);
-    c.drawRoundRect(kClearX + 1, 6, kClearW - 2, 30, 7, col::RED);
-    const char* label = tr(S::queue_clear_bar);
+    const char* label = tr(S::queue_more_bar);
     const int room = kClearW - uitext::kQueueClearPad;
-    f.draw(c, f.fitting(Font::Body, label, room), label, kClearX + kClearW / 2, 21, room, col::RED, fill,
+    f.draw(c, f.fitting(Font::Body, label, room), label, kClearX + kClearW / 2, 21, room, col::TXT, fill,
            Fonts::Align::Centre);
   }
   gfx::push(c, 0, kBarY, kW, kEditBarH);
@@ -500,15 +538,50 @@ void QueuePage::onSheet(int choice) {
   if (ask_ != Ask::ClearSheet) return;
   ask_ = Ask::None;
   if (choice == 0) {
-    clearUpNext();
+    // Save as a playlist…: the ticked tracks in queue order (BitSet::list()
+    // gives the positions ascending: play order), or with none ticked the
+    // whole queue, stashed in the store (UiHost::playlistStash()) for the
+    // name pad's Save. Its Save ends selection mode (endSelecting()); a
+    // cancel keeps it, the ticks with it.
+    if (fenced()) return;  // (selection mode ends, the note)
+    const uint32_t picked = selection_.count(), size = ui_.queue().size();
+    if (picked && content_ != ui_.queue().contentVersion()) {
+      // The queue moved under the sheet (update() doesn't run under a
+      // modal): the ticks are positions in the old one.
+      setSelecting(false);
+      ui_.input().missBuzz();
+      Serial.println("[ui] queue: Save as a playlist: the queue changed under the sheet: nothing saved");
+      return;
+    }
+    const uint32_t n = picked ? picked : size;
+    if (n == 0) return;
+    uint32_t* ids = ui_.host().playlistStash(n);
+    if (!ids) {
+      // (No store, the flash fallback or no PSRAM at boot: the name pad's
+      // own refusal; else no memory. Its [playlist] line says which.)
+      if (ui_.host().playlistsAvailable()) {
+        ui_.toast(tr(S::toast_no_memory), false);
+      } else {
+        ui_.warn(tr(S::playlist_not_saved));
+      }
+      return;
+    }
+    const QueueModel& q = ui_.queue();
+    if (picked) {
+      uint32_t got = selection_.list(ids, n);
+      for (uint32_t k = 0; k < got; ++k) ids[k] = q.trackAt(ids[k]);
+      while (got < n) ids[got++] = QueueModel::kNone;  // (never: count() is what list() gives; no path, left out)
+    } else {
+      for (uint32_t p = 0; p < n; ++p) ids[p] = q.trackAt(p);
+    }
+    Serial.printf("[ui] queue: Save as a playlist: %lu %s\n", static_cast<unsigned long>(n),
+                  picked ? "selected" : "(the whole queue)");
+    ui_.openNamePad(NamePad::For::FromQueue);
   } else if (choice == 1) {
-    // The one edit that stops the music: asked once more.
-    const char* const buttons[2] = {tr(S::dialog_cancel), tr(S::queue_clear_confirm_button)};
-    char body[256];
-    const uint32_t n = ui_.state().queueSize;
-    trnf(body, sizeof(body), S::queue_clear_confirm_body, n, n);
+    clearUpNext();
+  } else if (choice == 2) {
     ask_ = Ask::ClearConfirm;
-    ui_.openDialog(this, tr(S::queue_clear_confirm_title), body, buttons, 2, true);
+    askClearQueue(ui_, this, ui_.state().queueSize);
   }
 }
 
@@ -562,10 +635,8 @@ void QueuePage::onEvent(const InputEvent& e) {
         } else if (b == 1) {
           playSelectedNext();
         } else {
-          const char* const rows[2] = {tr(S::queue_clear_up_next), tr(S::queue_clear_all)};
-          const char* const details[2] = {tr(S::queue_clear_up_next_detail), tr(S::queue_clear_all_detail)};
-          ask_ = Ask::ClearSheet;
-          ui_.openSheet(this, tr(S::queue_clear_sheet_title), rows, 2, details, -1, /*danger=*/1);
+          ask_ = Ask::ClearSheet;  // (the More… sheet since playlists step 2a: Pages.h keeps its name)
+          openMoreSheet(ui_, this, selection_.count(), ui_.state().queueSize);
         }
       } else if (e.type == T::DragStart || e.type == T::Release || e.type == T::Cancel) {
         if (barPressed_ >= 0) {

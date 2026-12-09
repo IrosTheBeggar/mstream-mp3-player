@@ -13,6 +13,7 @@
 #include "OutputModel.h"
 #include "PlayGate.h"
 #include "PlaybackController.h"
+#include "PlaylistText.h"
 #include "QueueView.h"
 #include "SpeakerPace.h"
 #include "StatsView.h"
@@ -310,7 +311,7 @@ public:
   // app/NvsLater).
   virtual void saveSearchKeys(int board) = 0;
   // The Library's view, picked on the view tiles (0 Artists, 1 Albums, 2
-  // Folders: LibrarySegment): queued, and written once the taps rest (NVS
+  // Folders, 3 Playlists: LibrarySegment): queued, and written once the taps rest (NVS
   // "ui"/"lib_view", app/NvsLater); Ui::begin() reads it at the next boot.
   virtual void saveLibraryView(int view) = 0;
 
@@ -395,6 +396,65 @@ public:
   // for 1-9 no view stands on a real snapshot. The default is a host with
   // no play log's (statsview::madeUpNoLog(), as app/PlayHistory's).
   virtual bool statsMadeUp(uint8_t n) { return statsview::madeUpNoLog(n); }
+
+  // ---- playlists (app/PlaylistStore; docs/ARCHITECTURE.md "Playlists") ----
+  // This player's playlists, /.player/playlists/<8 hex>.txt on the card. Every block is the store's
+  // (PSRAM), made on the listener's own navigation and given back at its end (nothing held): the
+  // list (the Playlists view's while it shows, or the name pad's for the pad's life: read at its open
+  // when none is held, given back at its close), one playlist read whole (its page, or a Playlists
+  // row's sheet for the act), the queue's tracks while the name pad saves them; all given back by the
+  // library update's memory check (main.cpp's updateGiveBack()) and counted in its alsoFreed. Read
+  // anew at each draw and act, never kept.
+  // Each has a default that reads as a host with no store, so a host without them still builds.
+  // The card's FatFs (not the flash fallback) and a store: playlists can be read and made.
+  virtual bool playlistsAvailable() const { return false; }
+  // The list: read now (synchronous, its [playlist] line) unless held. Null: none (no store, the fence,
+  // the card held, failed or out, no memory; an empty or missing folder holds a list of 0).
+  virtual const playlist::Catalogue* playlistsList(const char* why) {
+    (void)why;
+    return nullptr;
+  }
+  virtual const playlist::Catalogue* playlists() const { return nullptr; }  // as held; null: none
+  // The list given back (its line); nothing held: nothing, no line.
+  virtual void playlistsRelease(const char* why) { (void)why; }
+  // How many <id>.txt (the view tile's count): the held list's, else one pass over the folder's names,
+  // kept until a create or another index. False: not known.
+  virtual bool playlistsCount(uint32_t* n) {
+    (void)n;
+    return false;
+  }
+  // One playlist read whole now (its page, a Playlists row's sheet), replacing one held.
+  virtual playlist::Opened playlistOpen(uint32_t id) {
+    (void)id;
+    return playlist::Opened::NoStore;
+  }
+  virtual const playlist::Doc* playlistDoc() const { return nullptr; }
+  virtual void playlistClose(const char* why) { (void)why; }
+  // "Save as a playlist…": a block of exactly `n` ids for the caller to fill at once (the live
+  // index's buildStamp() noted with it); a stash held is dropped first. Null: no store, no index,
+  // n 0 or past 5,000, no memory.
+  virtual uint32_t* playlistStash(uint32_t n) {
+    (void)n;
+    return nullptr;
+  }
+  virtual uint32_t playlistStashed() const { return 0; }
+  virtual void playlistStashDrop(const char* why) { (void)why; }
+  // A new playlist named `name`, empty or with the stash's tracks (`fromStash`: the stash is
+  // consumed on Ok), written now (tmp, then the rename). Its [playlist] line.
+  virtual playlist::Made playlistCreate(const char* name, bool fromStash) {
+    (void)name;
+    (void)fromStash;
+    playlist::Made m;
+    m.what = playlist::Made::What::NoStore;
+    return m;
+  }
+  // A block the UI showed was taken back (the memory check, the console's Yg) or the folder changed
+  // under it (a create, the console's Yn/Ye, a listing that promoted a cut create's tmp): read again.
+  // True once each time. Two readers: the Ui's news pass, once a loop pass before the dark's return
+  // and the modal's check, in the memory check's own pass, and on the wake (Ui::playlistsNewsPass());
+  // and a New pad's Save on its Ok (Ui::playlistSaved()), which drops it, any news set before it with
+  // it: the page it opens reads anew.
+  virtual bool playlistsTakeNews() { return false; }
 
   // ---- the speaker's pace, for a motion's line ----
   // How the speaker's path kept time since this was last asked (lib/core

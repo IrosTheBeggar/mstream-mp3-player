@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 IrosTheBeggar
+
+// Host tests for a playlist's text (lib/core PlaylistText; the playlists
+// step 2a): the line reader the queue's file and a playlist's share
+// (textlines::LineReader, its buffers the caller's); the header written and
+// read back, its refusals, its name cleaned; a playlist read whole into one
+// block (readDoc(): bounded by its header's count, so a file with more
+// lines than it says never writes past the block; every read through a
+// canary heap that catches a write past a block's end), lines the library
+// doesn't list (a path it lacks, a test tone's, one too long, an empty one)
+// hidden and counted; a header line longer than the line buffer read, its
+// name cut; a cut create's tmp checked whole; the line under a
+// playlist's name ("24 tracks · 92 min", the count alone where the whole
+// doesn't fit); the listing's find().
+// Run: pio test -e native -f test_playlist_text
+#include <unity.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "ByteStream.h"
+#include "LibraryIndex.h"
+#include "PlaylistText.h"
+#include "TextFit.h"
+#include "TextLines.h"
+#include "TrackCatalog.h"
+#include "UiStrings.h"
+
+namespace {
+
+// ---- a heap whose blocks carry a canary ----
+//
+// alloc(bytes) takes 16 + bytes + 16 from malloc: its size in front, a fixed 16-byte pattern
+// after the block; release() checks the pattern before it frees (on the host a 4-byte overrun
+// lands in malloc's rounding slack and passes unseen without it). Live blocks are counted.
+struct Canary {
+  static constexpr size_t kHead = 16, kTail = 16;
+  static int live;
+  static int overruns;
+  static bool refuse;
+  static size_t lastBytes;
+  static uint8_t pattern(size_t i) { return static_cast<uint8_t>(0xA5 ^ (i * 29)); }
+  static void* alloc(size_t bytes) {
+    if (refuse) return nullptr;
+    auto* p = static_cast<uint8_t*>(std::malloc(kHead + bytes + kTail));
+    if (!p) return nullptr;
+    std::memcpy(p, &bytes, sizeof(bytes));
+    for (size_t i = 0; i < kTail; ++i) p[kHead + bytes + i] = pattern(i);
+    ++live;
+    lastBytes = bytes;
+    return p + kHead;
+  }
+  static void release(void* q) {
+    if (!q) return;
+    auto* p = static_cast<uint8_t*>(q) - kHead;
+    size_t bytes = 0;
+    std::memcpy(&bytes, p, sizeof(bytes));
+    for (size_t i = 0; i < kTail; ++i) {
+      if (p[kHead + bytes + i] != pattern(i)) {
+        ++overruns;
+        break;
+      }
+    }
+    --live;
+    std::free(p);
+    if (overruns) TEST_FAIL_MESSAGE("a write past the end of a block the read was given");
+  }
+  static void reset() {
+    live = 0;
+    overruns = 0;
+    refuse = false;
+    lastBytes = 0;
+  }
+};
+int Canary::live = 0;
+int Canary::overruns = 0;
+bool Canary::refuse = false;
+size_t Canary::lastBytes = 0;
+
+// A source that fails (failed()) once `failAt` bytes have been read.
+class FailingSource : public ByteSource {
+public:
+  FailingSource(const std::string& text, size_t failAt) : text_(text), failAt_(failAt) {}
+  size_t read(void* out, size_t n) override {
+    if (at_ >= failAt_) {
+      failed_ = true;
+      return 0;
+    }
+    size_t k = text_.size() - at_;
+    if (k > n) k = n;
+    if (k > failAt_ - at_) k = failAt_ - at_;
+    std::memcpy(out, text_.data() + at_, k);
+    at_ += k;
+    return k;
+  }
+  bool failed() const override { return failed_; }
+
+private:
+  std::string text_;
+  size_t failAt_;
+  size_t at_ = 0;
+  bool failed_ = false;
+};
+
+class RefusingSink : public ByteSink {
+public:
+  bool write(const void*, size_t) override { return false; }
+};
+
+const char* const kFiles[] = {
+    "/music/Daft Punk/Discovery/01 - One More Time.mp3",
+    "/music/Daft Punk/Discovery/02 - Aerodynamic.mp3",
+    "/music/Daft Punk/Discovery/03 - Digital Love.mp3",
+    "/music/Kavinsky/OutRun/08 - Nightcall.mp3",
+    "/music/Émilie Simon/Végétal/10 - Le voyage de Pénélope.mp3",
+    "/music/Root Track.flac",
+};
+constexpr const char* kGone = "/music/Gone/Away/01 - Not Here.mp3";
+
+void build(LibraryIndex& idx) {
+  TEST_ASSERT_TRUE(idx.begin("/music"));
+  for (const char* f : kFiles) TEST_ASSERT_EQUAL_INT(0, static_cast<int>(idx.addFile(f)));
+  TEST_ASSERT_TRUE(idx.finish());
+}
+
+// Lengths by id (0: not known).
+std::map<uint32_t, uint32_t> gSeconds;
+uint32_t secondsOf(void* ctx, uint32_t id) {
+  (void)ctx;
+  auto it = gSeconds.find(id);
+  return it == gSeconds.end() ? 0 : it->second;
+}
+
+std::string header(uint32_t tracks, uint32_t seconds, uint32_t untimed, uint32_t seq, const char* name) {
+  char line[256];
+  std::snprintf(line, sizeof(line), "mstream-playlist 1 %u %u %u %u %s\n", static_cast<unsigned>(tracks),
+                static_cast<unsigned>(seconds), static_cast<unsigned>(untimed), static_cast<unsigned>(seq), name);
+  return line;
+}
+
+std::string written(const playlist::Header& h) {
+  MemorySink sink;
+  TEST_ASSERT_TRUE(playlist::writeHeader(h, sink));
+  return std::string(reinterpret_cast<const char*>(sink.data()), sink.size());
+}
+
+playlist::Read readText(const std::string& text, const TrackCatalog& catalog, playlist::Doc** doc,
+                        size_t chunk = SIZE_MAX) {
+  MemorySource in(text.data(), text.size(), chunk);
+  static playlist::Work w;
+  return playlist::readDoc(in, catalog, secondsOf, nullptr, w, Canary::alloc, Canary::release, doc);
+}
+
+// The fixed-advance font: 8 px a byte (a font's widths add up, as drawnWidth() asks).
+int eightAByte(void*, const char* s) { return 8 * static_cast<int>(std::strlen(s)); }
+
+}  // namespace
+
+void setUp() {
+  Canary::reset();
+  gSeconds.clear();
+  uistr::setLang(uistr::Lang::En);
+}
+void tearDown() {}
+
+// ---- the line reader ----
+
+void test_line_reader_takes_the_callers_buffers() {
+  const std::string text = "ab\r\ncd\n0123456789\nef";
+  MemorySource in(text.data(), text.size(), 2);
+  char chunk[3];
+  char line[8];  // 7 bytes and the NUL
+  textlines::LineReader lines(in, chunk, sizeof(chunk), line, sizeof(line));
+  char* got = nullptr;
+  bool overflow = true;
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_FALSE(overflow);
+  TEST_ASSERT_EQUAL_STRING("ab", got);
+  TEST_ASSERT_TRUE(got == line);  // the caller's buffer
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_FALSE(overflow);
+  TEST_ASSERT_EQUAL_STRING("cd", got);
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_TRUE(overflow);  // 10 bytes in a 7-byte room
+  TEST_ASSERT_EQUAL_STRING("0123456", got);
+  TEST_ASSERT_TRUE(lines.next(&got, &overflow));
+  TEST_ASSERT_FALSE(overflow);  // the next read clean
+  TEST_ASSERT_EQUAL_STRING("ef", got);  // a last line without its "\n"
+  TEST_ASSERT_FALSE(lines.next(&got, &overflow));
+}
+
+// ---- the header ----
+
+void test_header_round_trip() {
+  playlist::Header h;
+  h.tracks = 24;
+  h.seconds = 5520;
+  h.untimed = 2;
+  h.seq = 7;
+  std::strcpy(h.name, "Road trip");
+  TEST_ASSERT_EQUAL_STRING("mstream-playlist 1 24 5520 2 7 Road trip\n", written(h).c_str());
+  std::string line = written(h);
+  line.pop_back();
+  playlist::Header back;
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &back));
+  TEST_ASSERT_EQUAL_UINT32(24, back.tracks);
+  TEST_ASSERT_EQUAL_UINT32(5520, back.seconds);
+  TEST_ASSERT_EQUAL_UINT32(2, back.untimed);
+  TEST_ASSERT_EQUAL_UINT32(7, back.seq);
+  TEST_ASSERT_EQUAL_STRING("Road trip", back.name);
+  // 24 letters, as typed at most.
+  std::strcpy(h.name, "Abcdefghijklmnopqrstuvwx");
+  line = written(h);
+  line.pop_back();
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &back));
+  TEST_ASSERT_EQUAL_STRING("Abcdefghijklmnopqrstuvwx", back.name);
+  // 63 bytes of UTF-8 (31 two-byte letters and one more): the most a name holds.
+  std::string utf8;
+  for (int i = 0; i < 31; ++i) utf8 += "\xD0\x96";  // Ж
+  utf8 += "a";
+  TEST_ASSERT_EQUAL_UINT32(63, utf8.size());
+  std::strcpy(h.name, utf8.c_str());
+  h.tracks = 5000;
+  h.untimed = 5000;
+  h.seconds = 4294967295u;
+  h.seq = 4294967295u;
+  line = written(h);
+  line.pop_back();
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &back));
+  TEST_ASSERT_EQUAL_STRING(utf8.c_str(), back.name);
+  TEST_ASSERT_EQUAL_UINT32(5000, back.tracks);
+  TEST_ASSERT_EQUAL_UINT32(4294967295u, back.seconds);
+  TEST_ASSERT_EQUAL_UINT32(4294967295u, back.seq);
+}
+
+void test_header_refuses() {
+  playlist::Header h;
+  const char* const bad[] = {
+      "mstream-queue 1 3 0 0",                                   // another magic
+      "mstream-playlist 2 3 0 0 1 Name",                         // version 2
+      "mstream-playlist 10 3 0 0 1 Name",                        // version 10
+      "mstream-playlist 1 -3 0 0 1 Name",                        // a sign
+      "mstream-playlist 1 +3 0 0 1 Name",                        // a sign
+      "mstream-playlist 1 3 4294967296 0 1 Name",                // past 4,294,967,295
+      "mstream-playlist 1 3 0 0 99999999999999999999 Name",      // far past it
+      "mstream-playlist 1 3 0 0 Name",                           // a field missing
+      "mstream-playlist 1 3 0 0 1",                              // no name, no space
+      "mstream-playlist 1 3  0 0 1 Name",                        // two spaces
+      "mstream-playlist 1 5001 0 0 1 Name",                      // past 5,000 tracks
+      "mstream-playlist 1 3 0 4 1 Name",                         // untimed past tracks
+      "mstream-playlist 1 3 0 0 1 ",                             // an empty name
+      "mstream-playlist 1 3 0 0 1    ",                          // spaces only
+      "mstream-playlist 1 3 0 0 1 \t\t",                         // control characters only
+      "",                                                        // nothing
+  };
+  for (const char* line : bad) TEST_ASSERT_FALSE_MESSAGE(playlist::parseHeader(line, &h), line);
+  TEST_ASSERT_FALSE(playlist::parseHeader(nullptr, &h));
+  TEST_ASSERT_TRUE(playlist::parseHeader("mstream-playlist 1 5000 0 5000 1 Name", &h));
+  TEST_ASSERT_TRUE(playlist::parseHeader("mstream-playlist 1 007 0 0 1 Name", &h));
+  TEST_ASSERT_EQUAL_UINT32(7, h.tracks);
+
+  // writeHeader() refuses a name the store wouldn't write, and a sink that fails.
+  playlist::Header w;
+  w.tracks = 1;
+  MemorySink sink;
+  const char* const names[] = {"", "Road\ntrip", " Road trip", "Road trip ", "Tab\there"};
+  for (const char* n : names) {
+    std::strcpy(w.name, n);
+    TEST_ASSERT_FALSE_MESSAGE(playlist::writeHeader(w, sink), n);
+  }
+  std::memset(w.name, 'a', sizeof(w.name));  // 64 bytes, no NUL among them
+  TEST_ASSERT_FALSE(playlist::writeHeader(w, sink));
+  w.name[63] = 0;  // 63: the most
+  TEST_ASSERT_TRUE(playlist::writeHeader(w, sink));
+  std::strcpy(w.name, "Fine");
+  RefusingSink refusing;
+  TEST_ASSERT_FALSE(playlist::writeHeader(w, refusing));
+  // Nor what parseHeader() would refuse.
+  w.tracks = 5001;
+  TEST_ASSERT_FALSE(playlist::writeHeader(w, sink));
+  w.tracks = 3;
+  w.untimed = 4;
+  TEST_ASSERT_FALSE(playlist::writeHeader(w, sink));
+}
+
+void test_header_name_cleaned() {
+  playlist::Header h;
+  TEST_ASSERT_TRUE(playlist::parseHeader("mstream-playlist 1 0 0 0 1 Road\ttrip", &h));
+  TEST_ASSERT_EQUAL_STRING("Road trip", h.name);
+  TEST_ASSERT_TRUE(playlist::parseHeader("mstream-playlist 1 0 0 0 1 a\x7F" "b\x01", &h));
+  TEST_ASSERT_EQUAL_STRING("a b ", h.name);
+  // 100 bytes of two-byte letters: cut at a character boundary, 62 bytes.
+  std::string line = "mstream-playlist 1 0 0 0 1 ";
+  for (int i = 0; i < 50; ++i) line += "\xC3\xA9";  // é
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &h));
+  TEST_ASSERT_EQUAL_UINT32(62, std::strlen(h.name));
+  TEST_ASSERT_EQUAL_HEX8(0xA9, static_cast<uint8_t>(h.name[61]));
+  // 102 bytes of three-byte ones: 63.
+  line = "mstream-playlist 1 0 0 0 1 ";
+  for (int i = 0; i < 34; ++i) line += "\xE2\x82\xAC";  // €
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &h));
+  TEST_ASSERT_EQUAL_UINT32(63, std::strlen(h.name));
+  TEST_ASSERT_EQUAL_HEX8(0xAC, static_cast<uint8_t>(h.name[62]));
+  // Four-byte ones: 60 (a 64th byte would cut one).
+  line = "mstream-playlist 1 0 0 0 1 ";
+  for (int i = 0; i < 25; ++i) line += "\xF0\x9F\x8E\xB5";  // 🎵
+  TEST_ASSERT_TRUE(playlist::parseHeader(line.c_str(), &h));
+  TEST_ASSERT_EQUAL_UINT32(60, std::strlen(h.name));
+}
+
+// ---- a playlist read whole ----
+
+void test_read_doc_whole() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  // Five of the library's tracks and one it doesn't list, in this order.
+  const char* const order[] = {kFiles[3], kFiles[0], kGone, kFiles[5], kFiles[1], kFiles[4]};
+  std::string text = header(6, 0, 0, 9, "Road trip");
+  for (const char* p : order) text += std::string(p) + "\n";
+  gSeconds[catalog.find(kFiles[3])] = 200;
+  gSeconds[catalog.find(kFiles[0])] = 320;
+  gSeconds[catalog.find(kFiles[1])] = 0;  // not known
+  gSeconds[catalog.find(kFiles[4])] = 61;
+  for (size_t chunk : {static_cast<size_t>(SIZE_MAX), static_cast<size_t>(1), static_cast<size_t>(7)}) {
+    playlist::Doc* doc = nullptr;
+    const playlist::Read r = readText(text, catalog, &doc, chunk);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+    TEST_ASSERT_NOT_NULL(doc);
+    TEST_ASSERT_EQUAL_UINT32(6, r.lines);
+    TEST_ASSERT_EQUAL_UINT32(5, r.shown);
+    TEST_ASSERT_EQUAL_UINT32(1, r.hidden);
+    TEST_ASSERT_EQUAL_UINT32(6, r.said);
+    TEST_ASSERT_EQUAL_UINT32(6, doc->lines);
+    TEST_ASSERT_EQUAL_UINT32(5, doc->shown);
+    TEST_ASSERT_EQUAL_UINT32(1, doc->hidden);
+    TEST_ASSERT_EQUAL_UINT32(9, doc->seq);
+    TEST_ASSERT_EQUAL_STRING("Road trip", doc->name);
+    // In the file's order.
+    const char* const shown[] = {kFiles[3], kFiles[0], kFiles[5], kFiles[1], kFiles[4]};
+    for (int i = 0; i < 5; ++i) TEST_ASSERT_EQUAL_UINT32(catalog.find(shown[i]), doc->ids[i]);
+    TEST_ASSERT_EQUAL_UINT32(200 + 320 + 61, doc->knownS);
+    TEST_ASSERT_EQUAL_UINT32(2, doc->untimed);  // kFiles[5] and kFiles[1]
+    // One block: the Doc, then exactly the header's 6 ids.
+    TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 6 * 4, Canary::lastBytes);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 6 * 4, doc->bytes);
+    TEST_ASSERT_TRUE(reinterpret_cast<uint8_t*>(doc->ids) == reinterpret_cast<uint8_t*>(doc) + sizeof(playlist::Doc));
+    TEST_ASSERT_EQUAL_INT(1, Canary::live);
+    Canary::release(doc);
+    TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  }
+  // An empty playlist: its header alone, a block of the Doc alone.
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(header(0, 0, 0, 3, "Kitchen"), catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_UINT32(0, doc->lines);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc), doc->bytes);
+  Canary::release(doc);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+void test_read_doc_not_whole() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  const std::string two = std::string(kFiles[0]) + "\n" + kFiles[1] + "\n";
+  playlist::Doc* doc = nullptr;
+  // A header alone that says 1.
+  playlist::Read r = readText(header(1, 0, 0, 1, "One"), catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::NotWhole), static_cast<int>(r.got));
+  TEST_ASSERT_NULL(doc);
+  TEST_ASSERT_EQUAL_UINT32(0, r.lines);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  // One line more than it says.
+  r = readText(header(1, 0, 0, 1, "One") + two, catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::NotWhole), static_cast<int>(r.got));
+  TEST_ASSERT_NULL(doc);
+  TEST_ASSERT_EQUAL_UINT32(2, r.lines);  // the header's 1, and one past it
+  TEST_ASSERT_EQUAL_UINT32(1, r.said);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  // One fewer.
+  r = readText(header(3, 0, 0, 1, "Three") + two, catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::NotWhole), static_cast<int>(r.got));
+  TEST_ASSERT_NULL(doc);
+  TEST_ASSERT_EQUAL_UINT32(2, r.lines);
+  TEST_ASSERT_EQUAL_UINT32(3, r.said);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  // A source the card fails at the last line: what came before may read as whole.
+  const std::string whole = header(2, 0, 0, 1, "Two") + two;
+  static playlist::Work w;
+  {
+    FailingSource in(whole, whole.size() - 5);
+    r = playlist::readDoc(in, catalog, secondsOf, nullptr, w, Canary::alloc, Canary::release, &doc);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::CardFailed), static_cast<int>(r.got));
+    TEST_ASSERT_NULL(doc);
+    TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  }
+  {
+    FailingSource in(whole, whole.size());  // every byte read, then the read after them fails
+    r = playlist::readDoc(in, catalog, secondsOf, nullptr, w, Canary::alloc, Canary::release, &doc);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::CardFailed), static_cast<int>(r.got));
+    TEST_ASSERT_NULL(doc);
+    TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  }
+  {
+    FailingSource in(whole, 10);  // in the header
+    r = playlist::readDoc(in, catalog, secondsOf, nullptr, w, Canary::alloc, Canary::release, &doc);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::CardFailed), static_cast<int>(r.got));
+    TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  }
+  // Not a playlist's header.
+  r = readText("mstream-queue 1 2 0 0\n" + two, catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Bad), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  r = readText("", catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Bad), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+// A header that undercounts its lines (or lines a computer appended with the header
+// untouched): the read stops at the first line past the count, before it stores anything.
+// (Checked by hand once while this was written: with the store before the count's check,
+// this test fails on the canary.)
+void test_read_doc_more_lines_than_header() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  std::string text = header(2, 0, 0, 1, "Short");
+  for (int i = 0; i < 50; ++i) text += std::string(kFiles[i % 6]) + "\n";
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(text, catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::NotWhole), static_cast<int>(r.got));
+  TEST_ASSERT_NULL(doc);
+  TEST_ASSERT_EQUAL_UINT32(3, r.lines);
+  TEST_ASSERT_EQUAL_UINT32(2, r.said);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 2 * 4, Canary::lastBytes);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+void test_read_doc_no_memory() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  Canary::refuse = true;
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(header(1, 0, 0, 1, "One") + kFiles[0] + "\n", catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::NoMemory), static_cast<int>(r.got));
+  TEST_ASSERT_NULL(doc);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+}
+
+void test_read_doc_tones_and_long_lines() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  TEST_ASSERT_TRUE(TrackCatalog::isBuiltin(catalog.find("tone:click120")));  // a built-in's id
+  const std::string longPath = "/music/" + std::string(400, 'x') + ".mp3";
+  std::string text = header(6, 0, 0, 1, "Mixed");
+  text += std::string(kFiles[2]) + "\r\n";
+  text += "tone:click120\n";
+  text += longPath + "\n";
+  text += "\n";
+  text += std::string(kGone) + "\n";
+  text += std::string(kFiles[4]);  // a last line without its "\n"
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(text, catalog, &doc, 3);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_UINT32(6, doc->lines);
+  TEST_ASSERT_EQUAL_UINT32(2, doc->shown);
+  TEST_ASSERT_EQUAL_UINT32(4, doc->hidden);  // the tone, the long one, the empty one, the gone one
+  TEST_ASSERT_EQUAL_UINT32(catalog.find(kFiles[2]), doc->ids[0]);
+  TEST_ASSERT_EQUAL_UINT32(catalog.find(kFiles[4]), doc->ids[1]);
+  for (uint32_t i = 0; i < doc->shown; ++i) TEST_ASSERT_TRUE(doc->ids[i] < idx.trackCount());
+  Canary::release(doc);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+// A header line longer than the line buffer (a computer's 80-letter name, 240 bytes: the line
+// 267): read as its first 257 bytes, the name cut to 63 as any long one, the file whole.
+void test_read_doc_long_header_line() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  std::string name;
+  for (int i = 0; i < 80; ++i) name += "\xE4\xB8\xAD";  // 中
+  const std::string head = "mstream-playlist 1 3 0 0 1 " + name + "\n";  // (header()'s buffer is 256)
+  TEST_ASSERT_TRUE(head.size() > sizeof(playlist::Work::line));
+  const std::string text = head + kFiles[0] + "\n" + kFiles[1] + "\n" + kFiles[2] + "\n";
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(text, catalog, &doc, 7);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_UINT32(3, doc->lines);
+  TEST_ASSERT_EQUAL_UINT32(3, doc->shown);
+  TEST_ASSERT_EQUAL_UINT32(63, std::strlen(doc->name));
+  TEST_ASSERT_EQUAL_STRING(name.substr(0, 63).c_str(), doc->name);
+  Canary::release(doc);
+  static playlist::Work w;
+  MemorySource in(text.data(), text.size(), 5);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Whole), static_cast<int>(playlist::check(in, w)));
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+}
+
+// ---- a cut create's tmp ----
+
+void test_check_whole_and_torn() {
+  static playlist::Work w;
+  const std::string body = std::string(kFiles[0]) + "\n" + kFiles[1] + "\n" + kFiles[2] + "\n";
+  const std::string whole = header(3, 0, 0, 1, "Three") + body;
+  {
+    MemorySource in(whole.data(), whole.size(), 5);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Whole), static_cast<int>(playlist::check(in, w)));
+  }
+  {
+    const std::string empty = header(0, 0, 0, 1, "Kitchen");
+    MemorySource in(empty.data(), empty.size());
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Whole), static_cast<int>(playlist::check(in, w)));
+  }
+  // Cut: a line short; in a line's middle with the count holding (no "\n" at its end); a
+  // line more; no header; half a header.
+  const std::string torn[] = {
+      whole.substr(0, whole.size() - std::strlen(kFiles[2]) - 1),
+      whole.substr(0, whole.size() - 4),
+      whole + kFiles[3] + "\n",
+      body,
+      whole.substr(0, 20),
+      "",
+  };
+  for (const std::string& t : torn) {
+    MemorySource in(t.data(), t.size());
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Torn), static_cast<int>(playlist::check(in, w)));
+  }
+  // A read the card failed: no verdict.
+  for (size_t at : {static_cast<size_t>(5), whole.size() - 3, whole.size()}) {
+    FailingSource in(whole, at);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Failed), static_cast<int>(playlist::check(in, w)));
+  }
+}
+
+// ---- the line under its name ----
+
+void test_sub_text() {
+  char buf[96];
+  playlist::subText(nullptr, 0, 24, 5520, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks \xC2\xB7 92 min", buf);
+  playlist::subText(nullptr, 0, 1, 20, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("1 track \xC2\xB7 1 min", buf);  // 20 s rounds up
+  playlist::subText(nullptr, 0, 24, 5520, 1, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks \xC2\xB7 92+ min", buf);
+  playlist::subText(nullptr, 0, 24, 0, 24, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks", buf);  // nothing known
+  const size_t n = playlist::subText(nullptr, 0, 5000, 1200000, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("5,000 tracks \xC2\xB7 333 h 20 min", buf);  // past 99 min
+  TEST_ASSERT_EQUAL_UINT32(std::strlen(buf), n);
+  // A header's seconds at 32 bits' top (a computer's edit): rounded up, never wrapped to 0.
+  playlist::subText(nullptr, 0, 3, 4294967295u, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("3 tracks \xC2\xB7 1193046 h 29 min", buf);
+  playlist::subText(nullptr, 0, 3, 4294967236u, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("3 tracks \xC2\xB7 1193046 h 28 min", buf);
+  // In a room: whole when it fits, else the count alone, never the count cut.
+  textfit::Font font;
+  font.width = eightAByte;
+  const int whole = 8 * static_cast<int>(std::strlen("24 tracks \xC2\xB7 92 min"));
+  playlist::subText(&font, whole, 24, 5520, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks \xC2\xB7 92 min", buf);
+  playlist::subText(&font, whole - 1, 24, 5520, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks", buf);
+  playlist::subText(&font, 8 * 9 - 1, 24, 5520, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks", buf);
+  playlist::subText(&font, 0, 24, 5520, 0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks", buf);
+  // A buffer too short for the time: the count, cut where the buffer ends, as format() cuts.
+  char shortBuf[12];
+  playlist::subText(nullptr, 0, 24, 5520, 0, shortBuf, sizeof(shortBuf));
+  TEST_ASSERT_EQUAL_STRING("24 tracks", shortBuf);
+}
+
+void test_catalogue_find() {
+  playlist::Entry e[3];
+  e[0].id = 0x2a;
+  e[1].id = 7;
+  e[2].id = 0x7fffffff;
+  playlist::Catalogue c;
+  c.count = 3;
+  c.entries = e;
+  TEST_ASSERT_TRUE(c.find(7) == &e[1]);
+  TEST_ASSERT_TRUE(c.find(0x7fffffff) == &e[2]);
+  TEST_ASSERT_NULL(c.find(8));
+  c.count = 2;
+  TEST_ASSERT_NULL(c.find(0x7fffffff));  // past the count
+  playlist::Catalogue none;
+  TEST_ASSERT_NULL(none.find(7));
+  TEST_ASSERT_EQUAL_STRING("not whole", playlist::openedName(playlist::Opened::NotWhole));
+  TEST_ASSERT_EQUAL_STRING("in use", playlist::madeName(playlist::Made::What::Taken));
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_line_reader_takes_the_callers_buffers);
+  RUN_TEST(test_header_round_trip);
+  RUN_TEST(test_header_refuses);
+  RUN_TEST(test_header_name_cleaned);
+  RUN_TEST(test_read_doc_whole);
+  RUN_TEST(test_read_doc_not_whole);
+  RUN_TEST(test_read_doc_more_lines_than_header);
+  RUN_TEST(test_read_doc_no_memory);
+  RUN_TEST(test_read_doc_tones_and_long_lines);
+  RUN_TEST(test_read_doc_long_header_line);
+  RUN_TEST(test_check_whole_and_torn);
+  RUN_TEST(test_sub_text);
+  RUN_TEST(test_catalogue_find);
+  return UNITY_END();
+}

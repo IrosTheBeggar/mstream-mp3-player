@@ -9,6 +9,7 @@
 #include "HostStatus.h"
 #include "InputEvent.h"
 #include "NavModel.h"
+#include "PlaylistText.h"
 #include "QueueModel.h"
 #include "QueueView.h"
 #include "ScrollGovernor.h"
@@ -22,6 +23,7 @@
 #include "ui/Input.h"
 #include "ui/ListScroller.h"
 #include "ui/ListView.h"
+#include "ui/NamePad.h"
 #include "ui/PanelScan.h"
 #include "ui/Overlays.h"
 #include "ui/Page.h"
@@ -56,7 +58,8 @@
 //   - Overlays (ui/Overlays): the toast with Undo at the top of the content,
 //     the volume HUD over the tab bar, a bottom sheet, the volume sheet (per
 //     output), the A-Z jump grid, a dialog, the first-boot coach cards; and
-//     the mood filters' editor over the whole content area (ui/FilterSheet).
+//     over the whole content area the mood filters' editor (ui/FilterSheet)
+//     and the playlists' name pad (ui/NamePad).
 //   - The language (docs/I18N.md, phase 3): every text is uistr's, in the
 //     language app/UiLang read at boot. Output > Language changes it at
 //     once (chooseLanguage()): everything is drawn again, and what held a
@@ -328,7 +331,9 @@ public:
   // A Search or results page left in the Library tab over a closed engine
   // (giveSearchBack(), when no fence followed): the tab at its root again,
   // drawn if it shows. Nothing left (the fence's own reset), or the engine
-  // open: nothing. main.cpp asks each pass, after the card tasks'.
+  // open: nothing. main.cpp asks each pass, after the card tasks' (and the
+  // console's Yg after its give-back). First the playlists' hooks of the
+  // same pass: playlistsNewsPass(), then dropNamePadStash().
   void dropSearchPages();
   // The keys the search types with (Output > Search keys: searchboards'
   // number, 0 Letters until main.cpp's boot read sets the saved one).
@@ -408,6 +413,17 @@ public:
   // a tap on the header (the pill again) closes them.
   void openTiles();
   bool tilesUp() const { return tiles_.up(); }
+  // The name pad (ui/NamePad; the playlists design's Name frame): over any
+  // tab, the tab bar live. New: the Playlists view's New playlist row (and
+  // uiYn): Save makes an empty playlist and shows its page. FromQueue: the
+  // Queue's More… > Save as a playlist…, its tracks stashed first
+  // (UiHost::playlistStash()): Save makes the playlist of them, "Added N
+  // tracks to" over its name, View. The default name's number from the
+  // store's list, held for the pad's life (made now when none is held: its
+  // close gives it back). Refused (a toast; a FromQueue stash dropped): the
+  // fence, no store, no memory for it. A touch within Sheet::kSettleMs goes
+  // nowhere. True: up.
+  bool openNamePad(NamePad::For what);
   // A stats page comes up (StatsPage::enter()): what every page of the Library
   // tab does on its way in, the albums' filter on a card it can't filter
   // goes (docs/MOOD-FILTERS.md 4.2).
@@ -546,7 +562,10 @@ public:
   bool pageShowing() const { return started_ && !suspended_ && !dark_ && !identifying_ && !modalUp(); }
 
 private:
-  enum class TouchOn : uint8_t { None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters, Tiles };
+  enum class TouchOn : uint8_t {
+    None, Bar, Toast, Sheet, Volume, Jump, Dialog, Coach, Page, Sleep, Filters, Tiles,
+    Name,  // the name pad (names_)
+  };
 
   Page* pageFor(uint8_t kind);
   // A place for push() (its entry: the kind, and the id it shows).
@@ -589,7 +608,7 @@ private:
   bool volumeOnPage() const { return page_ == &nowPlaying_ && nowPlaying_.showsVolume() && !modalUp(); }
   bool modalUp() const {
     return sheet_.up() || dialog_.up() || volumeSheet_.up() || jumpGrid_.up() || coach_.up() || sleepSheet_.up() ||
-           filters_.up() || tiles_.up();
+           filters_.up() || tiles_.up() || names_ != nullptr;
   }
   // The sleep timer's sheet: its state as the snapshot has it.
   void refreshSleepSheet();
@@ -616,9 +635,11 @@ private:
   // days, a page of its own (statsview::statusLineOn(): 4.4, 7.7). The one
   // rule for showTop(), updateStatus() and redrawAll(), so the band is
   // never shortened by one and given back by another (no flash on a push
-  // or a Back between Week and the hub).
+  // or a Back between Week and the hub). Never on a playlist's page either
+  // (2c's edit band is its own there); the Playlists root keeps it.
   bool statusLineFor(const Page* p) const {
-    return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind);
+    return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind) &&
+           nav_.top().kind != static_cast<uint8_t>(PageKind::Playlist);
   }
   // The line itself, `text` in it (empty: the line's background alone).
   void drawStatusLine(const char* text);
@@ -732,6 +753,48 @@ private:
   // again in it. Ending one while held: the page's
   // one ask (D9 as replaced) or the rise's card mark, as a rise would.
   void statsMadeUpCommand(uint8_t n);
+  // ---- the playlists (ui/UiPlaylists.cpp; docs/ARCHITECTURE.md "Playlists") ----
+  // The name pad goes (`why`: its [ui] line): a FromQueue pad's stash
+  // dropped, the list given back when its open made it; nothing drawn
+  // under it (the caller does: repaintUnder(), or the next page).
+  void closeNamePad(const char* why);
+  // Its Save: the name typed (trimmed) or the default, made now
+  // (UiHost::playlistCreate()); the outcome said by playlistSaved(). Only
+  // the name in its frame: it is on the deepest new chain (route, the
+  // create, FatFs's rename).
+  void savePlaylistName();
+  // The Save's answer: Taken, the amber "Name in use" (the pad stays, its
+  // text kept); Ok, the pad closed and, for New, the playlist's page with
+  // "Made" over its name, for FromQueue, the Queue as it was (its selection
+  // mode ended) with "Added N tracks to" over the name and View; Full, the
+  // fence's refusals, no memory and the rest, the pad closed and its toast.
+  // A frame of its own (its text buffer never under the create).
+  __attribute__((noinline)) void playlistSaved(const playlist::Made& m, const char* name, bool fromQueue);
+  // "what: name" on two lines (Toast::kLookTwoLines); `view`: View opens
+  // playlist `id` (its glyph, 4 s). No Undo in 2a, and not an add to the
+  // queue (AddedMark untouched).
+  void playlistToast(const char* text, uint32_t id, bool view);
+  // The toast's View (and uiY<8 hex>): playlist `id`'s page over the
+  // Playlists root (the view not saved: a jump, as Now Playing's Go to).
+  void viewPlaylist(uint32_t id);
+  // A FromQueue pad whose stash the library update's memory check took
+  // (UiHost::playlistStashed() 0): closed, what it covered drawn. In
+  // dropSearchPages() (after the news pass), which main.cpp calls every
+  // pass and the console's Yg after its give-back.
+  void dropNamePadStash();
+  // The store's news (UiHost::playlistsTakeNews(): a block the UI showed
+  // was taken back, or the folder changed under it), once a pass before
+  // the dark's return and the modal's check, in the memory check's own
+  // pass (dropSearchPages(): before the next pass's input), and on the
+  // wake: a shown Playlists root or playlist's page left and entered again
+  // (statsEnter()'s way: nothing drawn under a modal), so it reads anew and
+  // its list is laid out afresh (the stats' news pass's answer to a block
+  // that goes while its page shows).
+  void playlistsNewsPass(const char* why);
+  // uiY: the playlists' state (no wake), uiYv the Playlists view, uiY<8
+  // hex> a playlist's page, uiYn / uiYq the name pad (new / the whole
+  // queue), uiYk<keys> its keys, uiYs its Save, uiYc its ‹.
+  void playlistsCommand(const char* a);
 
   UiHost& host_;
   Input& input_;
@@ -928,6 +991,9 @@ private:
   // asks, every act is refused (look only), and each rise writes its
   // snapshot again (statsEdge()). The usual releases free it as any other.
   uint8_t statsView_ = 0;
+  // The name pad while it is up (PSRAM, made at its open: openNamePad()),
+  // in the 4 B before motion_ (no growth).
+  NamePad* names_ = nullptr;
   // The list's current motion, for its "[ui] scroll:" line (a page without
   // a list, Now Playing's seek bar: "[ui] scrub:").
   struct Motion {

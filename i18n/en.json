@@ -230,7 +230,7 @@
   },
   "toast.view": "View",
   "@toast.view": {
-    "context": "The toast's View button after an add: shows the added tracks in the Queue.",
+    "context": "The toast's View button after an add: shows the added tracks in the Queue, or the playlist they went to.",
     "room": {
       "font": "Bold",
       "px": 52,
@@ -1846,7 +1846,8 @@
         "worst": "library.segment_folders",
         "or": [
           "library.segment_artists",
-          "library.segment_albums"
+          "library.segment_albums",
+          "library.segment_playlists"
         ]
       },
       "1": {
@@ -2049,15 +2050,264 @@
       }
     ]
   },
+  "library.segment_playlists": "Playlists",
+  "@library.segment_playlists": {
+    "context": "The Library's Playlists view (this player's playlists): its name in the root header's view pill and on its view tile; also the jump grid's title on that list.",
+    "room": [
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 140,
+        "const": "searchlayout::kViewLabelRoom"
+      },
+      {
+        "font": "Bold",
+        "else": "Small",
+        "px": 105,
+        "const": "viewtiles::kLabelRoom"
+      }
+    ]
+  },
   "library.view_stats": "Stats",
   "@library.view_stats": {
-    "context": "The Library's view tiles (the root header's view pill opens them): the tile that opens the listening stats' hub, below Playlists' place, beside the views (Artists, Albums, Folders). Short: a 149 px tile with an icon, no count under it. The hub's own title is stats.title (\"Listening stats\").",
+    "context": "The Library's view tiles (the root header's view pill opens them): the tile that opens the listening stats' hub, below the Playlists view's tile, beside the views (Artists, Albums, Folders, Playlists). Short: a 149 px tile with an icon, no count under it. The hub's own title is stats.title (\"Listening stats\").",
     "room": {
       "font": "Bold",
       "else": "Small",
       "px": 105,
       "const": "viewtiles::kLabelRoom"
     }
+  },
+  "playlist.new": "New playlist",
+  "@playlist.new": {
+    "context": "The Playlists view's first row: makes a new playlist (the name pad opens).",
+    "room": {
+      "font": "Body",
+      "px": 204,
+      "const": "uitext::kPlaylistRowW"
+    },
+    "bytes": 64
+  },
+  "playlist.new_sub": "Name it, then add from any list",
+  "@playlist.new_sub": {
+    "context": "Under 'New playlist'.",
+    "room": {
+      "font": "Small",
+      "px": 204,
+      "const": "uitext::kPlaylistRowW"
+    },
+    "bytes": 96
+  },
+  "playlist.on_this_player": "On this player",
+  "@playlist.on_this_player": {
+    "context": "The Playlists view's heading over this player's playlists, its count right of it (step 3 adds 'From mStream').",
+    "room": {
+      "font": "Bold",
+      "px": 216,
+      "const": "uitext::kSectionTitleW"
+    }
+  },
+  "playlist.none_yet": "No playlists yet",
+  "@playlist.none_yet": {
+    "context": "The Playlists view's line under 'New playlist' when this player has none.",
+    "room": {
+      "font": "Body",
+      "px": 300,
+      "const": "uitext::kListLineW"
+    }
+  },
+  "playlist.no_tracks": "No tracks yet",
+  "@playlist.no_tracks": {
+    "context": "A playlist with no tracks: its row's second line, and its page's header.",
+    "room": {
+      "font": "Small",
+      "px": 204,
+      "const": "uitext::kPlaylistRowW"
+    }
+  },
+  "playlist.empty_title": "Nothing in it yet",
+  "@playlist.empty_title": {
+    "context": "A playlist with no tracks: its page's empty state's title; also a toast when a Playlists row's Play, Play next or + Queue finds a playlist with no lines (one whose lines are none of the library's tracks: library.empty_nothing).",
+    "room": [
+      {
+        "font": "Title",
+        "px": 304,
+        "const": "uitext::kEmptyTitleW"
+      },
+      {
+        "font": "Body",
+        "px": 284,
+        "layout": "toast",
+        "two_line_px": 284
+      }
+    ],
+    "bytes": 128
+  },
+  "playlist.empty_lines": "Hold an album, artist, folder or track,\nthen tap + Playlist.",
+  "@playlist.empty_lines": {
+    "context": "Under 'Nothing in it yet': how to add tracks. '+ Playlist' is the hold sheet's button (playlists step 2b): keep its word.",
+    "room": {
+      "font": "Small",
+      "px": 304,
+      "lines": 2,
+      "const": "uitext::kEmptyLineW"
+    },
+    "line_bytes": 128
+  },
+  "playlist.go_to_albums": "Go to Albums",
+  "@playlist.go_to_albums": {
+    "context": "The empty playlist's one button: the Library's Albums view.",
+    "room": {
+      "font": "Bold",
+      "px": 168
+    }
+  },
+  "playlist.shuffle": "Shuffle",
+  "@playlist.shuffle": {
+    "context": "A playlist's top bar, its middle button: plays it shuffled (Play and + Queue beside it).",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 81
+    },
+    "bytes": 64
+  },
+  "playlist.cant_read": "Can't read this playlist",
+  "@playlist.cant_read": {
+    "context": "A playlist's page when its file can't be read (gone, not whole, the card failed); also the toast when a Playlists row's sheet can't read one.",
+    "room": [
+      {
+        "font": "Body",
+        "px": 300,
+        "const": "uitext::kListLineW"
+      },
+      {
+        "font": "Body",
+        "px": 284,
+        "layout": "toast",
+        "two_line_px": 284
+      }
+    ],
+    "bytes": 128
+  },
+  "playlist.name_save": "Save",
+  "@playlist.name_save": {
+    "context": "The name pad's button right of the field: makes the playlist.",
+    "room": {
+      "font": "Bold",
+      "else": "Small",
+      "px": 76,
+      "const": "uitext::kNameSaveTextW"
+    }
+  },
+  "playlist.name_default": "Playlist {0}",
+  "@playlist.name_default": {
+    "context": "The name pad's hint (dim, after the caret) while nothing is typed, and the name Save gives the new playlist then.",
+    "room": {
+      "font": "Body",
+      "px": 150
+    },
+    "placeholders": {
+      "0": {
+        "means": "the number (the first not in use from how many there are + 1)",
+        "type": "digits",
+        "worst": 999
+      }
+    },
+    "bytes": 25,
+    "note": "The name pad's hint while nothing is typed, and the name Save gives then: card data, 24 bytes at most in every language; each language's room is the one its Save leaves (test_ui_playlists): 155 at the least (ru)."
+  },
+  "playlist.name_taken": "Name in use: {0}",
+  "@playlist.name_taken": {
+    "context": "Amber note when Save finds a playlist of that name (letters case-blind).",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
+    "placeholders": {
+      "0": {
+        "means": "the name typed (cut to fit)",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.made": "Made: {0}",
+  "@playlist.made": {
+    "context": "Toast after a new playlist is made empty (its page shows), or from the queue with no track kept.",
+    "room": {
+      "font": "Body",
+      "px": 158,
+      "layout": "toast",
+      "two_line_px": 204
+    },
+    "placeholders": {
+      "0": {
+        "means": "the playlist's name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.added_to": {
+    "one": "Added {0} track to: {1}",
+    "other": "Added {0} tracks to: {1}"
+  },
+  "@playlist.added_to": {
+    "context": "Toast after 'Save as a playlist…': the tracks saved, over the playlist's name (two lines), with View (opens it).",
+    "room": {
+      "font": "Body",
+      "px": 158,
+      "layout": "toast",
+      "two_line_px": 204
+    },
+    "placeholders": {
+      "0": {
+        "means": "the tracks saved",
+        "type": "digits",
+        "worst": 5000
+      },
+      "1": {
+        "means": "the playlist's name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "count": "0",
+    "bytes": 128
+  },
+  "playlist.full": "Playlists full: {0} at most",
+  "@playlist.full": {
+    "context": "Amber note when Save finds 200 playlists on the card.",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
+    "placeholders": {
+      "0": {
+        "means": "the most playlists the card holds",
+        "type": "digits",
+        "worst": 200
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.not_saved": "Couldn't save it to the card",
+  "@playlist.not_saved": {
+    "context": "Amber note when Save couldn't write the playlist (no card, a write the card refused).",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
+    "bytes": 128
   },
   "library.action_play": "Play",
   "@library.action_play": {
@@ -2484,12 +2734,21 @@
   },
   "library.empty_nothing": "Nothing here",
   "@library.empty_nothing": {
-    "context": "An empty list's line (the default for any list).",
-    "room": {
-      "font": "Body",
-      "px": 300,
-      "const": "uitext::kListLineW"
-    }
+    "context": "An empty list's line (the default for any list); also a toast when a Playlists row's Play, Play next or + Queue finds a playlist whose lines are none of the library's tracks (its page says the same).",
+    "room": [
+      {
+        "font": "Body",
+        "px": 300,
+        "const": "uitext::kListLineW"
+      },
+      {
+        "font": "Body",
+        "px": 284,
+        "layout": "toast",
+        "two_line_px": 284
+      }
+    ],
+    "bytes": 128
   },
   "library.looking_again": "Looking in /music again...",
   "@library.looking_again": {
@@ -4152,7 +4411,16 @@
   },
   "queue.clear_bar": "Clear…",
   "@queue.clear_bar": {
-    "context": "Selection mode's bottom bar, red outline: opens the Clear sheet.",
+    "context": "Unused since playlists step 2a (2026-12-08): queue.more_bar took its place; the id is kept, as ids are stable. It was selection mode's bottom bar, red outline, and opened the Clear sheet.",
+    "room": {
+      "font": "Body",
+      "else": "Small",
+      "px": 68
+    }
+  },
+  "queue.more_bar": "More…",
+  "@queue.more_bar": {
+    "context": "Selection mode's bottom bar: opens the More sheet (Save as a playlist…, Clear up next, Clear queue).",
     "room": {
       "font": "Body",
       "else": "Small",
@@ -4188,16 +4456,51 @@
   },
   "queue.clear_sheet_title": "Clear the queue",
   "@queue.clear_sheet_title": {
-    "context": "The Clear sheet's title.",
+    "context": "Unused since playlists step 2a (2026-12-08): the More sheet's title is queue.more_sheet_title; the id is kept, as ids are stable. It was the Clear sheet's title.",
     "room": {
       "font": "Small",
       "px": 226
     },
     "bytes": 96
   },
+  "queue.more_sheet_title": {
+    "one": "{0} of {1} selected",
+    "other": "{0} of {1} selected"
+  },
+  "@queue.more_sheet_title": {
+    "context": "The More sheet's title with tracks ticked (with none: 'Queue, 16 tracks', library.hold_title).",
+    "room": {
+      "font": "Small",
+      "px": 226,
+      "const": "sheet::kTitleW"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the entries ticked",
+        "type": "digits",
+        "worst": 5000
+      },
+      "1": {
+        "means": "the entries in the queue",
+        "type": "digits",
+        "worst": 5000
+      }
+    },
+    "count": "0",
+    "bytes": 96
+  },
+  "queue.save_as_playlist": "Save as a playlist…",
+  "@queue.save_as_playlist": {
+    "context": "More sheet row 1: the ticked tracks (or the whole queue) as a new playlist; the name pad opens. Its detail is library.tracks_n.",
+    "room": {
+      "font": "Body",
+      "px": 288
+    },
+    "bytes": 64
+  },
   "queue.clear_up_next": "Clear up next",
   "@queue.clear_up_next": {
-    "context": "Clear sheet row 1: remove every entry after the playing one.",
+    "context": "More sheet row 2 (selection mode's More…): remove every entry after the playing one.",
     "room": {
       "font": "Body",
       "px": 288
@@ -4206,7 +4509,7 @@
   },
   "queue.clear_all": "Clear queue",
   "@queue.clear_all": {
-    "context": "Clear sheet row 2 (red): remove everything; asks first.",
+    "context": "More sheet row 3 (red): remove everything; asks first.",
     "room": {
       "font": "Body",
       "px": 288

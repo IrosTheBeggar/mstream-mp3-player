@@ -72,6 +72,7 @@
 #include "app/NvsLater.h"
 #include "app/NvsSchema.h"
 #include "app/PlayHistory.h"
+#include "app/PlaylistStore.h"
 #include "app/PowerLab.h"
 #include "app/PowerSettings.h"
 #include "app/Psram.h"
@@ -125,6 +126,10 @@ static CardTasks* cardTasks = nullptr;
 // only ever appends to the queue (at a finished queue its pick is cued,
 // paused): it never starts playback, nor touches the output or the volume.
 static AutoDj* autoDj = nullptr;
+// This player's playlists (app/PlaylistStore: /.player/playlists on the card).
+// PSRAM, made in setup(); the playlists' blocks, all given back (the views',
+// the pages' and the name pad's ends, the library update's memory check).
+static PlaylistStore* playlistStore = nullptr;
 // What Auto DJ's step and its console commands are told of the rest of the
 // firmware this pass (below, with the card's guard and the restarts).
 static AutoDj::Env autoDjEnv(uint32_t now);
@@ -1147,6 +1152,28 @@ struct MainUiHost : ui::UiHost {
   void statsSetWindow(uint8_t window) override { playHistory.statsSetWindow(window); }
   void statsLifetime(statsview::Lifetime& out) override;
   bool statsMadeUp(uint8_t n) override { return playHistory.statsMadeUp(n); }
+  // This player's playlists (app/PlaylistStore; its own [playlist] lines). The four that ask
+  // the card read its hold (cardHeld, declared after this, as the stats' are): defined
+  // after it, beside statsAsk().
+  bool playlistsAvailable() const override { return playlistStore && playlistStore->available(); }
+  const playlist::Catalogue* playlistsList(const char* why) override;
+  const playlist::Catalogue* playlists() const override { return playlistStore ? playlistStore->listed() : nullptr; }
+  void playlistsRelease(const char* why) override {
+    if (playlistStore) playlistStore->release(why);
+  }
+  bool playlistsCount(uint32_t* n) override;
+  playlist::Opened playlistOpen(uint32_t id) override;
+  const playlist::Doc* playlistDoc() const override { return playlistStore ? playlistStore->doc() : nullptr; }
+  void playlistClose(const char* why) override {
+    if (playlistStore) playlistStore->close(why);
+  }
+  uint32_t* playlistStash(uint32_t n) override { return playlistStore ? playlistStore->stash(n) : nullptr; }
+  uint32_t playlistStashed() const override { return playlistStore ? playlistStore->stashed() : 0; }
+  void playlistStashDrop(const char* why) override {
+    if (playlistStore) playlistStore->dropStash(why);
+  }
+  playlist::Made playlistCreate(const char* name, bool fromStash) override;
+  bool playlistsTakeNews() override { return playlistStore && playlistStore->takeNews(); }
 };
 static MainUiHost uiHost;
 
@@ -1451,6 +1478,10 @@ static UsbViz usbViz(danceMode, hostQuery, {vizBusy, vizEnter, vizDanceGone});
 
 static bool hostModeOn() { return usbViz.active(); }
 
+// The console's Y (app/PlaylistStore; its Yn and Yg are main's: the queue, the
+// memory check's give-back). Defined after cardHeld.
+static void playlistsCommand(const char* a);
+
 // (Behind the library update's fence, the commands that read the queue or
 // the library wait: waitsForLibrary(), cardBusyForConsole().)
 static SerialConsole console({
@@ -1605,6 +1636,7 @@ static SerialConsole console({
     },
     [](const char* a) { playHistory.statsCommand(a); },
     [](const char* a) { eqSettings.command(a); },
+    [](const char* a) { playlistsCommand(a); },
     [](char* line, HostLine::Byte kind) { usbViz.onLine(line, kind); },
 });
 
@@ -2746,13 +2778,33 @@ static size_t autoDjGiveBack(void*, size_t* psramFree, size_t* psramLargest) {
   return given;
 }
 
+// The playlists' blocks (app/PlaylistStore: the list, a playlist, the
+// Save-as stash), given back by the memory check (updateGiveBack()) and by
+// the console's Yg, the same way. Their UI goes in the same pass
+// (Ui::dropSearchPages()): a page or a view that showed a block read again
+// (the Ui's news pass), the name pad left without its stash closed.
+static size_t playlistsGiveBack(size_t* psramFree, size_t* psramLargest) {
+  if (!playlistStore) return 0;
+  const size_t before = *psramLargest;
+  const size_t given = playlistStore->giveBack();
+  if (!given) return 0;
+  *psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  *psramLargest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  Serial.printf("[lib] the library update's memory check: the playlists' blocks given back (%u B): PSRAM's largest "
+                "free block %u B -> %u B\n",
+                (unsigned)given, (unsigned)before, (unsigned)*psramLargest);
+  return given;
+}
+
 // The memory check's give-back (setGiveBack()): what the step frees
 // anyway, given back now so the largest free block shows what it will be.
 // The Library's search's block first (Ui::giveSearchBack()): carved at the
 // way in from the largest free block's low end, it splits that block
 // (188,656 B at 21,889 items), and the fence closes it a moment later
 // anyway; its pages go after the card tasks' pass (Ui::dropSearchPages()).
-// Then Auto DJ's join, as before.
+// Then the playlists' (the list, a playlist, the Save-as stash:
+// app/PlaylistStore; their UI goes in the same pass, Ui::dropSearchPages():
+// the Ui's news pass, the name pad), then Auto DJ's join, as before.
 static size_t updateGiveBack(void* ctx, size_t* psramFree, size_t* psramLargest) {
   size_t given = 0;
   if (userInterface) {
@@ -2766,6 +2818,7 @@ static size_t updateGiveBack(void* ctx, size_t* psramFree, size_t* psramLargest)
                     (unsigned)given, (unsigned)before, (unsigned)*psramLargest);
     }
   }
+  given += playlistsGiveBack(psramFree, psramLargest);
   return given + autoDjGiveBack(ctx, psramFree, psramLargest);
 }
 
@@ -3030,6 +3083,66 @@ static void stepPlays(bool input, const LoopWrites& writes) {
 bool MainUiHost::statsAsk(statsview::UiAsk a) { return playHistory.statsAsk(a, cardHeld); }
 void MainUiHost::statsLifetime(statsview::Lifetime& out) { playHistory.statsLifetime(out, cardHeld); }
 
+// The playlists' calls that ask the card (MainUiHost's, declared with it): refused while the
+// card is held (another card in the slot, the guard's restart under way).
+const playlist::Catalogue* MainUiHost::playlistsList(const char* why) {
+  return playlistStore ? playlistStore->list(why, cardHeld) : nullptr;
+}
+bool MainUiHost::playlistsCount(uint32_t* n) { return playlistStore && playlistStore->count(n, cardHeld); }
+playlist::Opened MainUiHost::playlistOpen(uint32_t id) {
+  return playlistStore ? playlistStore->open(id, cardHeld) : playlist::Opened::NoStore;
+}
+playlist::Made MainUiHost::playlistCreate(const char* name, bool fromStash) {
+  if (playlistStore) return playlistStore->create(name, fromStash, cardHeld);
+  playlist::Made m;
+  m.what = playlist::Made::What::NoStore;
+  return m;
+}
+
+// The console's Y (app/SerialConsole.h lists the forms). Yg and Yn are here: Yg is the memory
+// check's own give-back (playlistsGiveBack(), as updateGiveBack() calls it) and then the UI's
+// hook of the same pass (Ui::dropSearchPages(): the shown page reads anew, the name pad left
+// without its stash closes), so a trial runs the real path, which a plain gb of the same
+// library never reaches (the give-back runs only when the new track table alone is short); Yn
+// reads the queue (the store stays queue-free). The rest is the store's.
+static void playlistsCommand(const char* a) {
+  if (!playlistStore) {
+    Serial.println("[playlist] no store (no PSRAM at boot)");
+    return;
+  }
+  if (a[0] == 'g' && !a[1]) {
+    size_t freeB = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    if (!playlistsGiveBack(&freeB, &largest)) Serial.println("[playlist] Yg: nothing held");
+    if (userInterface) userInterface->dropSearchPages();  // (the same pass's UI hook, as stepCard()'s)
+    return;
+  }
+  if (a[0] == 'n') {
+    // Yn<name>: the whole queue's tracks through the store's one stash slot, which a name pad
+    // saving the queue's tracks holds: refused then (it would take that pad's tracks).
+    if (playlistStore->stashed()) {
+      Serial.println("[playlist] not made from the console: the name pad is saving the queue's tracks (a stash is "
+                     "held)");
+      return;
+    }
+    if (waitsForLibrary("Yn")) return;  // (the queue's memory is the build's)
+    const uint32_t n = queue.size();
+    if (!n) {
+      Serial.println("[playlist] Yn: the queue is empty (Ye<name>: a new empty playlist)");
+      return;
+    }
+    const char* name = a + 1;
+    while (*name == ' ') ++name;
+    if (uint32_t* ids = playlistStore->stash(n)) {  // (none: create() says why, NoStash)
+      for (uint32_t p = 0; p < n; ++p) ids[p] = queue.trackAt(p);
+    }
+    playlistStore->create(name, true, cardHeld);  // (its line)
+    playlistStore->dropStash("the console's Yn");  // always: a refused create leaves none behind
+    return;
+  }
+  playlistStore->command(a, cardHeld);
+}
+
 // Every loop pass, after the UI's (its covers taken in, its list's motion
 // known): what the card worker does next (ScanScheduler's inputs, as
 // METADATA.md 3.3.9 maps them; the update step's, LibraryUpdate's), the
@@ -3096,7 +3209,10 @@ static void stepCard(uint32_t now, bool input) {
                   (userInterface ? userInterface->thumbs().poolBytes() : 0) + (autoDj ? autoDj->fenceBytes() : 0) +
                   playHistory.statsHeldBytes() +
                   // (The Library's search's block: the fence closes it, Ui::libraryUpdating().)
-                  (userInterface ? userInterface->search().bytes() : 0);
+                  (userInterface ? userInterface->search().bytes() : 0) +
+                  // (The playlists' blocks: the fence's resetLibraryTab() gives the view's and a
+                  // page's back, its closeModal() the name pad's list and stash.)
+                  (playlistStore ? playlistStore->heldBytes() : 0);
   // (An S2 ask's block isn't in it: the step waits for it, statsWait below.
   // The stats pages' snapshot's heap bytes are, which are none: it sits in
   // the Dance tab's block, lent; the fence releases it, StatsLists::drop().)
@@ -3503,9 +3619,13 @@ void setup() {
   } else {
     Serial.println("[dj] no PSRAM for Auto DJ: off for this boot");
   }
-  // (The memory check's give-back: the search's block, then Auto DJ's join
-  // when there is one.)
+  // (The memory check's give-back: the search's block, the playlists'
+  // blocks, then Auto DJ's join when there is one.)
   if (library.update()) library.update()->setGiveBack(updateGiveBack, nullptr);
+  // This player's playlists: the store (PSRAM, a few dozen bytes); its blocks are made at the
+  // listener's acts, on the card's FatFs (none on the flash fallback: available()).
+  playlistStore = psramNew<PlaylistStore>(library, durations);
+  if (!playlistStore) Serial.println("[playlist] no PSRAM for the playlists' store: none this boot");
   // The play log: NVS's ids, the cut-rename rule, the root's ACKS; the
   // boot's scan and the slots on the loop (Auto DJ's marks name a play's
   // source); the listening stats' resident set (their glue's object, in
