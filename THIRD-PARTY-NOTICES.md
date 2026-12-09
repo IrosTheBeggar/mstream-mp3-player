@@ -483,7 +483,10 @@ what it took:
   `listeningScopeSheetDevice`, `agoMinutes`, `agoHours`,
   `songInfoLastPlayed`, `discoverPageTitle`, `discoverPageWidened`,
   `discoverPageBasedOnLast`, `discoverNetworkNothingNew` and
-  `queueEmptyDjRandom`) at commit
+  `queueEmptyDjRandom`), and the playlist picker's title and Now
+  Playing's row (its `addToPlaylistTitle`: `playlist.pick_title`,
+  `now_playing.add_to_playlist`, December 2026; Spanish and French keep
+  their own word for a playlist instead) at commit
   d17c3fa561da2b7ba3f575d132c3682177b83009 (2026-11-01), which bdb174e
   predates. Licence: GPL-3.0 (its LICENSE). Its translations are machine
   translations (its README says so). Source:

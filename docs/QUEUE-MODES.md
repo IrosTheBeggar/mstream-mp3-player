@@ -60,6 +60,15 @@ settles what they left open (section 13).
   the artist or the album. The seek bar and the waiting panel's buttons
   keep their taps.
 
+*Since 2026-12-09* (the playlists' step 2b; ARCHITECTURE.md, "Now
+Playing" and "Playlists"): the navigation menu is a 4-row sheet, from y
+40, with **Add to playlist…** first (the track to the playlist picker),
+and Go to artist, Go to album and Go to folder where the 3-row sheet had
+them (y 116-235: their taps, and the hit table, unchanged). This
+document's 3-row sheet from y 80 (sections 4.4, 10, 13 and 16.7) is
+the design as built then, kept as it was; section 10's scripted closes
+are noted there. With it the menu is full: SheetLayout's 4 rows.
+
 **What this design decided** (the user's defaults didn't say):
 
 - **Repeat's default is Off.** Until now the queue always wrapped
@@ -1209,7 +1218,13 @@ and 124 (x 120-310); the bar y 138-167 (the steps' y 150 is on it, the line
 y 147); the transport y 204 (volume x 32,
 prev 96, play 160, next 224, "..." 288); a 3-row sheet from y 80, its
 ✕ at (290, 98) and its rows centred at y 136, 176 and 216; a tap above
-it (y 60) closes it. `ui` prints the overlays (`sheet open`, `sleep
+it (y 60) closes it. (*Since 2026-12-09*, the playlists' step 2b: the
+navigation menu is a 4-row sheet from y 40, its ✕ at (290, 58), its
+rows centred at y 96, Add to playlist…, then 136, 176 and 216, the Go
+to rows as before; y 60 is its title row, where a tap closes nothing,
+so close it with `uit290,58` in steps 2 (both its closes), 7 and 13
+below. The volume sheet, from y 124, still closes at `uit160,60`.) `ui`
+prints the overlays (`sheet open`, `sleep
 timer sheet open`, `volume open (speaker)`, the toast's text) and Now
 Playing's line (it ends `; shuffle on, repeat one`).
 
@@ -1676,6 +1691,17 @@ add's order; refused only when none fit.**
   writes the ticked entries in queue order, or the whole queue with none
   ticked, as a new playlist (its tracks as they are: duplicates kept,
   test tones left out), then "Clear up next" and "Clear queue".
+- *Since 2026-12-09* (the playlists' step 2b): **Save as a playlist…**
+  opens the playlist picker with the ticked entries (or the whole
+  queue): a new playlist from its New playlist row, or an add to one of
+  this player's, at its end, the tracks already in it left out; its push
+  leaves the Queue, ending selection mode. The other way round, the
+  hold sheets' + Playlist… and Now Playing's Add to playlist… add to a
+  playlist with this cap's rule: a playlist holds at most 5,000 tracks,
+  an item bigger than that gives its first 5,000 ("Added 5000 of 19443
+  to"), and an add into a playlist with no room left says "Playlist
+  full: 5000 tracks at most". An add to a playlist is no edit of the
+  queue: its toast's Undo is the playlist's.
 
 ### 15.4 Persistence (`queue.txt`)
 

@@ -1658,7 +1658,10 @@ The examples are for a 4:05 CBR MP3 with no waveform (step 17 has the bars).
    the navigation menu` (close it 400 ms later: `uit160,60`. Every sheet
    ignores a touch within 300 ms of its opening, `[ui] sheet: a touch
    right after it opened, ignored`, and the menu would stay up over
-   step 10's taps).
+   step 10's taps). *Since 2026-12-09* (the playlists' step 2b) the
+   navigation menu is a 4-row sheet from y 40, Add to playlist… its
+   first row: y 60 is its title row, where a tap closes nothing, so
+   close it with its ✕, `uit290,58`.
 10. **Waiting.** Only if the headphones are certainly off: nothing but
     silence may go to them. Otherwise skip it; the host tests cover
     Waiting.
