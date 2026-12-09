@@ -174,7 +174,25 @@ enum class S : uint16_t {
   library_segment_artists,  // Artists
   library_segment_albums,  // Albums
   library_segment_folders,  // Folders
+  library_segment_playlists,  // Playlists
   library_view_stats,  // Stats
+  playlist_new,  // New playlist
+  playlist_new_sub,  // Name it, then add from any list
+  playlist_on_this_player,  // On this player
+  playlist_none_yet,  // No playlists yet
+  playlist_no_tracks,  // No tracks yet
+  playlist_empty_title,  // Nothing in it yet
+  playlist_empty_lines,  // Hold an album, artist, folder or track,\nthen tap + Playlist.
+  playlist_go_to_albums,  // Go to Albums
+  playlist_shuffle,  // Shuffle
+  playlist_cant_read,  // Can't read this playlist
+  playlist_name_save,  // Save
+  playlist_name_default,  // Playlist {0}
+  playlist_name_taken,  // Name in use: {0}
+  playlist_made,  // Made: {0}
+  playlist_added_to,  // Added {0} tracks to: {1}
+  playlist_full,  // Playlists full: {0} at most
+  playlist_not_saved,  // Couldn't save it to the card
   library_action_play,  // Play
   library_action_play_next,  // Play next
   library_action_queue,  // + Queue
@@ -320,10 +338,13 @@ enum class S : uint16_t {
   queue_remove,  // Remove
   queue_play_next_bar,  // Play next
   queue_clear_bar,  // Clear…
+  queue_more_bar,  // More…
   queue_action_play_now,  // Play now
   queue_action_play_next,  // Play next
   queue_action_remove,  // Remove
   queue_clear_sheet_title,  // Clear the queue
+  queue_more_sheet_title,  // {0} of {1} selected
+  queue_save_as_playlist,  // Save as a playlist…
   queue_clear_up_next,  // Clear up next
   queue_clear_all,  // Clear queue
   queue_clear_up_next_detail,  // keeps what's playing
@@ -792,7 +813,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 783;
+inline constexpr unsigned kStrings = 804;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

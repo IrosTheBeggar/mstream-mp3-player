@@ -433,22 +433,23 @@ void test_search_keys_from_what_is_saved() {
 
 // The Library's view as saved (schema 8, "ui"/"lib_view"): absent (every
 // unit before it), or a value this firmware doesn't know (a later one's
-// view, after a downgrade: Playlists, say), is Artists, every boot's view
-// before the key; 0-2 are themselves (LibrarySegment: Artists, Albums,
-// Folders; lib/core/ViewTiles' segmentOf()). The key fits NVS's 15
-// characters, in the UI's namespace, apart from its other keys.
+// view, after a downgrade: a 5th view, say), is Artists, every boot's view
+// before the key; 0-3 are themselves (LibrarySegment: Artists, Albums,
+// Folders, Playlists; lib/core/ViewTiles' segmentOf()). The key fits NVS's
+// 15 characters, in the UI's namespace, apart from its other keys.
 void test_library_view_from_what_is_saved() {
   TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(false, 0));
   TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(false, 2));  // (absent: whatever was read)
   TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 0));
   TEST_ASSERT_EQUAL_UINT8(1, nvslayout::libraryViewFrom(true, 1));
   TEST_ASSERT_EQUAL_UINT8(2, nvslayout::libraryViewFrom(true, 2));
-  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 3));
+  TEST_ASSERT_EQUAL_UINT8(3, nvslayout::libraryViewFrom(true, 3));
+  TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 4));
   TEST_ASSERT_EQUAL_UINT8(0, nvslayout::libraryViewFrom(true, 255));
   for (int v = 0; v < 256; ++v) {
-    TEST_ASSERT_EQUAL_UINT8(v < 3 ? v : 0, nvslayout::libraryViewFrom(true, static_cast<uint8_t>(v)));
+    TEST_ASSERT_EQUAL_UINT8(v < 4 ? v : 0, nvslayout::libraryViewFrom(true, static_cast<uint8_t>(v)));
   }
-  TEST_ASSERT_EQUAL_UINT8(3, nvslayout::kLibraryViews);
+  TEST_ASSERT_EQUAL_UINT8(4, nvslayout::kLibraryViews);
   for (int v = 0; v < nvslayout::kLibraryViews; ++v) TEST_ASSERT_TRUE(viewtiles::slotOf(v) >= 0);
   TEST_ASSERT_EQUAL_INT(-1, viewtiles::slotOf(nvslayout::kLibraryViews));
   TEST_ASSERT_EQUAL_STRING("lib_view", nvslayout::kLibraryViewKey);
@@ -923,9 +924,12 @@ void test_migration_matrix() {
        eqcurve::EqSetting{}, true, 0, 0},
       {"this firmware, the Library's view never picked (schema 8, no key)", true, 8, false, 0, Kind::None, nullptr,
        false, A::None, 0, Lang::En, true, none, off},
+      {"this firmware, the Library on Playlists (schema 8, the key 3)", true, 8, true, 0, Kind::Mp3, "en", true,
+       A::None, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0, false, false, 0, 0, false, 0,
+       eqcurve::EqSetting{}, true, 3, 3},
       {"a later firmware's, back on this one (schema 9, a Library view this firmware doesn't know)", true, 9, true,
        0, Kind::Mp3, "en", true, A::Newer, 0, Lang::En, false, none, off, false, 0, 0, {}, 0, false, 0, false, 0,
-       false, false, 0, 0, false, 0, eqcurve::EqSetting{}, true, 3, 0},
+       false, false, 0, 0, false, 0, eqcurve::EqSetting{}, true, 4, 0},
       {"a later firmware's, back on this one (schema 9, keys this firmware doesn't know)", true, 9, true, 1,
        Kind::Opus, "en", true, A::Newer, 1, Lang::En, false, moody, moodyRead, true, 1, 1, logged,
        0x1122334455667788ull, true, 37, true, 1, true, true, 4, 0},

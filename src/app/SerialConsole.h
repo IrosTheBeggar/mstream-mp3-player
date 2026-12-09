@@ -71,6 +71,12 @@
 //        treble / vocal / loudness / lessbass / custom, Q<5 gains> their own curve in dB
 //        from 60 Hz up (Q6,3,0,0,0; -12..+12), Qb the filters' bench, Q? the list
 //        (Q, not "eq": e is the font probe, and its q closes it)
+//   Y... the playlists (docs/ARCHITECTURE.md "Playlists"; app/PlaylistStore): Y the list read
+//        now from the card (each: id, name, tracks, seconds, untimed, seq; the bad, unread, tmp
+//        files), Y<8 hex> one: its header and first 10 lines, whole or not, Yn<name> a new
+//        playlist of the whole queue's tracks, Ye<name> a new empty one, Yg the library
+//        update's memory check's give-back of the playlists' blocks (as when the new track
+//        table is short), Y? the list
 // '@' lines are a computer's, not commands (docs/USB-VISUALIZER.md: the USB
 // visualizer's protocol; HostLine): every byte from an '@' to the end of
 // its line goes to hostLine, never to the keys above, and is never echoed.
@@ -163,6 +169,8 @@ public:
     std::function<void(const char*)> listen;
     // The equalizer (Q): the argument as typed (may be "").
     std::function<void(const char*)> eq;
+    // The playlists (Y): the argument as typed (may be "").
+    std::function<void(const char*)> playlists;
     // A computer's '@' line: complete (HostLine::Byte::Line: `line` is its
     // text from the '@', writable) or not one (Bad, Long, Restart: `line`
     // nullptr).
@@ -192,7 +200,7 @@ private:
   enum class Pending {
     None, PlayIndex, Bench, HeadphonesName, Headroom, TempoPrior, DanceOffset, Freeze,
     InputLab, ScrollLab, LibraryIndex, FontProbe, ThumbProbe, Queue, Touch, Power, Sleep, Idle, BluetoothTest,
-    Rate, Gapless, Opus, AutoDj, Listen, Eq,
+    Rate, Gapless, Opus, AutoDj, Listen, Eq, Playlists,
   };
 
   Actions actions_;

@@ -21,8 +21,8 @@
 //    8              157 163             312
 //    [icon] Artists      [icon] Albums           y  76-125
 //           705                 1,741
-//                        [icon] Folders          y 130-179
-//                               2,600
+//    [icon] Playlists    [icon] Folders          y 130-179
+//           12                  2,600
 //    [icon] Stats                                y 184-233
 //
 // Each tile's face (label, icon, count, live) is its owner's, built for

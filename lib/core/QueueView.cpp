@@ -64,11 +64,13 @@ Time upNextTime(const QueueModel& q, const DurationBook& book, uint32_t (*hintMs
 
 namespace {
 using uistr::S;
+}  // namespace
 
-// " · 49 min" (or " · 2 h 5 min", "+" when only part is known) at buf + n.
 void appendTime(const Time& t, char* buf, size_t bufSize, int n) {
   if (t.knownS == 0 || n < 0 || static_cast<size_t>(n) >= bufSize) return;
-  const uint32_t mins = (t.knownS + 59) / 60;
+  // Rounded up with no "+ 59": a playlist's header may say up to 4,294,967,295 s (a
+  // computer's edit), which that sum would wrap to "0 min".
+  const uint32_t mins = t.knownS / 60 + (t.knownS % 60 != 0 ? 1 : 0);
   const char* more = t.unknown ? "+" : "";
   char m[16], time[48];
   if (mins > 99) {
@@ -80,7 +82,6 @@ void appendTime(const Time& t, char* buf, size_t bufSize, int n) {
   }
   snprintf(buf + n, bufSize - n, "%s%s", librarytext::kDot, time);
 }
-}  // namespace
 
 char* summary(uint32_t upNext, const Time& t, uint32_t position, uint32_t size, char* buf, size_t bufSize,
               bool withUpNext) {

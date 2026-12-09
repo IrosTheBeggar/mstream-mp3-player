@@ -4,11 +4,12 @@
 // The Library's own lists (the tab bar spec §6.2, mockups 07-15, with the
 // review's grafts; the page's shape is in Pages.h): the root's view pill
 // and its header's search button, an artist, an album, all an
-// artist's tracks, a folder; the search's results, and the keys page's
-// previews of them (drawPreviewRow(), drawPreviewLine(); the keys are
-// SearchPage.cpp's); the Albums list's mood filter; and, last in this
-// file, the view tiles' faces (Ui's LibraryTiles overlay: the pill's tap)
-// and their Stats, the way in to the listening stats.
+// artist's tracks, a folder; this player's playlists (the Playlists view,
+// a playlist's page, a Playlists row's sheet); the search's results, and
+// the keys page's previews of them (drawPreviewRow(), drawPreviewLine();
+// the keys are SearchPage.cpp's); the Albums list's mood filter; and,
+// last in this file, the view tiles' faces (Ui's LibraryTiles overlay:
+// the pill's tap) and their Stats, the way in to the listening stats.
 // What it shares with the stats' pages (the place shown, what plays, a
 // row's actions and their toasts, a held row's sheet) is
 // LibraryTabPage.cpp.
@@ -17,6 +18,8 @@
 #include <cstring>
 
 #include "LibraryText.h"
+#include "PlaylistText.h"
+#include "QueueView.h"
 #include "SearchLayout.h"
 #include "StatsView.h"
 #include "TagText.h"
@@ -44,16 +47,21 @@ namespace sv = statsview;
 namespace {
 
 const uint16_t kDiscColours[] = {0xFB49, 0x3EBE, 0xFE07, 0x4ECF, 0xA45F, 0xF396};
-const S kSegments[kLibrarySegments] = {S::library_segment_artists, S::library_segment_albums,
-                                       S::library_segment_folders};
+// (Unsized, each with its count's assert: a view left out fails the build,
+// where a sized array would hold a zero name or a null icon for it.)
+const S kSegments[] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders,
+                       S::library_segment_playlists};
+static_assert(sizeof(kSegments) / sizeof(kSegments[0]) == kLibrarySegments, "a name for every view");
 // Each view's icon (the pill's, its tile's) and its ink at rest: the
 // folder AMBER, as the Folders list's rows draw it.
-const icons::Icon* const kViewIcons[kLibrarySegments] = {&icons::kArtist, &icons::kAlbum, &icons::kFolder};
+const icons::Icon* const kViewIcons[] = {&icons::kArtist, &icons::kAlbum, &icons::kFolder, &icons::kPlaylist};
+static_assert(sizeof(kViewIcons) / sizeof(kViewIcons[0]) == kLibrarySegments, "an icon for every view");
 uint16_t viewInk(int k) { return k == static_cast<int>(LibrarySegment::Folders) ? col::AMBER : col::SOFT; }
 // headerPressed_ for the root's search button and its view pill.
 constexpr int kSearchHit = 9, kPillHit = 10;
 // The console's names for them (it speaks English, whatever the UI's language).
-const char* const kSegmentNames[kLibrarySegments] = {"Artists", "Albums", "Folders"};
+const char* const kSegmentNames[] = {"Artists", "Albums", "Folders", "Playlists"};
+static_assert(sizeof(kSegmentNames) / sizeof(kSegmentNames[0]) == kLibrarySegments, "a console name for every view");
 
 uint16_t discColour(const char* name) {
   uint32_t h = 2166136261u;
@@ -128,6 +136,18 @@ LibraryPage::RowRef LibraryPage::rowAt(uint32_t row) const {
         }
       } else if (segment() == LibrarySegment::Folders) {
         folderRow(LibraryIndex::rootFolder());
+      } else if (segment() == LibrarySegment::Playlists) {
+        // Row 0 the "On this player" heading, then this player's playlists
+        // A-Z; no list held (or none in it): no rows, row 0 included.
+        const playlist::Catalogue* c = catalogue();
+        if (!c || c->count == 0) break;
+        if (row == 0) {
+          r.kind = RowKind::Section;
+        } else if (row <= c->count) {
+          r.kind = RowKind::Playlist;
+          r.id = c->entries[row - 1].id;
+          r.index = row - 1;
+        }
       }
       break;
     case PageKind::Artist: {
@@ -172,6 +192,16 @@ LibraryPage::RowRef LibraryPage::rowAt(uint32_t row) const {
     case PageKind::Folder:
       folderRow(id_);
       break;
+    case PageKind::Playlist: {
+      // Its tracks the library lists, in its order (index: the place).
+      const playlist::Doc* d = playlistDoc();
+      if (d && row < d->shown) {
+        r.kind = RowKind::Track;
+        r.id = d->ids[row];
+        r.index = row;
+      }
+      break;
+    }
     case PageKind::SearchResults: {
       // The engine's ranked rows (an array read: no search here), then the
       // line saying how many more were found.
@@ -206,6 +236,10 @@ LibraryIndex::Span LibraryPage::pageTracks() const {
     case PageKind::Folder: return i->filesIn(id_);
     case PageKind::Library:
       return segment() == LibrarySegment::Folders ? i->filesIn(LibraryIndex::rootFolder()) : LibraryIndex::Span{};
+    case PageKind::Playlist: {
+      const playlist::Doc* d = playlistDoc();
+      return d ? LibraryIndex::Span{d->ids, d->shown} : LibraryIndex::Span{};
+    }
     default: return {};
   }
 }
@@ -250,12 +284,16 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
   if (kind_ == PageKind::Library && id_ >= kLibrarySegments) id_ = ref.id = 0;
   discs_.clear();
   if (kind_ == PageKind::Album && index()) discs_.set(*index(), id_);
+  // (Before anything reads index(): a playlist's page has none until its
+  // playlist is read.)
+  if (kind_ == PageKind::Playlist) openPlaylist();
   notePlaying();
   if (root() && segment() == LibrarySegment::Folders && index()) {
     const uint32_t n = index()->treeTracks(LibraryIndex::rootFolder()).count;
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   enterFilter(ref);
+  if (playlistsRoot()) listPlaylists();
   // The search's results of another query than the engine's now (or of an
   // engine let go): no rows, said once, here.
   if (kind_ == PageKind::SearchResults && searchStale(index())) {
@@ -271,6 +309,11 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
 void LibraryPage::leave() {
   ui_.list().detach();
   if (root() && ref_) segScroll_[static_cast<int>(segment())] = ref_->scrollPx;
+  // The host's blocks this page read go back (every way off the page passes
+  // here: back, a push, a tab, the fence's or a rebuild's reset, suspend(),
+  // showLibrary()).
+  if (playlistsRoot()) ui_.host().playlistsRelease("the Playlists view left");
+  if (kind_ == PageKind::Playlist) ui_.host().playlistClose("its page left");
 }
 
 void LibraryPage::repaintHeader() {
@@ -340,6 +383,7 @@ void LibraryPage::switchSegment(LibrarySegment seg) {
   }
   list.detach();  // its place into the ref
   segScroll_[static_cast<int>(segment())] = ref_->scrollPx;
+  if (playlistsRoot()) ui_.host().playlistsRelease("another view");
   id_ = ref_->id = static_cast<uint32_t>(seg);
   ref_->scrollPx = segScroll_[static_cast<int>(seg)];
   ref_->expanded = -1;
@@ -348,6 +392,7 @@ void LibraryPage::switchSegment(LibrarySegment seg) {
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   if (seg == LibrarySegment::Albums) albumsShowing(*ref_);
+  if (seg == LibrarySegment::Playlists) listPlaylists();
   drawRootHeader();
   list.attach(this, ref_, 0);
   Serial.printf("[ui] library: %s\n", kSegmentNames[static_cast<int>(seg)]);
@@ -416,6 +461,21 @@ Header LibraryPage::header() const {
       h.title = path;
       const uint32_t found = searchStale(i) ? 0 : s.count();
       trnf(sub, subSize, S::search_results, found, uistr::grouped(found));
+      break;
+    }
+    case PageKind::Playlist: {
+      // Its name, then "24 tracks · 92 min" of the tracks the library lists
+      // (the time given way, never the count cut, in the second line's
+      // room: no crumb here, so about 282 px), or "No tracks yet"; nothing
+      // under the title while it isn't read.
+      const playlist::Doc* d = playlistDoc();
+      h.title = d ? d->name : tr(S::library_segment_playlists);
+      if (d && d->lines == 0) {
+        h.sub = tr(S::playlist_no_tracks);
+      } else if (d) {
+        const textfit::Font small = Fonts::instance().fit(Font::Small);
+        playlist::subText(&small, lineW(), d->shown, d->knownS, d->untimed, sub, subSize);
+      }
       break;
     }
     default:
@@ -500,6 +560,31 @@ void LibraryPage::describe(char* buf, size_t size) const {
                          static_cast<unsigned long>(const_cast<LibraryPage*>(this)->rows()),
                          playTrack_ == LibraryIndex::kNone ? -1L : static_cast<long>(playTrack_));
   if (n < 0 || static_cast<size_t>(n) >= size) return;
+  // This player's playlists: the block the page reads (the host's; uiY and
+  // the console's Y say more).
+  char a[16];
+  if (playlistsRoot()) {
+    const playlist::Catalogue* c = catalogue();
+    if (c) {
+      snprintf(buf + n, size - n, ", %lu playlist%s held (%s B)", static_cast<unsigned long>(c->count),
+               c->count == 1 ? "" : "s", queueview::grouped(c->bytes, a, sizeof(a)));
+    } else {
+      snprintf(buf + n, size - n, ", no list held");
+    }
+    return;
+  }
+  if (kind_ == PageKind::Playlist) {
+    const playlist::Doc* d = playlistDoc();
+    if (d) {
+      snprintf(buf + n, size - n, ", playlist %08lx \"%s\": %lu lines, %lu shown, %lu hidden (%s B)",
+               static_cast<unsigned long>(id_), d->name, static_cast<unsigned long>(d->lines),
+               static_cast<unsigned long>(d->shown), static_cast<unsigned long>(d->hidden),
+               queueview::grouped(d->bytes, a, sizeof(a)));
+    } else {
+      snprintf(buf + n, size - n, ", playlist %08lx NOT READ", static_cast<unsigned long>(id_));
+    }
+    return;
+  }
   // The search's results: the query they are of (uiQ says more).
   if (kind_ == PageKind::SearchResults) {
     const librarysearch::Search& s = ui_.search();
@@ -529,6 +614,11 @@ uint32_t LibraryPage::rows() {
       switch (segment()) {
         case LibrarySegment::Artists: return i->artistCount();
         case LibrarySegment::Albums: return albumsShown(*i).count;
+        case LibrarySegment::Playlists: {
+          // The heading and the playlists; none listed: no heading either.
+          const playlist::Catalogue* c = catalogue();
+          return c && c->count ? 1 + c->count : 0;
+        }
         default: {
           const uint32_t f = LibraryIndex::rootFolder();
           return i->subfolders(f).count + i->filesIn(f).count;
@@ -544,12 +634,23 @@ uint32_t LibraryPage::rows() {
       const librarysearch::Search& s = ui_.search();
       return s.ranked() + (s.count() > s.ranked() ? 1 : 0);
     }
+    case PageKind::Playlist: {
+      const playlist::Doc* d = playlistDoc();
+      return d ? d->shown : 0;
+    }
     default: return 0;
   }
 }
 
 bool LibraryPage::topBar() {
   if (!index()) return false;
+  // Playlists: the New playlist row (the card's library, a store to write
+  // to); a playlist's page: Play / Shuffle / + Queue while it shows tracks.
+  if (playlistsRoot()) return real() && ui_.host().playlistsAvailable();
+  if (kind_ == PageKind::Playlist) {
+    const playlist::Doc* d = playlistDoc();
+    return d && d->shown > 0;
+  }
   // Albums: the mood filters' first row, on a card with mood data (4.2).
   if (root() && segment() == LibrarySegment::Albums) return moodRow();
   // The search's results: a mixed list, no container to play.
@@ -557,11 +658,18 @@ bool LibraryPage::topBar() {
   return !root() || segment() == LibrarySegment::Folders;
 }
 
-bool LibraryPage::topBarIsRow() { return root() && segment() == LibrarySegment::Albums; }
+bool LibraryPage::topBarIsRow() {
+  return root() && (segment() == LibrarySegment::Albums || segment() == LibrarySegment::Playlists);
+}
 
 uint32_t LibraryPage::railRows() {
   const LibraryIndex* i = index();
   if (!i) return 0;
+  if (playlistsRoot()) {
+    // The heading and the playlists (its key the first name's: rowName()).
+    const playlist::Catalogue* c = catalogue();
+    return c && c->count ? 1 + c->count : 0;
+  }
   if (root() && segment() == LibrarySegment::Artists) return i->artistCount();
   if (root() && segment() == LibrarySegment::Albums) return albumsShown(*i).count;  // (30 or under: no rail)
   if (folderList()) return i->subfolders(folderId()).count;  // its files after them aren't in the grid
@@ -578,6 +686,15 @@ const char* LibraryPage::emptyText() {
   if (real() && ui_.state().libraryFenced) return tr(S::library_updating_list);  // (the status line says it too)
   const LibraryIndex* i = const_cast<Ui&>(ui_).browseIndex();
   if (!i || !i->ready()) return tr(S::library_empty_no_music);
+  // The Playlists view with none (under the New playlist row), or no list
+  // (no store, the card held or failed, uil's library).
+  if (playlistsRoot()) return tr(catalogue() && real() ? S::playlist_none_yet : S::library_empty_nothing);
+  // A playlist's page: lines but none the library lists, "Nothing here";
+  // none read, "Can't read this playlist".
+  if (kind_ == PageKind::Playlist) {
+    const playlist::Doc* d = playlistDoc();
+    return tr(!real() || (d && d->lines > 0) ? S::library_empty_nothing : S::playlist_cant_read);
+  }
   // No album fits the filter: the line under the first row (4.2, D12).
   if (moodRow() && filter_.active() && albums_.held()) return tr(S::mood_no_albums);
   return tr(folderList() ? S::library_empty_no_audio : S::library_empty_nothing);
@@ -586,6 +703,18 @@ const char* LibraryPage::emptyText() {
 // The root with nothing to show (spec §7): no card, or a card without
 // music; both with Try again.
 bool LibraryPage::emptyState(EmptyState& e) {
+  // An empty playlist (the playlists design's PlEmpty): its glyph, how to
+  // add tracks, and a way to some.
+  if (kind_ == PageKind::Playlist) {
+    const playlist::Doc* d = playlistDoc();
+    if (!d || d->lines != 0 || !real()) return false;
+    e.icon = &icons::kPlaylist;
+    e.iconColour = col::SOFT;
+    e.title = tr(S::playlist_empty_title);
+    e.lines = tr(S::playlist_empty_lines);
+    e.buttons[0] = tr(S::playlist_go_to_albums);
+    return true;
+  }
   if (!root() || !real()) return false;
   const AppState& s = ui_.state();
   if (s.libraryFenced) return false;  // the library update's fence: emptyText()'s line, not "No music"
@@ -606,6 +735,12 @@ bool LibraryPage::emptyState(EmptyState& e) {
 }
 
 void LibraryPage::onEmptyAction(int i) {
+  // An empty playlist's Go to Albums: the Albums view, at what plays (a
+  // jump, not saved as the view: Now Playing's Go to's way).
+  if (kind_ == PageKind::Playlist) {
+    ui_.showLibrary(LibrarySegment::Albums, nullptr, 0);
+    return;
+  }
   // The root's: the card's (Try again, Format...) or the music's (Try
   // again).
   const AppState& s = ui_.state();
@@ -698,6 +833,19 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
         }
         break;
       }
+      if (kind_ == PageKind::Playlist) {
+        // A playlist's track: its place in the playlist (the EQ glyph while
+        // it plays), its title, and under it its artist and its album
+        // ("Artist · Album", the parts it has: tracks from anywhere). (The
+        // doc shows library tracks only; the guard stands, as track() is
+        // unchecked.)
+        const int x = now ? ListView::playing(r, accent::Library) : ListView::number(r, rr.index + 1, col::DIM);
+        char title[160];
+        const size_t len = titleOf(rr.id, title, sizeof(title));
+        const size_t subLen = rr.id < i->trackCount() ? foundSub(*i, rr.id, sub, sizeof(sub)) : (sub[0] = 0, 0);
+        ListView::lines(r, x, r.right - 8, title, len, sub, subLen, titleInk, titleFont);
+        break;
+      }
       // Its number (its tag's, else its name's, else its place), its title,
       // and under it its own artist where it isn't the album's line (and on
       // an artist's All tracks, its album).
@@ -725,6 +873,14 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
       const int x = r.x + uitext::kDiscTextX;
       Fonts::instance().draw(r.c, Font::Bold, t, x, 25, uitext::kDiscTextW, accent::Library, r.bg);
       r.c.fillRect(x, 39, r.right - 8 - x, 1, col::DIV);
+      break;
+    }
+    case RowKind::Section:
+      drawSectionRow(r);
+      break;
+    case RowKind::Playlist: {
+      const playlist::Catalogue* c = catalogue();
+      if (c && rr.index < c->count) drawPlaylistRow(r, c->entries[rr.index]);
       break;
     }
     case RowKind::Folder: {
@@ -755,6 +911,13 @@ void LibraryPage::drawLibraryRow(ListView::Row& r) {
 }
 
 int LibraryPage::actions(int32_t row, const char* labels[3]) {
+  if (row < 0 && kind_ == PageKind::Playlist) {
+    // A playlist's top bar: Play, Shuffle (it shuffled, playing), + Queue.
+    labels[0] = tr(kActions[0]);
+    labels[1] = tr(S::playlist_shuffle);
+    labels[2] = tr(S::library_action_queue);
+    return 3;
+  }
   if (row < 0 && root()) {
     // The Folders root: the whole card, said as it is (the review's graft).
     labels[0] = playAll_;
@@ -766,7 +929,19 @@ int LibraryPage::actions(int32_t row, const char* labels[3]) {
 }
 
 void LibraryPage::onRowAction(const RowRef& r, int action, bool topBar) {
-  (void)topBar;  // (the page's own container reads None, and container() knows it by the page's kind)
+  // A playlist's top bar's middle button is Shuffle (container() would
+  // make it Play next); its Play and + Queue are the container's, below.
+  if (kind_ == PageKind::Playlist && topBar && action == 1) {
+    shufflePlaylist();
+    return;
+  }
+  // A Playlists row's sheet: its file read for the act.
+  if (r.kind == RowKind::Playlist) {
+    actPlaylist(r.id, action);
+    return;
+  }
+  // (The page's own container reads None, and container() knows it by the
+  // page's kind.)
   LibraryIndex::Span span;
   const char* name = "";
   if (container(r, &span, &name)) {
@@ -792,6 +967,7 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
     case RowKind::Album: ui_.push(page(PageKind::Album, r.id)); return ListView::Tap::Handled;
     case RowKind::AllTracks: ui_.push(page(PageKind::ArtistTracks, r.id)); return ListView::Tap::Handled;
     case RowKind::Folder: ui_.push(page(PageKind::Folder, r.id)); return ListView::Tap::Handled;
+    case RowKind::Playlist: ui_.push(page(PageKind::Playlist, r.id)); return ListView::Tap::Handled;
     case RowKind::Track:
     case RowKind::File: return ListView::Tap::Expand;  // its inline bar
     default: return ListView::Tap::Handled;            // (a disc divider: nothing)
@@ -802,15 +978,15 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
 // without opening it.
 bool LibraryPage::holds(uint32_t row) {
   const RowKind k = rowAt(row).kind;
-  return k != RowKind::None && k != RowKind::Disc && k != RowKind::SearchMore;
+  return k != RowKind::None && k != RowKind::Disc && k != RowKind::SearchMore && k != RowKind::Section;
 }
 
 // A disc divider is no control (3.7): no highlight under the finger, no
 // tick, nothing on a tap or a hold; nor is the search's line saying how
-// many more it found.
+// many more it found, nor the Playlists view's heading.
 bool LibraryPage::pressable(uint32_t row) {
   const RowKind k = rowAt(row).kind;
-  return k != RowKind::Disc && k != RowKind::SearchMore;
+  return k != RowKind::Disc && k != RowKind::SearchMore && k != RowKind::Section;
 }
 
 // ---- the search's results (PageKind::SearchResults) ----
@@ -973,6 +1149,139 @@ void LibraryPage::playFound(uint32_t track) {
   act(IdView::of(t.ids, t.count), static_cast<int32_t>(at), 0, "");
 }
 
+// ---- this player's playlists (the Playlists view, PageKind::Playlist) ----
+//
+// The blocks are the host's (app/PlaylistStore, through UiHost), read on
+// the way in and given back on the way out (leave(), switchSegment()); the
+// host logs each read, its time and what it holds. The rows read them anew
+// at each draw (catalogue(), playlistDoc()): never a pointer kept.
+
+void LibraryPage::listPlaylists() {
+  if (!index() || !real() || !ui_.host().playlistsAvailable()) return;
+  ui_.host().playlistsList("the Playlists view");
+}
+
+void LibraryPage::openPlaylist() {
+  if (!real() || ui_.state().libraryFenced) return;  // (the fence's line, or uil's "Nothing here")
+  ui_.host().playlistOpen(id_);
+}
+
+// The sheet's act on a row of the view: the file read now (it isn't held
+// there: the view holds the list), the act as an album's (act(): Play from
+// the first, or a random one while shuffled; Play next; + Queue, with the
+// queue's cap, refusal and View), and the block given back at once.
+void LibraryPage::actPlaylist(uint32_t id, int action) {
+  if (!real()) {
+    ui_.toast(tr(S::library_synthetic), false);
+    return;
+  }
+  if (ui_.state().libraryFenced) {
+    ui_.toast(tr(S::library_updating_wait), false);
+    return;
+  }
+  UiHost& host = ui_.host();
+  const playlist::Opened o = host.playlistOpen(id);
+  const playlist::Doc* d = host.playlistDoc();
+  if (o != playlist::Opened::Ok || !d || d->id != id) {
+    // (Nothing held: the host gave back any doc before it read.)
+    ui_.toast(tr(o == playlist::Opened::NoMemory ? S::toast_no_memory : S::playlist_cant_read), false);
+    host.playlistClose("a Playlists row's sheet acted");
+    return;
+  }
+  if (d->shown == 0) {
+    // As its page says it (emptyText(), emptyState()): no lines, "Nothing in it yet"; lines
+    // but none the library's tracks (taken off the card, a computer's), "Nothing here".
+    ui_.toast(tr(d->lines == 0 ? S::playlist_empty_title : S::library_empty_nothing), false);
+  } else {
+    act(IdView::of(d->ids, d->shown), -1, action, d->name);
+  }
+  host.playlistClose("a Playlists row's sheet acted");
+}
+
+// Ui::shuffleAll()'s way, over the playlist's tracks: one edit with the
+// mode in it, so the toast's Undo puts back the queue and the mode it found
+// (the play log calls the start shuffle: player_.shuffle()).
+void LibraryPage::shufflePlaylist() {
+  if (!real()) {
+    ui_.toast(tr(S::library_synthetic), false);
+    return;
+  }
+  if (ui_.state().libraryFenced) {
+    ui_.toast(tr(S::library_updating_wait), false);
+    return;
+  }
+  const playlist::Doc* d = playlistDoc();
+  if (!d || !index() || d->shown == 0) {
+    ui_.input().missBuzz();
+    Serial.printf("[ui] playlists: shuffle %08lx: nothing to play (%s)\n", static_cast<unsigned long>(id_),
+                  !d || !index() ? "not read" : "no track the library lists");
+    return;
+  }
+  PlaybackController& p = ui_.player();
+  const bool was = p.shuffle();
+  const bool ok = p.playNow(IdView::of(d->ids, d->shown), PlaybackController::kAnyStart, /*shuffle=*/true);
+  if (ok) ui_.added().clear();  // a new queue: nothing "added" to show in it
+  const uint32_t took = std::min(d->shown, QueueModel::kMaxEntries);
+  char text[96];
+  if (took < d->shown) {
+    queueview::cappedText(queueview::Capped::Shuffle, took, d->shown, text, sizeof(text));
+  } else {
+    trnf(text, sizeof(text), S::toast_shuffling, d->shown, d->shown);
+  }
+  Serial.printf("[ui] playlists: shuffle \"%s\": %lu tracks (shuffle on; was %s)%s\n", d->name,
+                static_cast<unsigned long>(d->shown), was ? "on" : "off", ok ? "" : ": NO MEMORY");
+  ui_.toast(ok ? text : tr(S::toast_no_memory), ok);
+}
+
+// The All tracks row's recipe (the playlists design's newRow): the [+] in
+// the accent on a 40 x 40 plate, "New playlist" over its line, a chevron.
+void LibraryPage::drawNewPlaylistRow(ListView::Row& r) {
+  const int right = ListView::chevron(r);
+  r.c.fillRoundRect(r.x + 6, 1, 40, 40, 4, col::BTN);
+  icons::drawCentred(r.c, icons::kPlus, r.x + 26, 21, accent::Library);
+  const char* t = tr(S::playlist_new);
+  const char* s = tr(S::playlist_new_sub);
+  ListView::lines(r, r.x + 54, right, t, strlen(t), s, strlen(s), col::TXT);
+}
+
+// "On this player   4" (the playlists design's sec()): a Disc divider's
+// look with the count right of it, Small DIM, and the line under both. No
+// list held (a stale layout's row 0 after it went): nothing drawn.
+void LibraryPage::drawSectionRow(ListView::Row& r) {
+  const playlist::Catalogue* c = catalogue();
+  if (!c) return;
+  Fonts& f = Fonts::instance();
+  const uistr::Arg n = uistr::grouped(c->count);
+  const int countW = f.width(Font::Small, n.str());
+  f.draw(r.c, Font::Small, n.str(), r.right - uitext::kSectionCountInset, uitext::kSectionTitleY,
+         uitext::kSectionCountW, col::DIM, r.bg, Fonts::Align::Right);
+  const int x = r.x + uitext::kSectionTextX;
+  const int room = r.right - uitext::kSectionCountInset - countW - uitext::kSectionGap - x;
+  f.draw(r.c, Font::Bold, tr(S::playlist_on_this_player), x, uitext::kSectionTitleY, room, accent::Library, r.bg);
+  r.c.fillRect(x, uitext::kSectionLineY, r.right - uitext::kSectionCountInset - x, 1, col::DIV);
+}
+
+// A playlist's row (the playlists design's plRow, its glyph form): the
+// glyph in the accent on a 40 x 40 plate, its name over "24 tracks · 92
+// min" (its header's: the time given way where it doesn't fit the row's
+// room, never the count cut) or "No tracks yet", a chevron.
+void LibraryPage::drawPlaylistRow(ListView::Row& r, const playlist::Entry& e) {
+  const int right = ListView::chevron(r);
+  r.c.fillRoundRect(r.x + 6, 1, 40, 40, 4, col::BTN);
+  icons::drawCentred(r.c, icons::kPlaylist, r.x + 26, 21, accent::Library);
+  char sub[96];
+  const char* line = sub;
+  size_t lineLen = 0;
+  if (e.tracks) {
+    const textfit::Font small = Fonts::instance().fit(Font::Small);
+    lineLen = playlist::subText(&small, right - (r.x + 54), e.tracks, e.seconds, e.untimed, sub, sizeof(sub));
+  } else {
+    line = tr(S::playlist_no_tracks);
+    lineLen = strlen(line);
+  }
+  ListView::lines(r, r.x + 54, right, e.name, strlen(e.name), line, lineLen, col::TXT);
+}
+
 // ---- the Albums list's mood filter (docs/MOOD-FILTERS.md 4.2, 4.6) ----
 
 const LibraryIndex* LibraryPage::filterIndex() const {
@@ -1036,7 +1345,11 @@ bool LibraryPage::dotDue() {
 // beside the rail, 312 beside the scroll bar, 320 with neither.
 void LibraryPage::drawTopRow(ListView::Row& r) {
   namespace fg = filtergrid;
-  topRight_ = r.right;
+  topRight_ = static_cast<int16_t>(r.right);
+  if (playlistsRoot()) {
+    drawNewPlaylistRow(r);
+    return;
+  }
   const LibraryIndex* i = index();
   if (!i) return;
   Fonts& f = Fonts::instance();
@@ -1071,6 +1384,13 @@ void LibraryPage::drawTopRow(ListView::Row& r) {
 // The cross clears the filter (no Undo: 3.2) and the list reloads at its
 // top; the rest of the row opens the editor (7.4).
 void LibraryPage::onTopRowTap(int x, bool rightEdge) {
+  if (playlistsRoot()) {
+    // The New playlist row (ListView has ticked): the Ui opens the name pad
+    // once this event is done (takeNewPlaylistAsk()).
+    newPlaylistAsk_ = true;
+    Serial.println("[ui] playlists: New playlist");
+    return;
+  }
   if (!moodRow()) return;
   switch (filtergrid::topHit(x, rightEdge, topRight_, filter_.active())) {
     case filtergrid::Top::Cross:
@@ -1187,6 +1507,14 @@ bool LibraryPage::viewRows(LibrarySegment s, uint32_t* n) const {
   switch (s) {
     case LibrarySegment::Artists: *n = i->artistCount(); break;
     case LibrarySegment::Albums: *n = albumsShown(*i).count; break;
+    case LibrarySegment::Playlists:
+      // The list's while the view shows (what it lists), else the host's
+      // count of the folder's files (one pass over their names, kept).
+      if (const playlist::Catalogue* c = catalogue()) {
+        *n = c->count;
+        return true;
+      }
+      return real() && const_cast<Ui&>(ui_).host().playlistsCount(n);
     default: {
       const uint32_t f = LibraryIndex::rootFolder();
       *n = i->subfolders(f).count + i->filesIn(f).count;

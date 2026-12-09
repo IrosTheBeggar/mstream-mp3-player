@@ -83,7 +83,7 @@ void Ui::printState() const {
                 (unsigned long)frames_, fps_, (unsigned long)clock_.period(), ScrollGovernor::name(budget_.level),
                 (unsigned long)h.count, h.meanUs() / 1000.0f, h.maxUs / 1000.0f);
   Serial.printf("[ui] overlays: toast %s%s%s, HUD %s, sheet %s, sleep timer sheet %s, filters %s, volume %s, "
-                "jump grid %s, view tiles %s, dialog %s, coach %s\n",
+                "jump grid %s, view tiles %s, dialog %s, coach %s, name pad %s\n",
                 toast_.up() ? "\"" : "none", toast_.up() ? toast_.text() : "", toast_.up() ? "\"" : "",
                 hud_.up() ? "up" : "no", sheet_.up() ? "open" : "no", sleepSheet_.up() ? "open" : "no",
                 !filters_.up()                                                  ? "no"
@@ -91,7 +91,10 @@ void Ui::printState() const {
                                                                                  : "open (the albums')",
                 volumeSheet_.up() ? (volumeSheetBt_ ? "open (headphones)" : "open (speaker)") : "no",
                 jumpGrid_.up() ? "open" : "no", tiles_.up() ? "open" : "no", dialog_.up() ? "open" : "no",
-                coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no");
+                coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no",
+                !names_                                     ? "no"
+                : names_->what() == NamePad::For::FromQueue ? "open (the queue's tracks)"
+                                                            : "open (a new playlist)");
   Serial.printf("[ui] bluetooth: link %s (try %u of %u, %s), session%s%s%s, play gate %s (%lu failed); queue marks: "
                 "added since key %ld, %d failed\n",
                 btPhaseName(state_.btLink.phase), (unsigned)state_.btLink.attempt, (unsigned)state_.btLink.attempts,
@@ -355,9 +358,13 @@ void Ui::command(const char* a) {
     statsPrint();
     return;
   }
-  // So does a bare uiQ, the search's state.
+  // So does a bare uiQ, the search's state, and a bare uiY, the playlists'.
   if (a[0] == 'Q' && !a[1]) {
     searchCommand("");
+    return;
+  }
+  if (a[0] == 'Y' && !a[1]) {
+    playlistsCommand("");
     return;
   }
   if (!started_ || suspended_) {
@@ -475,6 +482,9 @@ void Ui::command(const char* a) {
   } else if (a[0] == 'Q') {
     searchCommand(a + 1);
     return;
+  } else if (a[0] == 'Y') {
+    playlistsCommand(a + 1);
+    return;
   } else {
     Serial.println("[ui] ui: the navigation state; ui0-ui4 tap a tab (0 Now Playing, 1 Library, 2 Queue, 3 Dance, "
                    "4 Output); uib back; uic the coach cards; uiL<tag> the language (uiL the list, uiL- forget it and "
@@ -495,7 +505,10 @@ void Ui::command(const char* a) {
                    "as the \"...\" menu's row opens it; uiQ the Library's search (no wake), uiQk<keys> "
                    "its keys pressed as taps press them (a-z, the phone's 2-9 too, _ the space, < delete; each key's "
                    "work done at once), uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each "
-                   "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which)");
+                   "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which); uiY the playlists (no "
+                   "wake), uiYv the Playlists view (as its tile), uiY<8 hex> a playlist's page, uiYn the name pad for "
+                   "a new playlist, uiYq the name pad for the whole queue (as More... > Save as a playlist...), "
+                   "uiYk<keys> its keys (a-z, _ the space, < delete), uiYs its Save, uiYc its back key");
     return;
   }
   printState();

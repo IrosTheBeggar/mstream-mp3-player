@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 IrosTheBeggar
+
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+#include "ByteStream.h"
+#include "QueueModel.h"
+#include "TextFit.h"
+#include "TrackCatalog.h"
+
+// A playlist made on the player as text: /.player/playlists/<8 hex>.txt
+// (lib/core PlaylistFiles names and lists them), queue.txt's grammar
+// (lib/core QueueText) with a magic of its own, so neither is taken for the
+// other, and the playlist's name at the end of its header:
+//
+//   mstream-playlist 1 <tracks> <seconds> <untimed> <seq> <name>
+//   /music/Daft Punk/Discovery/01 - One More Time.mp3
+//   /music/Kavinsky/OutRun/08 - Nightcall.mp3
+//
+// `tracks` is the lines that follow, exactly (more, fewer, or a read the
+// card failed: not whole, and nothing of it used); `seconds` the lengths
+// known at its last write, added up, and `untimed` how many weren't known
+// ("92+ min"); `seq` the store-wide count at its last write (the picker's
+// "last used", 2b). The name runs to the line's end: UTF-8, its control
+// characters read as spaces, at most kNameBytes - 1 bytes (a longer one
+// cut at a character boundary, however long its line). Each line is an
+// absolute card path as TrackCatalog::path() gives it; one the library
+// doesn't list (an empty one, one too long, a path the index lacks, a
+// built-in's "tone:") is hidden, and kept in the file. Here: the header,
+// a playlist read whole into one block (its page), a cut create's tmp
+// checked whole, and the line under a playlist's name ("24 tracks · 92
+// min"). Portable, host-tested (test_playlist_text).
+namespace playlist {
+
+inline constexpr uint32_t kMaxTracks = QueueModel::kMaxEntries;  // 5,000: what Play can queue
+inline constexpr uint32_t kMaxPlaylists = 200;                   // <id>.txt files in the folder
+inline constexpr size_t kNameBytes = 64;          // a name as held: 63 bytes at most (a typed one 24), NUL
+inline constexpr uint32_t kIdMask = 0x7FFFFFFFu;  // ids 1..2^31-1; the high bit: step 3's mStream copies
+inline constexpr const char* kFolder = "/.player/playlists";
+
+// One playlist as the folder's listing has it (its header line): 80 B.
+struct Entry {
+  uint32_t id = 0;
+  uint32_t seq = 0;      // the store-wide count at its last write (2b: the picker's "last used")
+  uint32_t seconds = 0;  // the lengths known at its last write, added up
+  uint16_t tracks = 0;   // its lines
+  uint16_t untimed = 0;  // lines whose length wasn't known then
+  char name[kNameBytes] = "";
+};
+static_assert(sizeof(Entry) == 80, "a listed playlist is 80 B");
+
+// The listing: this header, then `count` entries A-Z (textfold::compare), one block.
+struct Catalogue {
+  uint32_t count = 0;   // listed
+  uint32_t files = 0;   // <8 hex>.txt in the folder (listed, bad, unread, past the cap)
+  uint32_t bad = 0;     // headers that aren't a version-1 playlist's
+  uint32_t unread = 0;  // files the card failed to read
+  uint32_t maxSeq = 0;
+  uint32_t bytes = 0;  // the block's size
+  Entry* entries = nullptr;
+  const Entry* find(uint32_t id) const;  // nullptr: not listed
+};
+
+// One playlist read whole (its page, a Playlists row's sheet): one block, ids after the header.
+struct Doc {
+  uint32_t id = 0, seq = 0;
+  uint64_t stamp = 0;    // LibraryIndex::buildStamp() its ids are of
+  uint32_t lines = 0;    // the header's count, and the file's lines (a whole file)
+  uint32_t shown = 0;    // lines that are library tracks: ids[0..shown), each < the index's trackCount()
+  uint32_t hidden = 0;   // lines that aren't (empty, too long, not in the library, a tone:): kept in the file
+  uint32_t knownS = 0;   // of the shown ones: the lengths known, added up
+  uint32_t untimed = 0;  // ... and how many aren't known
+  uint32_t bytes = 0;    // the block's size
+  uint32_t* ids = nullptr;
+  char name[kNameBytes] = "";
+};
+
+enum class Opened : uint8_t { Ok, NoStore, Refused, Missing, Bad, NotWhole, CardFailed, NoMemory };
+// "ok", "no store", "refused", "missing", "not a playlist's", "not whole", "the card failed", "no memory"
+const char* openedName(Opened o);
+
+// A create's outcome (UiHost::playlistCreate()).
+struct Made {
+  enum class What : uint8_t { Ok, NoStore, Refused, Taken, Full, NoStash, Stale, Bad, CardFailed, NoMemory, Failed };
+  What what = What::Failed;
+  uint32_t id = 0, tracks = 0, tones = 0, unknown = 0, seconds = 0, untimed = 0, seq = 0, bytes = 0;
+};
+// "ok", "no store", "refused", "in use", "full", "no stash", "another index's", "not a name",
+// "the card failed", "no memory", "a write failed"
+const char* madeName(Made::What w);
+
+// A track's length in seconds (0: not known): the DurationBook's, else the catalog's hint.
+using SecondsFn = uint32_t (*)(void* ctx, uint32_t id);
+
+// Everything a read or a write needs beside its file: PSRAM on the device (the store's per call).
+struct Work {
+  char chunk[256];
+  char line[TrackCatalog::kMaxPath + 2];  // a path line and its "\r"; a longer one is `overflow`
+  char path[TrackCatalog::kMaxPath];      // a path built for a write
+  uint8_t out[4096];                      // a write's gather buffer (tagstore::kWriteAlign pieces)
+};
+
+// The header: "mstream-playlist 1 <tracks> <seconds> <untimed> <seq> <name>".
+struct Header {
+  uint32_t tracks = 0, seconds = 0, untimed = 0, seq = 0;
+  char name[kNameBytes] = "";
+};
+// The first line (without its "\r\n"). False: not a version-1 playlist's header (another
+// magic, version 2 or later, a field missing or not plain digits, a number past
+// 4,294,967,295, tracks past kMaxTracks, untimed past tracks, a name of spaces only).
+bool parseHeader(const char* line, Header* h);
+// The line and its "\n". False: the sink failed, or the name is empty, starts or ends with a
+// space, holds a control character, or is kNameBytes long or more.
+bool writeHeader(const Header& h, ByteSink& out);
+
+// The page's read (into one block from the hooks: Doc + exactly h.tracks ids; never a store
+// past them; nullptr hooks: malloc). Ok: *out the block, its name, seq, lines and counts set
+// (id and stamp are the caller's). Else nothing held. `lines`: the lines read before the read
+// stopped (the header's `said` + 1: a line past the count ended it); `said`: the header's
+// count (0 when there is no header).
+struct Read {
+  Opened got = Opened::Bad;
+  uint32_t lines = 0, shown = 0, hidden = 0;
+  uint32_t said = 0;
+};
+Read readDoc(ByteSource& in, const TrackCatalog& catalog, SecondsFn seconds, void* ctx, Work& w,
+             MemorySink::AllocFn alloc, MemorySink::FreeFn release, Doc** out);
+// A tmp left by a cut create, checked whole (tagstore::settle()'s TmpCheck): the header, then
+// exactly its lines, the last one ended by its "\n" (as create() writes every line: a write cut
+// in a line's middle is no whole file, though its count may hold). Failed: the card failed a
+// read (no verdict).
+enum class Check : uint8_t { Whole, Torn, Failed };
+Check check(ByteSource& in, Work& w);
+// "24 tracks · 92 min": the count (library.tracks_n, grouped), then queueview::appendTime(), in
+// `room` px of `*small`: whole when it fits, else the count alone ("5 000 morceaux"), never the count
+// cut (librarytext::albumHeader()'s rule: a part dropped, not cut). `small` null: whole (logs).
+// Returns the length written.
+size_t subText(const textfit::Font* small, int room, uint32_t tracks, uint32_t knownS, uint32_t untimed, char* buf,
+               size_t size);
+
+}  // namespace playlist

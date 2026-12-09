@@ -75,6 +75,9 @@ extern const Icon kAlbum;
 // The view pill's caret (10 x 6): down, up while the view tiles are open.
 extern const Icon kCaretDown;
 extern const Icon kCaretUp;
+// A playlist (22 x 18): the Playlists view's pill, tile and rows, a
+// playlist's empty state, the toast's View that opens one.
+extern const Icon kPlaylist;
 
 // Draws `icon` with its top-left at (x, y), or centred on (cx, cy).
 inline void draw(lgfx::LovyanGFX& g, const Icon& icon, int x, int y, uint16_t colour) {

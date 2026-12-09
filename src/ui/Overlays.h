@@ -37,7 +37,10 @@
 //           of the list's hardware-scrolled band (from y 72), which would
 //           carry a taller toast's lower rows away with the list. The
 //           header's ‹ (x < 56), and its pill when the toast has no
-//           buttons, still work under it (Ui::route).
+//           buttons, still work under it (Ui::route). A playlist's toast
+//           (Ui::playlistToast(), its look byte) is "what: name" on two
+//           lines always ("Added 3 tracks to" over "Road trip"), and its
+//           View, the playlist glyph, opens the playlist; no Undo.
 //   Hud     over the tab bar (y 0-35) for 1.5 s after the last step: the
 //           volume as 20 blocks and a value (A/C holds, the headphones'
 //           volume keys), or where a B hold moved the output. The content
@@ -92,7 +95,8 @@ namespace ui {
 // content area, room for a 4-row sheet; the others use its top 168 rows).
 bool overlaysBegin();
 // That sprite, for an overlay drawn in a file of its own (ui/FilterSheet,
-// the mood filters' editor: docs/MOOD-FILTERS.md 7.6); nullptr before
+// the mood filters' editor: docs/MOOD-FILTERS.md 7.6; ui/NamePad, the
+// playlists' name pad, the same way over the content area); nullptr before
 // overlaysBegin(). panelOwner(): whose picture it holds (its last whole
 // render: a press look draws one control again over it, after rendering
 // it all if another's is there), which setPanelOwner() claims.
@@ -117,8 +121,13 @@ public:
   static constexpr int kH = 36;  // the header row only: never in the list's scrolled band
   // hit()'s answers for the sleep timer's toast, and the idle warning's.
   static constexpr int kHitExtend = 4, kHitTurnOff = 5, kHitKeepOn = 6;
+  // show()'s `look` (the playlists' toasts, Ui::playlistToast()): View
+  // opens a playlist (its icon the playlist glyph, not the Queue tab's), and
+  // "what: name" on two lines whatever its width. 0: the queue's toast.
+  static constexpr uint8_t kLookPlaylist = 1, kLookTwoLines = 2;
   // `holdMs`: how long it stays (0: 1.8 s, 4 s with Undo).
-  void show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs = 0);
+  void show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs = 0,
+            uint8_t look = 0);
   // The sleep timer's fade (ENERGY.md section 3): "Sleep timer: fading"
   // with +10 min and Turn off (Turn off to the screen's edge). Up until
   // hidden (the fade ends) or replaced by another toast.
@@ -141,6 +150,8 @@ public:
   bool passesThrough(const InputEvent& e) const;
   bool undo() const { return undo_; }
   bool view() const { return view_; }
+  // Its View opens a playlist (Ui::viewPlaylist()), not the Queue.
+  bool viewsPlaylist() const { return view_ && (look_ & kLookPlaylist); }
   bool expired(uint32_t nowMs) const { return up_ && static_cast<int32_t>(nowMs - untilMs_) >= 0; }
   // `pressed`: the button under a finger (hit()'s 2 or 3), 0 none.
   void draw(int pressed = 0);
@@ -170,6 +181,9 @@ private:
   bool icons_ = false;    // the buttons as icons (two lines, or a label too wide for its pill)
   bool sleep_ = false;    // the sleep timer's (showSleep())
   bool idle_ = false;     // the idle warning (showIdle())
+  // show()'s look (kLookPlaylist, kLookTwoLines), in the padding after
+  // idle_ (ui::Ui keeps its size).
+  uint8_t look_ = 0;
   uint32_t idleSeconds_ = 0;
   uint16_t accent_ = 0;
   uint32_t untilMs_ = 0;

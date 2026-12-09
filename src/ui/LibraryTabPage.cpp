@@ -52,8 +52,24 @@ const LibraryIndex* LibraryTabPage::index() const {
     case PageKind::ArtistTracks: return id_ < i->artistCount() ? i : nullptr;
     case PageKind::Album: return id_ < i->albumCount() ? i : nullptr;
     case PageKind::Folder: return id_ < i->folderCount() ? i : nullptr;
+    case PageKind::Playlist: {
+      // Its ids are those of the index it was read over (a doc of another
+      // index's: none, so act() refuses it too).
+      const playlist::Doc* d = playlistDoc();
+      return d && d->stamp == i->buildStamp() ? i : nullptr;
+    }
     default: return i;
   }
+}
+
+const playlist::Catalogue* LibraryTabPage::catalogue() const {
+  return playlistsRoot() ? const_cast<Ui&>(ui_).host().playlists() : nullptr;
+}
+
+const playlist::Doc* LibraryTabPage::playlistDoc() const {
+  if (kind_ != PageKind::Playlist) return nullptr;
+  const playlist::Doc* d = const_cast<Ui&>(ui_).host().playlistDoc();
+  return d && d->id == id_ ? d : nullptr;
 }
 
 bool LibraryTabPage::real() const { return !ui_.browsingSynthetic(); }
@@ -82,6 +98,15 @@ bool LibraryTabPage::container(const RowRef& r, LibraryIndex::Span* span, const 
           *span = i->treeTracks(LibraryIndex::rootFolder());
           *name = tr(S::library_everything);
           return true;
+        case PageKind::Playlist: {
+          // Its tracks the library lists, in its order (the top bar's Play
+          // and + Queue; Shuffle is LibraryPage's).
+          const playlist::Doc* d = playlistDoc();
+          if (!d) return false;
+          *span = LibraryIndex::Span{d->ids, d->shown};
+          *name = d->name;
+          return true;
+        }
         default:
           return false;
       }
@@ -215,8 +240,11 @@ void LibraryTabPage::home() { ui_.list().scrollTo(0); }
 
 // Two levels down (the root > an artist > an album), the root crumb; never
 // on the search's results, whose ‹ goes back to the keys (the pill there
-// was the count's: a double tap would have left the search).
-bool LibraryTabPage::crumb() const { return kind_ != PageKind::SearchResults && ui_.nav().depth() > 2; }
+// was the count's: a double tap would have left the search), nor on a
+// playlist's page (the header's one pill is its edit mode's, 2c's).
+bool LibraryTabPage::crumb() const {
+  return kind_ != PageKind::SearchResults && kind_ != PageKind::Playlist && ui_.nav().depth() > 2;
+}
 
 bool LibraryTabPage::animating() const { return ui_.list().animating(); }
 
@@ -272,6 +300,17 @@ const char* LibraryTabPage::rowName(uint32_t row) const {
     case RowKind::Folder: return i->folderName(r.id);
     case RowKind::Track:
     case RowKind::File: return i->trackFileName(r.id);
+    case RowKind::Playlist: {
+      const playlist::Catalogue* c = catalogue();
+      return c && r.index < c->count ? c->entries[r.index].name : "";
+    }
+    case RowKind::Section: {
+      // The Playlists view's heading: the first name's key, so the rail's
+      // and the jump grid's keys never go down over [0, railRows()) (the
+      // heading is row 0 of the rail's rows). None held: "".
+      const playlist::Catalogue* c = catalogue();
+      return c && c->count ? c->entries[0].name : "";
+    }
     default: return "";
   }
 }
@@ -432,6 +471,23 @@ void LibraryTabPage::onHold(uint32_t row) {
     return;
   }
   char title[128];
+  if (held_.kind == RowKind::Playlist) {
+    // A Playlists row (the playlists design's hold({type:'pl'})): Play,
+    // Play next and + Queue (no Auto DJ row), the file read at the act
+    // (LibraryPage::actPlaylist()). Its name and the tracks its header says.
+    const playlist::Catalogue* c = catalogue();
+    const playlist::Entry* e = c ? c->find(held_.id) : nullptr;
+    if (!e) {
+      held_ = RowRef{};
+      return;
+    }
+    librarytext::holdTitle(Fonts::instance().fit(Font::Small), sheet::kTitleW, e->name, e->tracks, title,
+                           sizeof(title));
+    heldDj_ = false;
+    const char* const rows[3] = {tr(kActions[0]), tr(kActions[1]), tr(kActions[2])};
+    ui_.openSheet(this, title, rows, 3, nullptr, /*primary=*/0);  // Play
+    return;
+  }
   LibraryIndex::Span span;
   const char* name = "";
   if (container(held_, &span, &name)) {

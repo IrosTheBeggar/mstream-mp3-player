@@ -76,7 +76,13 @@ using uistr::S;
 // there). The Library's view tiles (the playlists design's B, 2026-12-08)
 // are 3 B, in the Ui's padding after volumeSheetBt_; the Artists root's
 // stats row they replaced gave LibraryPage nothing back (its state was in
-// LibraryPage's padding): no growth. A byte that isn't accounted for fails
+// LibraryPage's padding): no growth. The playlists' step 2a (2026-12-08):
+// no growth: the name pad is a PSRAM object made at its open (NamePad,
+// ~72 B), its pointer in the 4 B before motion_ (after statsView_); the
+// toast's look (a playlist's View icon, its two lines) Toast's byte after
+// idle_; LibraryPage keeps 616 B with four views (segScroll_ +4, topRight_
+// an int16_t in the 2 B after albumsTop_) and the New playlist row's ask
+// in the padding after filter_. A byte that isn't accounted for fails
 // here: it goes to the owner with the figure, not into the carve.
 static_assert(sizeof(Ui) == 9640, "ui::Ui is 9,640 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
@@ -117,6 +123,7 @@ const char* pageKindName(uint8_t kind) {
     case PageKind::Search: return "Search";
     case PageKind::SearchResults: return "SearchResults";
     case PageKind::Eq: return "Eq";
+    case PageKind::Playlist: return "Playlist";
     default: return "-";
   }
 }
@@ -185,6 +192,13 @@ uint32_t Ui::listFrameMs() const {
   return scan_.ok() && list_.scanSync() ? kScanFrameMs : kListFrameMs;
 }
 
+namespace {
+// The Library's views by their LibrarySegment, for the log (the boot's
+// saved view, the view tiles' line). Unsized: a view left out fails here.
+const char* const kViewNames[] = {"Artists", "Albums", "Folders", "Playlists"};
+static_assert(sizeof(kViewNames) / sizeof(kViewNames[0]) == kLibrarySegments, "a name for every Library view");
+}  // namespace
+
 bool Ui::begin() {
   Fonts& f = Fonts::instance();
   if (!f.load()) Serial.println("[ui] VLW fonts failed to load: the built-in bitmap fonts instead");
@@ -217,7 +231,6 @@ bool Ui::begin() {
   }
   const uint8_t view = nvslayout::libraryViewFrom(haveView, storedView);
   nav_.setRoot(NavModel::Tab::Library, ref(PageKind::Library, view));
-  static const char* const kViewNames[kLibrarySegments] = {"Artists", "Albums", "Folders"};
   Serial.printf("[ui] library view: %s%s\n", kViewNames[view],
                 !haveView ? " (none saved)" : view != storedView ? " (the saved one is a later firmware's)" : "");
   pickerDue_ = nvslayout::langPickerDue(uilang::chosen(), coachSeen_);
@@ -371,8 +384,11 @@ Page* Ui::pageFor(uint8_t kind) {
     case PageKind::ArtistTracks:
     case PageKind::Folder:
     // (The search's results too: Library rows, the status band as on any
-    // list; its keys are a page of their own, no list, no band.)
-    case PageKind::SearchResults: return &libraryPage_;
+    // list; its keys are a page of their own, no list, no band. And a
+    // playlist's page: its tracks, a Library list with no status band:
+    // statusLineFor().)
+    case PageKind::SearchResults:
+    case PageKind::Playlist: return &libraryPage_;
     case PageKind::Search: return &searchPage_;
     // (The stats pages are lists of the Library tab, an object of their
     // own: the status band as on any of its lists, 7.1; Week drawn through
@@ -959,8 +975,7 @@ bool Ui::openSearch() {
     push(keys);
   } else {
     // (The console's, from another tab: the Library over its root, as uiSh.)
-    const uint32_t seg = nav_.at(NavModel::Tab::Library, 0).id;
-    showLibrary(static_cast<LibrarySegment>(seg <= 2 ? seg : 0), &keys, 1);
+    showLibrary(libraryRootView(), &keys, 1);
   }
   return true;
 }
@@ -1002,6 +1017,14 @@ size_t Ui::giveSearchBack() {
 }
 
 void Ui::dropSearchPages() {
+  // (The same pass's hooks for the playlists: the memory check gave their
+  // blocks back. The shown Playlists view or playlist's page reads anew
+  // now, so the next pass's input, routed before Ui::loop()'s news pass,
+  // meets no layout of a block that went (a row's press drawn blank, its
+  // tap dropped by the late re-attach); then a FromQueue pad whose tracks
+  // it took closes, the page under it drawn from the new layout.)
+  playlistsNewsPass("the memory check's give-back");
+  dropNamePadStash();
   if (searchPage_.engine().isOpen()) return;
   const int depth = nav_.depth(NavModel::Tab::Library);
   for (int l = 0; l < depth; ++l) {
@@ -1072,7 +1095,7 @@ void Ui::applyCover() {
   }
   // The dancer is drawn by DanceMode, outside the pages: keep it off the overlays.
   const int top = toast_.bottom();
-  const int bottom = jumpGrid_.up() || coach_.up() || filters_.up() || tiles_.up() ? top
+  const int bottom = jumpGrid_.up() || coach_.up() || filters_.up() || tiles_.up() || names_ ? top
                      : sheet_.up()       ? sheet_.top()
                      : sleepSheet_.up()  ? SleepSheet::kY
                      : volumeSheet_.up() ? VolumeSheet::kY
@@ -1130,6 +1153,11 @@ bool Ui::closeModal(bool notify) {
     Serial.printf("[ui] filters: the editor closed%s\n", changed ? ", the filter changed" : "");
     if (notify && owner) owner->onFiltersClosed(changed);
   }
+  if (names_) {
+    // (Cancelled: its text goes; a FromQueue pad's stash with it.)
+    closeNamePad(notify ? "cancelled: a tab, a push, another overlay or the fence" : "another screen took the display");
+    closed = true;
+  }
   if (closed) applyCover();
   return closed;
 }
@@ -1146,7 +1174,9 @@ void Ui::repaintList() {
 void Ui::repaintUnder() {
   applyCover();
   statusHash_ = 0;  // the status line again, if it shows (a sheet covered it)
-  if (jumpGrid_.up()) {
+  if (names_) {
+    names_->draw();  // (the whole content area: nothing of the page shows)
+  } else if (jumpGrid_.up()) {
     jumpGrid_.draw();
   } else if (coach_.up()) {
     coach_.draw();  // (it covers the header row too: not the page's header)
@@ -1166,6 +1196,8 @@ void Ui::uncover(int oldBottom) {
     if (coach_.up()) coach_.draw();
   } else if (filters_.up()) {
     filters_.drawTop();  // (over the page's header row: its title row and row 1's top)
+  } else if (names_) {
+    names_->drawTop();  // (its header: ‹, the field, Save, over the page's header row)
   } else if (page_) {
     page_->repaintHeader();
   }
@@ -1174,7 +1206,7 @@ void Ui::uncover(int oldBottom) {
   // over it is drawn again too, else it stays up (live) but unseen. Seen on
   // the device: +10 min on the fade toast over the Sleep timer sheet left
   // its pills invisible over the transport, and a tap on "..." hit Turn off.
-  const bool wholePage = !jumpGrid_.up() && !coach_.up() && !filters_.up() && page_ && !page_->hasHeader();
+  const bool wholePage = !jumpGrid_.up() && !coach_.up() && !filters_.up() && !names_ && page_ && !page_->hasHeader();
   if (sheet_.up() && (wholePage || sheet_.top() < oldBottom)) sheet_.draw();  // a 4-row sheet would reach the header row
   if (wholePage && sleepSheet_.up()) sleepSheet_.draw();
   if (wholePage && volumeSheet_.up()) volumeSheet_.draw();
@@ -1200,8 +1232,12 @@ void Ui::toast(const char* text, bool undo, uint32_t viewKey) {
 }
 
 void Ui::refuse(const char* text) {
-  const queueview::ToastButtons keep =
-      queueview::keptByRefusal(toast_.up(), toast_.undo(), toast_.view(), viewKey_, queue_.undoable());
+  // (A playlist's View isn't kept: it would take the note's View to the
+  // Queue with a playlist's id.)
+  const bool playlistView = toast_.up() && toast_.viewsPlaylist();
+  const queueview::ToastButtons keep = queueview::keptByRefusal(toast_.up(), toast_.undo(),
+                                                                toast_.view() && !playlistView, viewKey_,
+                                                                queue_.undoable());
   if (!started_ || suspended_) {
     Serial.printf("[ui] toast not shown (the UI isn't on screen): %s\n", text);
     return;
@@ -1384,10 +1420,8 @@ void Ui::openTiles() {
   tiles_.open(viewtiles::slotOf(static_cast<int>(libraryPage_.segmentShown())), faces);
   applyCover();
   libraryPage_.repaintHeader();  // (the pill open: BTN_HI, its caret up)
-  Serial.printf("[ui] library: the view tiles (on %s; Stats %s)\n",
-                libraryPage_.segmentShown() == LibrarySegment::Artists  ? "Artists"
-                : libraryPage_.segmentShown() == LibrarySegment::Albums ? "Albums"
-                                                                        : "Folders",
+  const uint32_t shown = static_cast<uint32_t>(libraryPage_.segmentShown());
+  Serial.printf("[ui] library: the view tiles (on %s; Stats %s)\n", kViewNames[shown < kLibrarySegments ? shown : 0],
                 faces[viewtiles::kStats].live ? "opens the hub" : "FAINT: no hub now");
 }
 
@@ -1973,6 +2007,15 @@ void Ui::loop(uint32_t nowMs) {
   // (statsUndated()), its news in this pass, before a page reads it.
   const bool clockSet = statsHeld_ && statsUndated();
   if (host_.statsNews()) statsNewsPass(clockSet ? "the clock set since its ask" : "the stats' news");
+  // The playlists' news, the same way: the folder changed under a block
+  // the Playlists view or a playlist's page showed (a create, the
+  // console's Yn and Ye too; a listing that promoted a cut Save's tmp): the
+  // page shown reads anew now, dark or under a modal too, before any draw
+  // from its old layout (a glance's wake, a sheet's row that opens a
+  // modal). The memory check's give-back (and the console's Yg) is read in
+  // its own pass, by dropSearchPages() after the card tasks', so the next
+  // pass's input, routed before this, meets the new layout too.
+  playlistsNewsPass("the playlists' news");
   snapshotUs = micros() - passT0;
   // The first boot, its language picked (or its picker left), and the
   // touch check main.cpp opened then closed (it suspended the UI until
@@ -2468,7 +2511,7 @@ void Ui::route(const InputEvent& e) {
       Serial.println("[ui] format: a touch right after the second question opened, ignored");
     } else if (dialog_.up()) {
       touch_ = TouchOn::Dialog;
-    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up()) &&
+    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up() || names_) &&
                static_cast<int32_t>(e.ms - sheetOpenedMs_) < static_cast<int32_t>(Sheet::kSettleMs)) {
       // The settle: a touch that starts this soon after a sheet opened is
       // the finger that opened it coming back (a double tap on "..." or on
@@ -2478,9 +2521,10 @@ void Ui::route(const InputEvent& e) {
       // letters' button: M or T; on a big letter: its second level; on
       // '<': the search's key).
       touch_ = TouchOn::None;
-      Serial.println(jumpGrid_.up()  ? "[ui] jump grid: a touch right after it opened, ignored"
-                     : tiles_.up() ? "[ui] view tiles: a touch right after they opened, ignored"
-                                   : "[ui] sheet: a touch right after it opened, ignored");
+      Serial.println(jumpGrid_.up() ? "[ui] jump grid: a touch right after it opened, ignored"
+                     : tiles_.up()  ? "[ui] view tiles: a touch right after they opened, ignored"
+                     : names_       ? "[ui] name pad: a touch right after it opened, ignored"
+                                    : "[ui] sheet: a touch right after it opened, ignored");
     } else if (sheet_.up()) {
       touch_ = TouchOn::Sheet;
     } else if (sleepSheet_.up()) {
@@ -2494,6 +2538,21 @@ void Ui::route(const InputEvent& e) {
       // Every touch under the bar: a tile, or the header (the pill again:
       // close).
       touch_ = TouchOn::Tiles;
+    } else if (names_) {
+      // The pad's header under a toast (the amber "Name in use"): ‹ and
+      // Save pass through it as a page header's do (Toast::passesThrough()),
+      // the toast making way; elsewhere on it the toast's own. Its own 36 px
+      // only, as under every modal: the sleep and idle toasts' slop below it
+      // (uitext::kToastButtonSlop) is the top of the first key row.
+      if (toast_.up() && e.y < kListY && toast_.passesThrough(e)) {
+        const int was = toast_.bottom();
+        if (toast_.undo()) queue_.dropUndo();
+        toast_.hide();
+        uncover(was);
+        touch_ = TouchOn::Name;
+      } else {
+        touch_ = toast_.hit(e) ? TouchOn::Toast : TouchOn::Name;
+      }
     } else if (volumeSheet_.up()) {
       touch_ = TouchOn::Volume;
       input_.noHold();  // resting on the slider is no long press
@@ -2725,9 +2784,14 @@ void Ui::route(const InputEvent& e) {
           toast_.show(tr(undone ? S::toast_undone : S::toast_nothing_to_undo), false, false, accent(), nowMs_);
           uncover(was);
         } else if (hit == 3) {
+          const bool playlist = toast_.viewsPlaylist();
           toast_.hide();
           uncover(was);
-          viewInQueue(viewKey_);
+          if (playlist) {
+            viewPlaylist(viewKey_);  // (a playlist's toast: its page)
+          } else {
+            viewInQueue(viewKey_);
+          }
         } else {
           toast_.hide();
           uncover(was);
@@ -2736,8 +2800,30 @@ void Ui::route(const InputEvent& e) {
         toast_.draw(0);
       }
       break;
+    case TouchOn::Name: {
+      // (A Tap ticks where it acts; a key refused, the inert buzz; ‹ closes
+      // the pad, Save makes the playlist.)
+      switch (names_ ? names_->onEvent(e, !input_.calibrated(), input_) : NamePad::Did::Nothing) {
+        case NamePad::Did::Cancel:
+          tick();
+          closeNamePad("cancelled: its back key");
+          repaintUnder();
+          break;
+        case NamePad::Did::Save:
+          tick();
+          savePlaylistName();
+          break;
+        case NamePad::Did::Typed: tick(); break;
+        case NamePad::Did::Refused: input_.missBuzz(); break;
+        default: break;
+      }
+      break;
+    }
     case TouchOn::Page:
       if (page_) page_->onEvent(e);
+      // The New playlist row (the Playlists view's top bar as a row) asks
+      // for the name pad: opened now that the page's event is done.
+      if (page_ == &libraryPage_ && libraryPage_.takeNewPlaylistAsk()) openNamePad(NamePad::For::New);
       break;
     default:
       break;
@@ -2842,6 +2928,7 @@ void Ui::setDark(bool on) {
   // UTC day passed in the dark brings its tray and the hub's rows 3-5.
   statsEdge("the wake");
   statsNewsPass("the wake", true);
+  playlistsNewsPass("the wake");  // (news set in this pass after loop() ran)
   redrawAll();
 }
 
@@ -2874,8 +2961,9 @@ void Ui::redrawAll() {
     // now, as showTop()'s first frame (the A-Z rail with it), before what
     // is over it; and the Library's status line, which updateStatus() leaves
     // alone under a modal (drawn again there once it may: statusHash_ 0).
-    // The filters' editor covers the content: nothing of it shows.
-    if (gramStale_ && list_.attached() && !filters_.up() && !tiles_.up()) {
+    // The filters' editor covers the content: nothing of it shows (nor
+    // under the name pad).
+    if (gramStale_ && list_.attached() && !filters_.up() && !tiles_.up() && !names_) {
       if (list_.update(nowMs_, true, false)) clock_.drawn(nowMs_);
       if (statusBand_) {
         char text[64] = "";
@@ -2888,6 +2976,7 @@ void Ui::redrawAll() {
   if (sheet_.up()) sheet_.draw();
   if (sleepSheet_.up()) sleepSheet_.draw();
   if (filters_.up()) filters_.draw();
+  if (names_) names_->draw();
   if (tiles_.up()) {
     LibraryTiles::Face faces[viewtiles::kSlots];
     libraryPage_.tileFaces(faces);

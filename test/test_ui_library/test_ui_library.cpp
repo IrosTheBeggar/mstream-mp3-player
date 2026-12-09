@@ -40,6 +40,7 @@
 #include "ListLayout.h"
 #include "NameKey.h"
 #include "OutputModel.h"
+#include "PlaylistText.h"
 #include "PowerChoices.h"
 #include "QueueView.h"
 #include "RateConverter.h"
@@ -85,7 +86,8 @@ constexpr uistr::Lang kAllLangs[] = {uistr::Lang::En, uistr::Lang::De, uistr::La
                                      uistr::Lang::Ru, uistr::Lang::Zh};
 // The Library's views in their order (LibraryPage's kSegments: the view
 // pill's and the view tiles' labels).
-constexpr S kRootSegments[3] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders};
+constexpr S kRootSegments[4] = {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders,
+                                S::library_segment_playlists};
 }  // namespace
 
 void setUp() { uistr::setLang(uistr::Lang::En); }  // (a test that changes it may fail half-way)
@@ -3378,13 +3380,13 @@ void test_library_texts_fit() {
       // The Library's views in the root header's pill and on their tiles
       // (Bold, else Small): test_view_pill_fits measures the pill with the
       // dot and the count, test_view_tiles_fit the tiles.
-      for (int k = 0; k < 3; ++k) {
+      for (int k = 0; k < 4; ++k) {
         fitsIn(bold, small, tr(kRootSegments[k]), searchlayout::kViewLabelRoom);
         fitsIn(bold, small, tr(kRootSegments[k]), viewtiles::kLabelRoom);
       }
     }
     uistr::setLang(uistr::Lang::En);
-    for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), viewtiles::kLabelRoom);  // English in Bold
+    for (int k = 0; k < 4; ++k) fits(bold, tr(kRootSegments[k]), viewtiles::kLabelRoom);  // English in Bold
   }
   fits(body, tr(S::library_updating_wait), kToastTextRight - kToastTextX);
   // A card swapped while on: the toasts before the restart.
@@ -4148,7 +4150,8 @@ void test_header_subs_fit() {
     // (the segment's name, and at the second level "Artists, W: 9999").
     fits(bold, tr(S::jump_title), kJumpTitleW);
     const int jumpRoom = jumpSubRoom(bold.width(tr(S::jump_title)));
-    for (S seg : {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders}) {
+    for (S seg : {S::library_segment_artists, S::library_segment_albums, S::library_segment_folders,
+                  S::library_segment_playlists}) {
       fits(small, tr(seg), jumpRoom);
       char second[64];
       uistr::trf(second, sizeof(second), S::jump_second_title, tr(seg), "W", 9999);
@@ -5240,7 +5243,7 @@ void test_view_pill_fits() {
     if (!uistr::hasCatalogue(lang)) continue;
     uistr::setLang(lang);
     const uistr::Arg widest = uistr::grouped(99999);
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 4; ++k) {
       const char* label = tr(kRootSegments[k]);
       char msg[128];
       snprintf(msg, sizeof(msg), "%s: \"%s\" in Bold (%d px) in the pill's %d", uistr::tag(lang), label,
@@ -5314,8 +5317,8 @@ void test_view_tiles_fit() {
   TEST_ASSERT_EQUAL_INT(184, vt::tileY(vt::kStats));
   TEST_ASSERT_EQUAL_INT(4, vt::tileY(vt::kPlaylists) - (vt::tileY(vt::kArtists) + vt::kH));
   TEST_ASSERT_TRUE(vt::tileY(vt::kSpare) + vt::kH <= 240);
-  for (int k = 0; k < 3; ++k) TEST_ASSERT_EQUAL_INT(k, vt::segmentOf(vt::slotOf(k)));
-  TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kPlaylists));
+  for (int k = 0; k < 4; ++k) TEST_ASSERT_EQUAL_INT(k, vt::segmentOf(vt::slotOf(k)));
+  TEST_ASSERT_EQUAL_INT(3, vt::segmentOf(vt::kPlaylists));
   TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kStats));
   TEST_ASSERT_EQUAL_INT(-1, vt::segmentOf(vt::kSpare));
   const Vlw bold(kVlwSansBold16), small(kVlwSans13);
@@ -5323,7 +5326,8 @@ void test_view_tiles_fit() {
   for (uistr::Lang lang : kAllLangs) {
     if (!uistr::hasCatalogue(lang)) continue;
     uistr::setLang(lang);
-    const S labels[4] = {kRootSegments[0], kRootSegments[1], kRootSegments[2], S::library_view_stats};
+    const S labels[5] = {kRootSegments[0], kRootSegments[1], kRootSegments[2], kRootSegments[3],
+                         S::library_view_stats};
     for (S id : labels) {
       fitsIn(bold, small, tr(id), vt::kLabelRoom);
       if (bold.width(tr(id)) <= vt::kLabelRoom) boldLeft = std::min(boldLeft, vt::kLabelRoom - bold.width(tr(id)));
@@ -5331,7 +5335,7 @@ void test_view_tiles_fit() {
     fits(small, uistr::grouped(99999).str(), vt::kLabelRoom);
   }
   uistr::setLang(uistr::Lang::En);
-  for (int k = 0; k < 3; ++k) fits(bold, tr(kRootSegments[k]), vt::kLabelRoom);
+  for (int k = 0; k < 4; ++k) fits(bold, tr(kRootSegments[k]), vt::kLabelRoom);
   fits(bold, tr(S::library_view_stats), vt::kLabelRoom);
   printf("the view tiles: the least spare of a label in Bold %d px\n", boldLeft);
 }
@@ -5386,6 +5390,115 @@ void test_view_tiles_hits_on_both_panels() {
   }
   printf("the view tiles: the least margin at a tile's centre with no correction is %d px\n", least);
   TEST_ASSERT_TRUE(least >= 10);
+}
+
+// The Playlists view's rows (the playlists design's newRow, sec() and
+// plRow) in every language: the New playlist row's two lines and a
+// playlist's "No tracks yet" in a row's text room beside the rail
+// (uitext::kPlaylistRowW, 204); a playlist's line at the caps (5,000
+// tracks of DurationBook's longest, 65,535 s, one untimed: "5,000 tracks ·
+// 91020 h 50+ min") in whichever form playlist::subText() chose for that
+// room (French and Polish drop the time there), and the count alone, the
+// floor; the page header's line whole in its room (no crumb there:
+// headerRight(0) - 28, LibraryPage::header()'s lineW()); the heading in
+// what the widest count leaves it beside the rail (kSectionTitleW), the
+// count at 200 in its own (Small, kSectionCountW).
+void test_playlists_view_rows_fit() {
+  using namespace uitext;
+  const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16);
+  const textfit::Font f = viewOf(small);
+  const int headerLineW = headerRight(0) - 28;
+  TEST_ASSERT_EQUAL_INT(282, headerLineW);
+  TEST_ASSERT_EQUAL_INT(204, kPlaylistRowW);
+  int least = 1000;
+  std::string tight;
+  auto spare = [&](const Vlw& font, const char* text, int room) {
+    fits(font, text, room);
+    if (room - font.width(text) < least) {
+      least = room - font.width(text);
+      tight = std::string(uistr::tag(uistr::lang())) + " \"" + text + "\"";
+    }
+  };
+  int timeDropped = 0;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    spare(body, tr(S::playlist_new), kPlaylistRowW);
+    spare(small, tr(S::playlist_new_sub), kPlaylistRowW);
+    spare(small, tr(S::playlist_no_tracks), kPlaylistRowW);
+    char whole[96], row[96], alone[96];
+    playlist::subText(nullptr, 0, 5000, 5000u * 65535u, 1, whole, sizeof(whole));
+    playlist::subText(&f, kPlaylistRowW, 5000, 5000u * 65535u, 1, row, sizeof(row));
+    playlist::subText(&f, 0, 5000, 0, 0, alone, sizeof(alone));
+    spare(small, row, kPlaylistRowW);
+    spare(small, alone, kPlaylistRowW);
+    // The row's form is the whole line or the count alone, never a cut one.
+    TEST_ASSERT_TRUE_MESSAGE(std::strcmp(row, whole) == 0 || std::strcmp(row, alone) == 0, row);
+    if (std::strcmp(row, whole) != 0) ++timeDropped;
+    // The page's header: whole in every language at the caps.
+    spare(small, whole, headerLineW);
+    spare(bold, tr(S::playlist_on_this_player), kSectionTitleW);
+    spare(small, uistr::grouped(playlist::kMaxPlaylists).str(), kSectionCountW);
+  }
+  uistr::setLang(uistr::Lang::En);
+  printf("the Playlists view's rows: the least spare %d px (%s); the time given way at the caps in %d language%s\n",
+         least, tight.c_str(), timeDropped, timeDropped == 1 ? "" : "s");
+}
+
+// The Playlists view's rail and jump grid run over the heading and the
+// playlists (LibraryPage::railRows(): 1 + n). The listing orders the names
+// by textfold::compare() (the folders' rule: accents, digits, symbols,
+// either case, "The …" as it is), and the heading's key is the first
+// name's (LibraryTabPage::rowName()), so the rail's keys never go down
+// over [heading, names] (JumpIndex's search needs one run from row 0), and
+// the jump grid's cells start where those keys do.
+void test_playlists_rail_keys_never_go_down() {
+  const std::vector<std::string> names =
+      sorted({"Road trip", "road trip 2", "Émile's mix", "émile", "The Beatles mix", "the end", "80s", "2024 Summer",
+              "Zz", "zebra", "Ångström", "kitchen", "Kitchen", "Äpfel", "Ze best", "¡Hola!", "Ñandú", "Плейлист",
+              "_scratch", "Ötzi", "Ørsted", "Lounge", "lounge 2", "Æther", "Œuvre", "Kino", "Été"});
+  std::vector<std::string> rows;
+  rows.push_back(names[0]);  // the heading: the first name's key
+  rows.insert(rows.end(), names.begin(), names.end());
+  for (uint32_t r = 1; r < rows.size(); ++r) {
+    char msg[160];
+    snprintf(msg, sizeof(msg), "row %u \"%s\" (bucket %d) after \"%s\" (bucket %d)", static_cast<unsigned>(r),
+             rows[r].c_str(), bucketOfRow(rows, r), rows[r - 1].c_str(), bucketOfRow(rows, r - 1));
+    TEST_ASSERT_TRUE_MESSAGE(bucketOfRow(rows, r - 1) <= bucketOfRow(rows, r), msg);
+  }
+  int32_t first[jump::kCells], end[jump::kCells];
+  jump::letters(static_cast<uint32_t>(rows.size()), nameOf, &rows, first, end);
+  TEST_ASSERT_EQUAL_INT32(0, first[bucketOfRow(rows, 0)]);  // the heading opens its cell
+  for (int b = 0; b < jump::kCells; ++b) {
+    if (first[b] < 0) continue;
+    for (int32_t r = first[b]; r < end[b]; ++r) TEST_ASSERT_EQUAL_INT(b, bucketOfRow(rows, static_cast<uint32_t>(r)));
+  }
+  // None listed: the heading's name is "" (no rows anyway).
+  TEST_ASSERT_EQUAL_INT(0, textfold::bucketOf(textfold::railKey("")));
+}
+
+// A playlist's page in every language: the top bar's Shuffle in a row
+// bar's button beside the rail (as library.action_queue: Body, else Small;
+// the page has no rail, so its own buttons are wider), the empty state's
+// title (Title), its two lines (Small) and its one button, Go to Albums
+// (Bold, 168: the box's, as empty.try_again's), and the lines in the list's
+// band: none listed, its file not read.
+void test_playlist_page_texts_fit() {
+  using namespace uitext;
+  const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16), title(kVlwSansBold22);
+  const int rowW = (284 - 16 - 12) / 3 - kListBarPad;
+  TEST_ASSERT_EQUAL_INT(81, rowW);
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    fitsIn(body, small, tr(S::playlist_shuffle), rowW);
+    fits(bold, tr(S::playlist_go_to_albums), 168);
+    fits(title, tr(S::playlist_empty_title), kEmptyTitleW);
+    for (int k = 0; k < 2; ++k) fits(small, lineOf(S::playlist_empty_lines, k).c_str(), kEmptyLineW);
+    fits(body, tr(S::playlist_none_yet), kListLineW);
+    fits(body, tr(S::playlist_cant_read), kListLineW);
+  }
+  uistr::setLang(uistr::Lang::En);
 }
 
 // The search's texts in their rooms, every language (English's alone today:
@@ -6299,6 +6412,9 @@ int main(int, char**) {
   RUN_TEST(test_view_pill_hits_on_both_panels);
   RUN_TEST(test_view_tiles_fit);
   RUN_TEST(test_view_tiles_hits_on_both_panels);
+  RUN_TEST(test_playlists_view_rows_fit);
+  RUN_TEST(test_playlists_rail_keys_never_go_down);
+  RUN_TEST(test_playlist_page_texts_fit);
   RUN_TEST(test_search_texts_fit);
   RUN_TEST(test_filter_empty_line_fits);
   RUN_TEST(test_stats_entry_line_fits);

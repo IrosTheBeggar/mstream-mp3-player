@@ -13,13 +13,13 @@
 //   Artists   | Albums
 //   Playlists | Folders
 //   Stats     | (none)
-// Playlists is the playlists work's second step (none drawn until then),
-// the sixth slot is kept for Tracks (a title sort the index doesn't have
-// yet). A tile: its icon centred 20 px in, its label from 38 px (Bold,
-// else Small, in kLabelRoom), the list's row count under it (Small); Stats
-// has no count, its label on the tile's middle. The view shown has a 2 px
-// ring in the accent (the sleep sheet's running choice's look); a press,
-// the accent and DARK (the jump grid's keys').
+// Playlists is live since the playlists work's step 2a (this player's
+// playlists), the sixth slot is kept for Tracks (a title sort the index
+// doesn't have yet). A tile: its icon centred 20 px in, its label from 38
+// px (Bold, else Small, in kLabelRoom), the list's row count under it
+// (Small); Stats has no count, its label on the tile's middle. The view
+// shown has a 2 px ring in the accent (the sleep sheet's running choice's
+// look); a press, the accent and DARK (the jump grid's keys').
 //
 // Hits: y reads true (TouchCalibration), so the rows split at their gaps'
 // middles (y 128 and 182), the first from the header's rule (y 72), the
@@ -42,16 +42,25 @@ constexpr int tileX(int slot) { return slot % kCols ? kX1 : kX0; }
 constexpr int tileY(int slot) { return kY0 + (slot / kCols) * kPitchY; }
 
 // Inside a tile, from its top-left.
-inline constexpr int kIconX = 20, kIconY = kH / 2;     // the icon's centre (22 px at most: kFolder)
+inline constexpr int kIconX = 20, kIconY = kH / 2;     // the icon's centre (22 px at most: kFolder, kPlaylist)
 inline constexpr int kLabelX = 38;                     // the label's start
 inline constexpr int kLabelRoom = kW - kLabelX - 6;    // 105: Bold, else Small
 inline constexpr int kLabelY = 17, kCountY = 35;       // with a count: the two lines' centres
 inline constexpr int kLabelOnlyY = kH / 2;             // without one
 
 // A Library view (the root's LibrarySegment: 0 Artists, 1 Albums, 2
-// Folders; the value NVS "ui"/"lib_view" keeps) and its tile; -1 none.
-constexpr int segmentOf(int slot) { return slot == kArtists ? 0 : slot == kAlbums ? 1 : slot == kFolders ? 2 : -1; }
-constexpr int slotOf(int segment) { return segment == 0 ? kArtists : segment == 1 ? kAlbums : segment == 2 ? kFolders : -1; }
+// Folders, 3 Playlists; the value NVS "ui"/"lib_view" keeps) and its
+// tile; -1 none.
+constexpr int segmentOf(int slot) {
+  return slot == kArtists ? 0 : slot == kAlbums ? 1 : slot == kFolders ? 2 : slot == kPlaylists ? 3 : -1;
+}
+constexpr int slotOf(int segment) {
+  return segment == 0   ? kArtists
+         : segment == 1 ? kAlbums
+         : segment == 2 ? kFolders
+         : segment == 3 ? kPlaylists
+                        : -1;
+}
 
 // The splits (above).
 inline constexpr int kColSplit = (kX0 + kW + kX1) / 2;                  // 160
@@ -70,8 +79,9 @@ static_assert(tileY(kSlots - 1) + kH <= 240, "the last row is on the screen");
 static_assert(kY0 > kTop, "the first row is under the header's rule");
 static_assert(kH >= 40, "a tile is no shorter than the 40 px every sheet row keeps");
 static_assert(kLabelRoom >= 102, "Japanese's アーティスト (102 px) stays Bold");
-static_assert(kIconX + 11 < kLabelX, "Folders' 22 px icon clears the label");
-static_assert(segmentOf(slotOf(0)) == 0 && segmentOf(slotOf(1)) == 1 && segmentOf(slotOf(2)) == 2,
+static_assert(kIconX + 11 < kLabelX, "Folders' and Playlists' 22 px icons clear the label");
+static_assert(segmentOf(slotOf(0)) == 0 && segmentOf(slotOf(1)) == 1 && segmentOf(slotOf(2)) == 2 &&
+                  segmentOf(slotOf(3)) == 3,
               "every view has its tile");
 
 }  // namespace viewtiles

@@ -50,8 +50,9 @@ constexpr int coachHintRoom(int tipW, int labelW) {
 // ---- the toast (ui/Overlays) ----
 // Undo at the screen's edge (its hit area to the edge, a clamped reading
 // too), View left of it; as icons (Undo's arrow, View as the Queue tab's
-// icon) on two lines ("Plays next" over a long name), and whenever a label
-// doesn't fit its pill (toastIcons(): German's "Rückgängig"). The split
+// icon, or the playlist glyph on a playlist's toast) on two lines ("Plays
+// next" over a long name), and whenever a label doesn't fit its pill
+// (toastIcons(): German's "Rückgängig"). The split
 // between them sits well right of View's centre: with no correction (the
 // default), a panel that reads right like the lab's (+28 px at x 214, +27
 // at 244: TouchCalibration::labFitX()) still hits View there, never Undo,
@@ -381,8 +382,10 @@ constexpr SleepLine sleepLineFit(int fullW, int baseW, int warnW, int moonTextW,
 
 // ---- the Queue's selection bar (ui/QueuePage) ----
 // Remove N (Bold, after the trash icon; without it when it doesn't fit),
-// Play next and Clear… (Body, else Small: each label its button less its
-// pad, centred; Clear's red outline keeps its 4 px a side).
+// Play next and More… (Body, else Small: each label its button less its
+// pad, centred). More… is a plain button since playlists step 2a; its 4 px
+// a side are the ones Clear…'s red outline kept, so its room stays 68
+// (kQueueClear*: the names kept).
 inline constexpr int kRemoveX = 6, kRemoveW = 140;
 inline constexpr int kRemoveTextX = 32;  // from the button's left, after the icon
 inline constexpr int kQueueNextX = 152, kQueueNextW = 80;
@@ -512,6 +515,24 @@ inline constexpr int kSearchKindW = 56;
 // into the row to 8 px short of its right; disc numbers up to 255).
 inline constexpr int kDiscTextX = 12;
 inline constexpr int kDiscTextW = 320 - kDiscTextX - 8;
+
+// ---- playlists (ui/LibraryPage's Playlists view, ui/NamePad) ----
+// The name pad's Save (searchlayout::name): Bold within it, else Small; every language's word fits
+// (de "Speichern" 64 Small, fr "Enregistrer" 71, ru "Сохранить" 74).
+inline constexpr int kNameSaveTextW = 76;
+// A Playlists row's text (the New playlist row's and a playlist's): from x 54 (the 40 px plate) to
+// 26 before the row's right (the chevron), beside the rail (284): 204.
+inline constexpr int kPlaylistRowW = 284 - 26 - 54;
+// The Playlists view's section heading ("On this player   4"): the title Bold in the accent from
+// x 12, the count Small DIM right-aligned kSectionCountInset before the row's right, a 1 px DIV line
+// at y 39 from x 12 to the same inset; the title's room what the widest count leaves, beside the rail.
+inline constexpr int kSectionTextX = 12, kSectionTitleY = 25, kSectionLineY = 39;
+inline constexpr int kSectionCountInset = 16, kSectionCountW = 32, kSectionGap = 8;
+constexpr int sectionTitleW(int right) {
+  return right - kSectionCountInset - kSectionCountW - kSectionGap - kSectionTextX;
+}
+inline constexpr int kSectionTitleW = sectionTitleW(284);  // 216
+static_assert(kSectionTextX == kDiscTextX, "the heading starts where a disc divider does");
 
 // ---- the scan's texts (docs/METADATA.md 3.3.6; librarytext::statusText()) ----
 // The Library's status line while the card worker works (Small, across the

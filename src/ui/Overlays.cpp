@@ -100,7 +100,8 @@ namespace {
 // hit area 180-249: a tap on its centre that reads ~28 px right, as on the
 // lab's panel uncorrected, is still View). The text has what's left of them.
 // Two lines ("Plays next" over a long name): the buttons as icons (Undo's
-// arrow, View as the Queue tab's icon), so the name has most of the width
+// arrow, View as the Queue tab's icon, or the playlist glyph on a
+// playlist's toast), so the name has most of the width
 // (uitext::kToastCompactTextRight; test_ui_library measures). The icons
 // too when a label doesn't fit its pill (uitext::toastIcons(): German's
 // "Rückgängig"), the text then on one line beside them if it fits. The
@@ -120,9 +121,11 @@ int textRightOf(bool icons, bool undo, bool view) {
 
 static_assert(Toast::kH == uitext::kToastH, "the two lines' rows (uitext::toastLines()) are the toast's");
 
-void Toast::show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs) {
+void Toast::show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs,
+                 uint8_t look) {
   copy(text_, sizeof(text_), text);
   sleep_ = idle_ = false;
+  look_ = look;
   undo_ = undo;
   view_ = view;
   accent_ = accent;
@@ -131,11 +134,13 @@ void Toast::show(const char* text, bool undo, bool view, uint16_t accent, uint32
   // The buttons as icons when a label doesn't fit its pill. One line if it
   // fits beside the buttons; else "what: <name>" on two, with the buttons
   // as icons (and on one, cut, if the two lines' ink can't share the
-  // toast: placeLines()).
+  // toast: placeLines()). A playlist's (kLookTwoLines) on two lines
+  // whatever its width: "Made" over the playlist's name.
   Fonts& f = Fonts::instance();
   const bool labels = uitext::toastIcons(undo, undo ? f.width(Font::Bold, tr(S::toast_undo)) : 0, view,
                                          view ? f.width(Font::Bold, tr(S::toast_view)) : 0);
-  const bool split = strstr(text_, ": ") && f.width(Font::Body, text_) > textRightOf(labels, undo, view) - kTextX;
+  const bool split = strstr(text_, ": ") && ((look_ & kLookTwoLines) ||
+                                             f.width(Font::Body, text_) > textRightOf(labels, undo, view) - kTextX);
   icons_ = labels || split;
   compact_ = split && placeLines();
   draw();
@@ -177,6 +182,7 @@ void Toast::showSleep(uint16_t accent, uint32_t nowMs) {
   copy(text_, sizeof(text_), tr(S::sleep_fading_toast));
   sleep_ = true;
   idle_ = false;
+  look_ = 0;
   undo_ = view_ = compact_ = icons_ = false;
   accent_ = accent;
   up_ = true;
@@ -187,6 +193,7 @@ void Toast::showSleep(uint16_t accent, uint32_t nowMs) {
 void Toast::showIdle(uint32_t seconds, uint16_t accent, uint32_t nowMs) {
   idle_ = true;
   sleep_ = undo_ = view_ = compact_ = icons_ = false;
+  look_ = 0;
   accent_ = accent;
   up_ = true;
   untilMs_ = nowMs + 0x40000000u;  // until the warning ends (the Ui hides it)
@@ -274,7 +281,9 @@ void Toast::draw(int pressed) {
     const uint16_t b = pressed == 3 ? col::BTN_HI : col::BTN;
     if (icons_) {
       s.fillRoundRect(kViewCX, 6, kViewCW, 24, 6, b);
-      icons::drawCentred(s, icons::kQueue, kViewCX + kViewCW / 2, 18, col::TXT);
+      // (A playlist's View: the playlist glyph, 22 x 18 in the 28 px pill.)
+      icons::drawCentred(s, (look_ & kLookPlaylist) ? icons::kPlaylist : icons::kQueue, kViewCX + kViewCW / 2, 18,
+                         col::TXT);
     } else {
       s.fillRoundRect(kViewX, 6, kViewW, 24, 6, b);
       f.draw(s, Font::Bold, tr(S::toast_view), kViewX + kViewW / 2, 18, kViewW - uitext::kToastLabelPad, col::TXT, b,

@@ -66,6 +66,10 @@ Time upNextTime(const QueueModel& q, const DurationBook& book, uint32_t (*hintMs
 // the queue is matters more than how many are left. Returns buf.
 char* summary(uint32_t upNext, const Time& t, uint32_t position, uint32_t size, char* buf, size_t bufSize,
               bool withUpNext = true);
+// " · 49 min", " · 2 h 5 min" past 99 min, "+" when some lengths aren't known, at buf + n
+// (what buf holds now); nothing when no length is known (t.knownS 0) or n is past the buffer.
+// summary()'s time, and a playlist's (playlist::subText()).
+void appendTime(const Time& t, char* buf, size_t bufSize, int n);
 // The Queue header's summary in a room (beside its title and the Edit
 // pill, uitext::headerSubRoom(): 169 px beside English's "Queue", 78
 // beside German's "Warteschlange"; or under the title): the first of its

@@ -712,6 +712,31 @@ ALBUM = [
     "##################",
 ]
 
+# A playlist (22 x 18, the playlists design's icons table): three lines of
+# a list and a note beside them; the 18th row blank, kept (22 x 18 as the
+# folder). The Playlists view's pill, tile and rows, a playlist's empty
+# state, the toast's View that opens one.
+PLAYLIST = [
+    "................##....",
+    "................####..",
+    "##############..#####.",
+    "##############..##.###",
+    "................##..##",
+    "................##...#",
+    "................##....",
+    "##############..##....",
+    "##############..##....",
+    "................##....",
+    "................##....",
+    "............######....",
+    "#########..#######....",
+    "#########..#######....",
+    "...........#######....",
+    "............#####.....",
+    ".............###......",
+    "......................",
+]
+
 
 # The view pill's caret (10 x 6): down at rest, up while the view tiles
 # are open.
@@ -774,6 +799,7 @@ ICONS = [
     ("Album", lambda: from_art(ALBUM)),
     ("CaretDown", lambda: from_art(CARET_DOWN)),
     ("CaretUp", lambda: from_art(CARET_DOWN[::-1])),
+    ("Playlist", lambda: from_art(PLAYLIST)),
 ]
 
 
