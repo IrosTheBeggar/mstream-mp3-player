@@ -5,8 +5,9 @@
 // review's grafts; the page's shape is in Pages.h): the root's view pill
 // and its header's search button, an artist, an album, all an
 // artist's tracks, a folder; this player's playlists (the Playlists view,
-// a playlist's page, a Playlists row's sheet); the search's results, and
-// the keys page's previews of them (drawPreviewRow(), drawPreviewLine();
+// a playlist's page, a Playlists row's sheet, and the playlist picker:
+// what was held added to one of them, on any tab); the search's results,
+// and the keys page's previews of them (drawPreviewRow(), drawPreviewLine();
 // the keys are SearchPage.cpp's); the Albums list's mood filter; and,
 // last in this file, the view tiles' faces (Ui's LibraryTiles overlay:
 // the pill's tap) and their Stats, the way in to the listening stats.
@@ -220,6 +221,19 @@ LibraryPage::RowRef LibraryPage::rowAt(uint32_t row) const {
       }
       break;
     }
+    case PageKind::PlaylistPick: {
+      // This player's playlists, the last added to first, then the rest A-Z
+      // (the list's `recent`); index: its place in the list, as the view's
+      // rows.
+      const playlist::Catalogue* c = catalogue();
+      if (c && row < c->count) {
+        const uint32_t k = c->recent ? c->recent[row] : row;
+        r.kind = RowKind::Playlist;
+        r.id = c->entries[k].id;
+        r.index = k;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -280,6 +294,7 @@ int32_t LibraryPage::playingRow() const {
 // ---- the page ----
 
 void LibraryPage::enter(NavModel::PageRef& ref) {
+  pickAsk_ = kNoPick;
   enterPlace(ref);
   if (kind_ == PageKind::Library && id_ >= kLibrarySegments) id_ = ref.id = 0;
   discs_.clear();
@@ -293,7 +308,7 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
     trnf(playAll_, sizeof(playAll_), S::library_play_all, n, n);
   }
   enterFilter(ref);
-  if (playlistsRoot()) listPlaylists();
+  if (listsPlaylists()) listPlaylists();  // (the Playlists root's, the picker's)
   // The search's results of another query than the engine's now (or of an
   // engine let go): no rows, said once, here.
   if (kind_ == PageKind::SearchResults && searchStale(index())) {
@@ -307,12 +322,17 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
 }
 
 void LibraryPage::leave() {
+  pickAsk_ = kNoPick;
   ui_.list().detach();
   if (root() && ref_) segScroll_[static_cast<int>(segment())] = ref_->scrollPx;
   // The host's blocks this page read go back (every way off the page passes
   // here: back, a push, a tab, the fence's or a rebuild's reset, suspend(),
-  // showLibrary()).
-  if (playlistsRoot()) ui_.host().playlistsRelease("the Playlists view left");
+  // showLibrary()). Not the picker's item: the news pass and a language
+  // change leave and enter the same picker; the Ui's edge drops it once no
+  // picker shows.
+  if (listsPlaylists()) {
+    ui_.host().playlistsRelease(playlistPick() ? "the picker left" : "the Playlists view left");
+  }
   if (kind_ == PageKind::Playlist) ui_.host().playlistClose("its page left");
 }
 
@@ -478,6 +498,17 @@ Header LibraryPage::header() const {
       }
       break;
     }
+    case PageKind::PlaylistPick:
+      // "Add to playlist" after its ✕ (the picker is a page: its ✕ at the
+      // left closes it), the item's line beside it when it fits whole, else
+      // under it: the line its caller made for this room ("Discovery, 14
+      // tracks", a track's "<title>, 1 track", "12 of 16 selected"), the
+      // host's. No crumb.
+      h.back = false;
+      h.cross = true;
+      h.title = tr(S::playlist_pick_title);
+      h.sub = const_cast<Ui&>(ui_).host().playlistStashLabel();
+      break;
     default:
       break;
   }
@@ -561,15 +592,24 @@ void LibraryPage::describe(char* buf, size_t size) const {
                          playTrack_ == LibraryIndex::kNone ? -1L : static_cast<long>(playTrack_));
   if (n < 0 || static_cast<size_t>(n) >= size) return;
   // This player's playlists: the block the page reads (the host's; uiY and
-  // the console's Y say more).
+  // the console's Y say more), and the picker's item.
   char a[16];
-  if (playlistsRoot()) {
+  if (listsPlaylists()) {
+    size_t at = static_cast<size_t>(n);
+    if (playlistPick()) {
+      const UiHost& host = const_cast<Ui&>(ui_).host();
+      const int k = snprintf(buf + at, size - at, ", the picker for \"%s\" (%lu tracks stashed of %lu)",
+                             host.playlistStashLabel(), static_cast<unsigned long>(host.playlistStashed()),
+                             static_cast<unsigned long>(host.playlistStashOffered()));
+      if (k < 0 || static_cast<size_t>(k) >= size - at) return;
+      at += static_cast<size_t>(k);
+    }
     const playlist::Catalogue* c = catalogue();
     if (c) {
-      snprintf(buf + n, size - n, ", %lu playlist%s held (%s B)", static_cast<unsigned long>(c->count),
+      snprintf(buf + at, size - at, ", %lu playlist%s held (%s B)", static_cast<unsigned long>(c->count),
                c->count == 1 ? "" : "s", queueview::grouped(c->bytes, a, sizeof(a)));
     } else {
-      snprintf(buf + n, size - n, ", no list held");
+      snprintf(buf + at, size - at, ", no list held");
     }
     return;
   }
@@ -638,11 +678,19 @@ uint32_t LibraryPage::rows() {
       const playlist::Doc* d = playlistDoc();
       return d ? d->shown : 0;
     }
+    case PageKind::PlaylistPick: {
+      // The playlists (no heading: under the New playlist row).
+      const playlist::Catalogue* c = catalogue();
+      return c ? c->count : 0;
+    }
     default: return 0;
   }
 }
 
 bool LibraryPage::topBar() {
+  // The picker: the New playlist row, the store's (under uil's browse too:
+  // the picker's item is the card index's ids, its list the card's).
+  if (playlistPick()) return ui_.host().playlistsAvailable();
   if (!index()) return false;
   // Playlists: the New playlist row (the card's library, a store to write
   // to); a playlist's page: Play / Shuffle / + Queue while it shows tracks.
@@ -659,7 +707,7 @@ bool LibraryPage::topBar() {
 }
 
 bool LibraryPage::topBarIsRow() {
-  return root() && (segment() == LibrarySegment::Albums || segment() == LibrarySegment::Playlists);
+  return (root() && (segment() == LibrarySegment::Albums || segment() == LibrarySegment::Playlists)) || playlistPick();
 }
 
 uint32_t LibraryPage::railRows() {
@@ -683,6 +731,10 @@ const char* LibraryPage::jumpTitle() {
 }
 
 const char* LibraryPage::emptyText() {
+  // The picker with none (under its New playlist row), or no list read (the
+  // card held or failed, no store): whatever the Library browses, its list
+  // is the card's.
+  if (playlistPick()) return tr(catalogue() ? S::playlist_none_yet : S::library_empty_nothing);
   if (real() && ui_.state().libraryFenced) return tr(S::library_updating_list);  // (the status line says it too)
   const LibraryIndex* i = const_cast<Ui&>(ui_).browseIndex();
   if (!i || !i->ready()) return tr(S::library_empty_no_music);
@@ -967,16 +1019,27 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
     case RowKind::Album: ui_.push(page(PageKind::Album, r.id)); return ListView::Tap::Handled;
     case RowKind::AllTracks: ui_.push(page(PageKind::ArtistTracks, r.id)); return ListView::Tap::Handled;
     case RowKind::Folder: ui_.push(page(PageKind::Folder, r.id)); return ListView::Tap::Handled;
-    case RowKind::Playlist: ui_.push(page(PageKind::Playlist, r.id)); return ListView::Tap::Handled;
+    case RowKind::Playlist:
+      if (playlistPick()) {
+        // A pick (ListView has ticked): the Ui adds the item to it once this
+        // event is done (takePick()), then pops the picker.
+        pickAsk_ = static_cast<uint8_t>(r.index);
+        Serial.printf("[ui] playlists: the picker: %08lx picked\n", static_cast<unsigned long>(r.id));
+        return ListView::Tap::Handled;
+      }
+      ui_.push(page(PageKind::Playlist, r.id));
+      return ListView::Tap::Handled;
     case RowKind::Track:
     case RowKind::File: return ListView::Tap::Expand;  // its inline bar
     default: return ListView::Tap::Handled;            // (a disc divider: nothing)
   }
 }
 
-// Every row but a disc divider holds: the same three actions in a sheet,
-// without opening it.
+// Every row but a disc divider holds: the bar's three actions and
+// + Playlist… in a sheet, without opening it. Not on the picker: its
+// sheet's split row would offer + Playlist… over a picker.
 bool LibraryPage::holds(uint32_t row) {
+  if (playlistPick()) return false;
   const RowKind k = rowAt(row).kind;
   return k != RowKind::None && k != RowKind::Disc && k != RowKind::SearchMore && k != RowKind::Section;
 }
@@ -1149,16 +1212,21 @@ void LibraryPage::playFound(uint32_t track) {
   act(IdView::of(t.ids, t.count), static_cast<int32_t>(at), 0, "");
 }
 
-// ---- this player's playlists (the Playlists view, PageKind::Playlist) ----
+// ---- this player's playlists (the Playlists view, PageKind::Playlist, the picker) ----
 //
 // The blocks are the host's (app/PlaylistStore, through UiHost), read on
 // the way in and given back on the way out (leave(), switchSegment()); the
 // host logs each read, its time and what it holds. The rows read them anew
-// at each draw (catalogue(), playlistDoc()): never a pointer kept.
+// at each draw (catalogue(), playlistDoc()): never a pointer kept. The
+// picker (PageKind::PlaylistPick) reads the list as the view does, its
+// rows in the list's `recent` order; its item is the host's stash, which
+// the Ui drops (its edge), never this page.
 
 void LibraryPage::listPlaylists() {
-  if (!index() || !real() || !ui_.host().playlistsAvailable()) return;
-  ui_.host().playlistsList("the Playlists view");
+  // (The picker's item is the card index's ids and its list the card's
+  // playlists: uil's browse doesn't stop it.)
+  if (!ui_.host().playlistsAvailable() || (!playlistPick() && (!index() || !real()))) return;
+  ui_.host().playlistsList(playlistPick() ? "the picker" : "the Playlists view");
 }
 
 void LibraryPage::openPlaylist() {
@@ -1169,7 +1237,8 @@ void LibraryPage::openPlaylist() {
 // The sheet's act on a row of the view: the file read now (it isn't held
 // there: the view holds the list), the act as an album's (act(): Play from
 // the first, or a random one while shuffled; Play next; + Queue, with the
-// queue's cap, refusal and View), and the block given back at once.
+// queue's cap, refusal and View; + Playlist…, its tracks and name handed to
+// the playlist picker), and the block given back at once.
 void LibraryPage::actPlaylist(uint32_t id, int action) {
   if (!real()) {
     ui_.toast(tr(S::library_synthetic), false);
@@ -1264,9 +1333,10 @@ void LibraryPage::drawSectionRow(ListView::Row& r) {
 // A playlist's row (the playlists design's plRow, its glyph form): the
 // glyph in the accent on a 40 x 40 plate, its name over "24 tracks · 92
 // min" (its header's: the time given way where it doesn't fit the row's
-// room, never the count cut) or "No tracks yet", a chevron.
+// room, never the count cut) or "No tracks yet", a chevron (none on the
+// picker: a tap there picks, it opens nothing).
 void LibraryPage::drawPlaylistRow(ListView::Row& r, const playlist::Entry& e) {
-  const int right = ListView::chevron(r);
+  const int right = playlistPick() ? r.right - 8 : ListView::chevron(r);
   r.c.fillRoundRect(r.x + 6, 1, 40, 40, 4, col::BTN);
   icons::drawCentred(r.c, icons::kPlaylist, r.x + 26, 21, accent::Library);
   char sub[96];
@@ -1346,8 +1416,8 @@ bool LibraryPage::dotDue() {
 void LibraryPage::drawTopRow(ListView::Row& r) {
   namespace fg = filtergrid;
   topRight_ = static_cast<int16_t>(r.right);
-  if (playlistsRoot()) {
-    drawNewPlaylistRow(r);
+  if (listsPlaylists()) {
+    drawNewPlaylistRow(r);  // (the Playlists root's, the picker's)
     return;
   }
   const LibraryIndex* i = index();
@@ -1384,11 +1454,12 @@ void LibraryPage::drawTopRow(ListView::Row& r) {
 // The cross clears the filter (no Undo: 3.2) and the list reloads at its
 // top; the rest of the row opens the editor (7.4).
 void LibraryPage::onTopRowTap(int x, bool rightEdge) {
-  if (playlistsRoot()) {
+  if (listsPlaylists()) {
     // The New playlist row (ListView has ticked): the Ui opens the name pad
-    // once this event is done (takeNewPlaylistAsk()).
+    // once this event is done (takeNewPlaylistAsk()); over the picker, its
+    // Save makes the playlist with the picker's item.
     newPlaylistAsk_ = true;
-    Serial.println("[ui] playlists: New playlist");
+    Serial.println(playlistPick() ? "[ui] playlists: New playlist (the picker's)" : "[ui] playlists: New playlist");
     return;
   }
   if (!moodRow()) return;

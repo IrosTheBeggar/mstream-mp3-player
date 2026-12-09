@@ -4162,12 +4162,13 @@ void test_header_subs_fit() {
   uistr::setLang(uistr::Lang::En);
 }
 
-// Sheet rows (ui/Overlays' Sheet: Now Playing's two menus, the Queue's
-// Clear, Output's touch calibration), in every language: each detail beside
-// its label when it fits whole in what that language's label leaves it,
-// else under the label (sheet::detailOnTwoLines()), whole there too: never
-// cut (Spanish's "Fin de la cola" beside "Temporizador de apagado" was
-// "Fin de l…"). English's all on one line, as before.
+// Sheet rows (ui/Overlays' Sheet: Now Playing's two menus, its Add to
+// playlist… with no detail, the Queue's Clear, Output's touch
+// calibration), in every language: each detail beside its label when it
+// fits whole in what that language's label leaves it, else under the label
+// (sheet::detailOnTwoLines()), whole there too: never cut (Spanish's "Fin
+// de la cola" beside "Temporizador de apagado" was "Fin de l…"). English's
+// all on one line, as before.
 void test_sheet_details_fit() {
   using namespace uitext;
   const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16);
@@ -4203,6 +4204,7 @@ void test_sheet_details_fit() {
          false,
          {tr(S::sleep_row_off), tr(S::sleep_row_end_track), tr(S::sleep_row_end_album), tr(S::sleep_row_end_queue),
           tr(S::sleep_row_fading), minutes, seconds}},
+        {S::now_playing_add_to_playlist, false, {}},
         {S::now_playing_go_to_artist, false, {tr(S::library_no_artist_folder)}},
         {S::now_playing_go_to_album, false, {tr(S::library_loose_tracks)}},
         {S::now_playing_autodj,

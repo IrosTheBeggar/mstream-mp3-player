@@ -106,6 +106,7 @@ enum class S : uint16_t {
   now_playing_wait_cancel,  // Cancel
   now_playing_seek_stay,  // no change
   now_playing_seek_cancel,  // Release to cancel
+  now_playing_add_to_playlist,  // Add to playlist…
   now_playing_go_to_artist,  // Go to artist
   now_playing_go_to_album,  // Go to album
   now_playing_go_to_folder,  // Go to folder
@@ -191,11 +192,16 @@ enum class S : uint16_t {
   playlist_name_taken,  // Name in use: {0}
   playlist_made,  // Made: {0}
   playlist_added_to,  // Added {0} tracks to: {1}
+  playlist_added_some,  // Added {0} of {1} to: {2}
   playlist_full,  // Playlists full: {0} at most
   playlist_not_saved,  // Couldn't save it to the card
+  playlist_pick_title,  // Add to playlist
+  playlist_already_in,  // Already in: {0}
+  playlist_tracks_full,  // Playlist full: {0} tracks at most
   library_action_play,  // Play
   library_action_play_next,  // Play next
   library_action_queue,  // + Queue
+  library_action_playlist,  // + Playlist…
   library_autodj_here,  // Auto DJ from here
   library_play_all,  // Play all {0}
   library_hold_title,  // {0}, {1} tracks
@@ -813,7 +819,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 804;
+inline constexpr unsigned kStrings = 810;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

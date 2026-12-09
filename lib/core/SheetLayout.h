@@ -3,22 +3,28 @@
 
 #pragma once
 
+#include "FilterGrid.h"
+
 // Where a sheet sits (ui/Overlays' Sheet: a title with a close pill, then
 // rows, from the bottom of the screen): every row kRowH, the 40 px touch
 // minimum, however many rows. Up to 3 rows it stays in the list's band
-// (from y 72; 3 rows from y 80, Now Playing's navigation menu:
-// docs/QUEUE-MODES.md). A 4-row sheet rises into the header row (from y
-// 40), as the dialog and the jump grid do, never onto the tab bar: Now
-// Playing's playback menu (its 4th row Auto DJ) and the Library's
-// long-press sheet on a track the Auto DJ index knows ("Auto DJ from here"
-// its first row: the three below stay where a 3-row sheet has them);
-// kMaxRows is 4. A 4 px margin keeps its last row off the touch
+// (from y 72; 3 rows from y 80: the Library's long-press sheet). A 4-row
+// sheet rises into the header row (from y 40), as the dialog and the jump
+// grid do, never onto the tab bar: Now Playing's navigation menu ("Add to
+// playlist…" its first row, the Go to rows where a 3-row sheet has them:
+// docs/QUEUE-MODES.md), its playback menu (its 4th row Auto DJ) and the
+// Library's long-press sheet on a track the Auto DJ index knows ("Auto DJ
+// from here" its first row: the three below stay where a 3-row sheet has
+// them); kMaxRows is 4. A 4 px margin keeps its last row off the touch
 // strip. The panel sprite the sheets are drawn in (overlaysBegin()) is
 // kPanelH tall: the content area, the tallest any overlay needs. A row's
 // label (Body) starts 16 px in; its detail (Small, dim) is right-aligned
 // 16 px from the edge, in what the label leaves less 16 px between
 // (detailRoom()), or under the label when it doesn't fit there
-// (detailOnTwoLines()). Portable, host-tested (test_ui_nav, test_ui_library).
+// (detailOnTwoLines()). The Library's long-press sheets end in a split
+// row, "+ Queue | + Playlist…": two halves, each its own answer (answer(),
+// below). Portable, host-tested (test_ui_nav, test_ui_library,
+// test_ui_playlists).
 namespace sheet {
 
 inline constexpr int kScreenW = 320;
@@ -56,7 +62,27 @@ constexpr bool detailOnTwoLines(int labelW, int detailW) {
   return detailW > detailRoom(labelW) || detailRoom(labelW) <= kMinDetailRoom;
 }
 
+// The split row (the Library tab's long-press sheets' last: "+ Queue | + Playlist…", the
+// playlists design's Hold frame, Library.dc.html:286-294): two halves at x kSplitX, each label
+// centred in its half in kSplitLabelW (Body, else Small; the canvas's 144: 8 px clear of the
+// half's edges), a 1 px rule between them on the row's y kSplitRuleY to + kSplitRuleH, the pressed
+// half ROW_SEL. A touch is on the right half from splitAt() (`skewed`: no touch correction saved,
+// right by filtergrid::skew(), 166, as the house's other splits), or a clamped right-edge reading;
+// it answers n, one past the last row's n - 1: kAnswers, a bit each in the Ui's stays and leaves
+// bytes. The left half answers n - 1, as the whole row did.
+inline constexpr int kSplitX = kScreenW / 2;  // 160: halves 0-159 and 160-319
+inline constexpr int kSplitLabelW = 144;
+inline constexpr int kSplitRuleY = 9, kSplitRuleH = 23;
+inline constexpr int kAnswers = kMaxRows + 1;  // a row, or a split row's right half
+constexpr int splitAt(bool skewed) { return kSplitX + (skewed ? filtergrid::skew(kSplitX) : 0); }
+// The answer of a touch at x on row `row` of an n-row sheet.
+constexpr int answer(int row, int n, bool split, int x, bool rightEdge, bool skewed) {
+  return split && row == n - 1 && (rightEdge || x >= splitAt(skewed)) ? n : row;
+}
+
 static_assert(top(kMaxRows) >= kContentY, "a sheet never covers the tab bar");
 static_assert(height(kMaxRows) <= kPanelH, "the panel sprite holds the tallest sheet");
+static_assert(kSplitLabelW + 2 * 8 <= kSplitX, "a half's label keeps 8 px clear of its edges");
+static_assert(kAnswers <= 8, "the Ui keeps a bit an answer in a byte");
 
 }  // namespace sheet

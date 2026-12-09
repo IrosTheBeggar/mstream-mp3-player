@@ -250,10 +250,14 @@ void StatsPage::onEmptyAction(int i) {
 }
 
 // A stats page's Play, Play next, + Queue (a ranked row's bar, the top bar,
-// a sheet's choices, Not played yet's album's sheet) under a made-up view:
-// look only (uiSx<n>, as uil<n>'s library), the toast says so.
+// a sheet's choices, Not played yet's album's sheet), and a sheet's
+// + Playlist… too, under a made-up view: look only (uiSx<n>, as uil<n>'s
+// library), the toast says so.
 void StatsPage::onRowAction(const RowRef& r, int action, bool topBar) {
-  if (ui_.statsLookOnly(statsview::Act::Queue, "Play, Play next or + Queue")) return;
+  if (ui_.statsLookOnly(statsview::Act::Queue,
+                        action == libraryparts::kToPlaylist ? "+ Playlist" : "Play, Play next or + Queue")) {
+    return;
+  }
   LibraryIndex::Span span;
   const char* name = "";
   if (container(r, &span, &name)) {

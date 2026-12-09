@@ -11,6 +11,7 @@
 #include "HoldButton.h"
 #include "InputEvent.h"
 #include "JumpIndex.h"
+#include "QueueView.h"
 #include "SheetLayout.h"
 #include "ui/Icons.h"
 
@@ -40,7 +41,9 @@
 //           buttons, still work under it (Ui::route). A playlist's toast
 //           (Ui::playlistToast(), its look byte) is "what: name" on two
 //           lines always ("Added 3 tracks to" over "Road trip"), and its
-//           View, the playlist glyph, opens the playlist; no Undo.
+//           View, the playlist glyph, opens the playlist; after an add, its
+//           Undo puts the playlist back (a bit of its look byte says the
+//           Undo is the playlist's, not the queue's).
 //   Hud     over the tab bar (y 0-35) for 1.5 s after the last step: the
 //           volume as 20 blocks and a value (A/C holds, the headphones'
 //           volume keys), or where a B hold moved the output. The content
@@ -52,9 +55,12 @@
 //           the header row like the dialog), each with an optional dim
 //           detail on the right ("Go to artist   Daft Punk"); optionally
 //           one row the primary (Bold, the accent: the Library's Play) and
-//           one red (Forget); a tap outside closes it. A touch that starts
-//           within kSettleMs of its opening goes nowhere (Ui::route(): a
-//           double tap on what opened it never picks a row). A row can
+//           one red (Forget), and the last row split in two halves, each
+//           its own answer (the Library's long-press sheets' "+ Queue |
+//           + Playlist…": the right half answers n, one past the last
+//           row); a tap outside closes it. A touch that starts within
+//           kSettleMs of its opening goes nowhere (Ui::route(): a double
+//           tap on what opened it never picks a row). A row can
 //           stay (Ui::sheetStays(): Now Playing's Shuffle and Repeat change
 //           in place, the sheet up, the row's detail the new state), or
 //           leave the page (Ui::sheetLeaves(): Now Playing's Go to rows
@@ -124,7 +130,9 @@ public:
   // show()'s `look` (the playlists' toasts, Ui::playlistToast()): View
   // opens a playlist (its icon the playlist glyph, not the Queue tab's), and
   // "what: name" on two lines whatever its width. 0: the queue's toast.
-  static constexpr uint8_t kLookPlaylist = 1, kLookTwoLines = 2;
+  // kLookPlaylistUndo: its Undo puts a playlist back as it was before an add
+  // (Ui::undoPlaylistAdd()), not the queue's.
+  static constexpr uint8_t kLookPlaylist = 1, kLookTwoLines = 2, kLookPlaylistUndo = 4;
   // `holdMs`: how long it stays (0: 1.8 s, 4 s with Undo).
   void show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs = 0,
             uint8_t look = 0);
@@ -148,7 +156,13 @@ public:
   // A touch here goes to the page under it (and hides it): the header's
   // ‹ zone, and its pill's zone when the toast has no buttons there.
   bool passesThrough(const InputEvent& e) const;
-  bool undo() const { return undo_; }
+  // Its Undo is the queue's (QueueModel's one level): the sites that drop or watch the queue's
+  // undo read this one. False for a playlist add's Undo (kLookPlaylistUndo).
+  bool undo() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).queue; }
+  // Any Undo on it, the queue's or a playlist add's (Auto DJ's news waits for either: Ui::djUp()).
+  bool offersUndo() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).any; }
+  // Its Undo is a playlist add's (Ui::undoPlaylistAdd()).
+  bool undoesPlaylist() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).playlist; }
   bool view() const { return view_; }
   // Its View opens a playlist (Ui::viewPlaylist()), not the Queue.
   bool viewsPlaylist() const { return view_ && (look_ & kLookPlaylist); }
@@ -181,8 +195,8 @@ private:
   bool icons_ = false;    // the buttons as icons (two lines, or a label too wide for its pill)
   bool sleep_ = false;    // the sleep timer's (showSleep())
   bool idle_ = false;     // the idle warning (showIdle())
-  // show()'s look (kLookPlaylist, kLookTwoLines), in the padding after
-  // idle_ (ui::Ui keeps its size).
+  // show()'s look (kLookPlaylist, kLookTwoLines, kLookPlaylistUndo), in
+  // the padding after idle_ (ui::Ui keeps its size).
   uint8_t look_ = 0;
   uint32_t idleSeconds_ = 0;
   uint16_t accent_ = 0;
@@ -229,25 +243,33 @@ public:
   static constexpr int kMaxRows = sheet::kMaxRows;
   static constexpr int kRowH = sheet::kRowH;
   static constexpr int kTitleH = sheet::kTitleH;
+  // onEvent()'s answers: a row, or a split row's right half (n).
+  static constexpr int kAnswers = sheet::kAnswers;
   // A touch that starts this soon after the sheet opened goes nowhere (as
   // the volume sheet's): the finger that opened it, coming back.
   static constexpr uint32_t kSettleMs = 300;
   // `details`: nullptr, or a dim text per row (nullptr or "" for none).
   // `primary`: the row drawn as the main choice (-1 none); `danger`: the
   // row in red (-1 none). `inks`: nullptr, or each detail's colour (DIM
-  // for a plain one).
+  // for a plain one). `split`: the last row is two halves, its label the
+  // left's and `details[n - 1]` the right's (a split row has no detail;
+  // never the primary or the red one: both TXT, Body else Small, centred).
   void open(const char* title, const char* const* rows, int n, uint16_t accent, const char* const* details = nullptr,
-            int primary = -1, int danger = -1, const uint16_t* inks = nullptr);
+            int primary = -1, int danger = -1, const uint16_t* inks = nullptr, bool split = false);
   void close() { up_ = false; }
   bool up() const { return up_; }
   int top() const { return y0_; }
   void draw();
-  // A glass event: the row index on a Tap on a row, -2 on a Tap outside
-  // or on ✕ (close), -1 otherwise. Presses highlight what's under the finger.
-  int onEvent(const InputEvent& e);
+  // A glass event: the row index on a Tap on a row (a split row's right
+  // half: n, sheet::answer(); `skewed`: no touch correction saved, the
+  // split is filtergrid::skew() further right), -2 on a Tap outside or on
+  // ✕ (close), -1 otherwise. Presses highlight what's under the finger (a
+  // split row's half alone).
+  int onEvent(const InputEvent& e, bool skewed = false);
   // Row `i`'s detail is now `text`, in `ink` (the playback menu's rows
   // follow the timer, shuffle, repeat and Auto DJ): drawn again only if
-  // either changed. True: it was drawn.
+  // either changed. True: it was drawn. Never a split row's (its detail is
+  // the right half's label).
   bool setDetail(int i, const char* text, uint16_t ink);
   bool setDetail(int i, const char* text);  // (dim)
   // Row `i` drawn again as it is (a staying row's highlight gone after its
@@ -274,6 +296,7 @@ private:
   int primary_ = -1;
   int danger_ = -1;
   bool up_ = false;
+  bool split_ = false;  // the last row in two halves (the byte after up_: ui::Ui keeps its size)
   uint16_t accent_ = 0;
 };
 

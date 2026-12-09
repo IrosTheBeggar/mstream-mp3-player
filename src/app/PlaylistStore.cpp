@@ -11,6 +11,7 @@
 #include <new>
 
 #include "TextLines.h"
+#include "UiStrings.h"
 #include "app/Library.h"
 #include "app/Psram.h"
 #include "storage/CardFat.h"
@@ -19,9 +20,11 @@
 
 namespace {
 
+using playlist::Added;
 using playlist::Catalogue;
 using playlist::Made;
 using playlist::Opened;
+using playlist::Undid;
 using Got = playlistfiles::Listed::Got;
 
 // A track's length for a playlist's header and its page: the one learned as it played
@@ -85,9 +88,38 @@ __attribute__((noinline)) void logListed(const Catalogue& c, const playlistfiles
 }
 
 __attribute__((noinline)) void logTmps(const playlistfiles::Listed& got) {
-  Serial.printf("[playlist] cut creates' leftover tmps: %lu (up to 4 settled a listing), %lu promoted (whole); the "
-                "others removed (torn) or kept (no verdict)\n",
+  Serial.printf("[playlist] cut writes' leftover tmps: %lu (up to 4 settled a listing), %lu promoted (whole, no "
+                "txt); the others removed (torn, or beside their txt: the old file kept), moved to a twin, or kept "
+                "(no verdict)\n",
                 static_cast<unsigned long>(got.tmps), static_cast<unsigned long>(got.promoted));
+}
+
+// A rename cut half way (a Save's, an add's or an Undo's swap) leaves the tmp and its file on one
+// chain, the new file's; a settle moves the tmp's name to a twin (.xl1-.xl9, 2.12.6), and a later
+// rewrite moves a file that shares a twin's chain to the next twin. So a twin is a second name on a
+// chain (cross-linked), not a stale copy: counted at each listing once its tmps are settled (a settle
+// removes that id's twins sharing no chain any more), the rest not collected (a disk check on a
+// computer frees them).
+__attribute__((noinline)) void logTwins(const playlistfiles::Listed& got) {
+  Serial.printf("[playlist] %lu twin%s (.xl1-.xl9) in the folder: a cut rename's names on a shared chain "
+                "(cross-linked with a playlist's file or another twin); the card wants a disk check (not "
+                "collected)\n",
+                static_cast<unsigned long>(got.twins), plural(got.twins));
+}
+
+// ", 92 min" (Queue's rule: minutes rounded up, "h min" past 99, "+" when some aren't known);
+// "" with no time known.
+void timeOf(uint32_t seconds, uint32_t untimed, char* out, size_t size) {
+  out[0] = 0;
+  if (!seconds) return;
+  const uint32_t mins = (seconds + 59) / 60;
+  const char* more = untimed ? "+" : "";
+  if (mins > 99) {
+    snprintf(out, size, ", %lu h %lu%s min", static_cast<unsigned long>(mins / 60),
+             static_cast<unsigned long>(mins % 60), more);
+  } else {
+    snprintf(out, size, ", %lu%s min", static_cast<unsigned long>(mins), more);
+  }
 }
 
 __attribute__((noinline)) void logOpened(uint32_t id, const playlist::Doc& d, uint32_t ms) {
@@ -130,18 +162,8 @@ __attribute__((noinline)) void logMade(const Made& m, const char* name, uint32_t
     }
     if (n >= 0 && static_cast<size_t>(n) < sizeof(left)) snprintf(left + n, sizeof(left) - n, " left out)");
   }
-  // ", 92 min" (Queue's rule: minutes rounded up, "h min" past 99, "+" when some aren't known).
-  char time[32] = "";
-  if (m.seconds) {
-    const uint32_t mins = (m.seconds + 59) / 60;
-    const char* more = m.untimed ? "+" : "";
-    if (mins > 99) {
-      snprintf(time, sizeof(time), ", %lu h %lu%s min", static_cast<unsigned long>(mins / 60),
-               static_cast<unsigned long>(mins % 60), more);
-    } else {
-      snprintf(time, sizeof(time), ", %lu%s min", static_cast<unsigned long>(mins), more);
-    }
-  }
+  char time[32];
+  timeOf(m.seconds, m.untimed, time, sizeof(time));
   char tracks[32];
   if (m.tracks) {
     snprintf(tracks, sizeof(tracks), "%s track%s", queueview::grouped(m.tracks, b, sizeof(b)), plural(m.tracks));
@@ -170,32 +192,141 @@ __attribute__((noinline)) void logNotMade(const Made& m, const char* name, const
   Serial.printf("[playlist] not made: %s (\"%s\")\n", why, name);
 }
 
+__attribute__((noinline)) void logAdded(const Added& a, uint32_t ms) {
+  char x[16], y[16], z[16];
+  // "(3 already in it, 2 test tones left out)": what of the item didn't go in, and why.
+  char left[160] = "";
+  size_t at = 0;
+  const auto part = [&](uint32_t k, const char* what) {
+    if (!k || at >= sizeof(left)) return;
+    char g[16];
+    const int wrote = snprintf(left + at, sizeof(left) - at, "%s%s %s", at ? ", " : " (",
+                               queueview::grouped(k, g, sizeof(g)), what);
+    if (wrote > 0) at += static_cast<size_t>(wrote);
+  };
+  part(a.already, "already in it");
+  const size_t kept = at;
+  part(a.tones, a.tones == 1 ? "test tone" : "test tones");
+  part(a.unknown, "with no path");
+  part(a.capped, "past 5,000");
+  if (at > kept && at < sizeof(left)) at += snprintf(left + at, sizeof(left) - at, " left out");
+  if (at && at < sizeof(left)) snprintf(left + at, sizeof(left) - at, ")");
+  char time[32];
+  timeOf(a.seconds, a.untimed, time, sizeof(time));
+  // A swap that failed, settled by moving the tmp's name aside to a twin (it shared the file's chain
+  // after a rename that went half way): the file is the new one all the same.
+  char twins[96] = "";
+  if (a.twins) {
+    snprintf(twins, sizeof(twins), " (the swap failed, the tmp settled: quarantined, %lu twin%s: the card wants a disk "
+             "check)", static_cast<unsigned long>(a.twins), plural(a.twins));
+  }
+  char b[16];
+  Serial.printf("[playlist] added to %08lx \"%s\": %s of %s%s, %s line%s now%s, seq %lu, %s B, in %lu ms%s\n",
+                static_cast<unsigned long>(a.id), a.name, queueview::grouped(a.added, x, sizeof(x)),
+                queueview::grouped(a.offered, y, sizeof(y)), left, queueview::grouped(a.tracks, z, sizeof(z)),
+                plural(a.tracks), time, static_cast<unsigned long>(a.seq), queueview::grouped(a.bytes, b, sizeof(b)),
+                static_cast<unsigned long>(ms), twins);
+}
+
+__attribute__((noinline)) void logNotAdded(const Added& a, uint32_t id, const char* refused) {
+  char x[16], y[16];
+  char why[96];
+  const char* text = refused;
+  if (!text) {
+    text = why;
+    switch (a.what) {
+      case Added::What::Already:
+        snprintf(why, sizeof(why), "already in it (%s of %s)", queueview::grouped(a.already, x, sizeof(x)),
+                 queueview::grouped(a.offered, y, sizeof(y)));
+        break;
+      case Added::What::Full:
+        snprintf(why, sizeof(why), "full (%s lines)", queueview::grouped(a.tracks, x, sizeof(x)));
+        break;
+      case Added::What::Nothing:
+        if (a.tones && a.unknown) {
+          snprintf(why, sizeof(why), "nothing to add (%lu test tone%s, %lu with no path)",
+                   static_cast<unsigned long>(a.tones), plural(a.tones), static_cast<unsigned long>(a.unknown));
+        } else if (a.tones || a.unknown) {
+          snprintf(why, sizeof(why), "nothing to add (%lu %s)", static_cast<unsigned long>(a.tones + a.unknown),
+                   a.unknown ? "with no path" : a.tones == 1 ? "test tone" : "test tones");
+        } else {
+          text = "nothing to add";
+        }
+        break;
+      case Added::What::NoStash: text = "no tracks stashed"; break;
+      case Added::What::Stale: text = "the stash is another index's"; break;
+      default: text = playlist::addedName(a.what); break;
+    }
+  }
+  const bool named = a.name[0] != 0;
+  Serial.printf("[playlist] not added to %08lx%s%s%s: %s\n", static_cast<unsigned long>(id), named ? " \"" : "",
+                a.name, named ? "\"" : "", text);
+}
+
+__attribute__((noinline)) void logUndone(const playlistfiles::AddUndo& u, uint32_t bytes, uint32_t ms) {
+  char a[16], b[16];
+  Serial.printf("[playlist] undone: %08lx back to %s line%s (seq %lu), %s B, in %lu ms\n",
+                static_cast<unsigned long>(u.id), queueview::grouped(u.oldTracks, a, sizeof(a)), plural(u.oldTracks),
+                static_cast<unsigned long>(u.oldSeq), queueview::grouped(bytes, b, sizeof(b)),
+                static_cast<unsigned long>(ms));
+}
+
+// "[playlist] not undone: 0000002a changed since the add" (id 0: none to name).
+__attribute__((noinline)) void logNotUndone(uint32_t id, const char* why, const char* more) {
+  char at[12] = "";
+  if (id) snprintf(at, sizeof(at), "%08lx ", static_cast<unsigned long>(id));
+  Serial.printf("[playlist] not undone: %s%s%s\n", at, why, more ? more : "");
+}
+
+__attribute__((noinline)) void logOtherAdd(uint32_t id, uint32_t last) {
+  Serial.printf("[playlist] not undone: %08lx nothing to undo (the last add was to %08lx: its Undo kept)\n",
+                static_cast<unsigned long>(id), static_cast<unsigned long>(last));
+}
+
+// An add refused before playlistfiles::add() was asked.
+Added notAdded(uint32_t id, Added::What what, uint32_t offered) {
+  Added a;
+  a.what = what;
+  a.id = id;
+  a.offered = offered;
+  return a;
+}
+
+// The console's Y: each listed playlist, the picker's order (its first 10) and the folder's counts.
+__attribute__((noinline)) void logListing(const Catalogue& c, const playlistfiles::Listed& got) {
+  for (uint32_t i = 0; i < c.count; ++i) {
+    const playlist::Entry& e = c.entries[i];
+    char s[16], untimed[24] = "";
+    if (e.untimed) snprintf(untimed, sizeof(untimed), " (%u untimed)", static_cast<unsigned>(e.untimed));
+    Serial.printf("[playlist]   %08lx  \"%s\"  %u track%s  %s s%s  seq %lu\n", static_cast<unsigned long>(e.id), e.name,
+                  static_cast<unsigned>(e.tracks), plural(e.tracks), queueview::grouped(e.seconds, s, sizeof(s)),
+                  untimed, static_cast<unsigned long>(e.seq));
+  }
+  // The picker's order (the last added to first, then A-Z), its first 10.
+  if (c.count && c.recent) {
+    char order[120];
+    size_t at = 0;
+    const uint32_t shown = c.count < 10 ? c.count : 10;
+    for (uint32_t k = 0; k < shown && at < sizeof(order); ++k) {
+      const int wrote = snprintf(order + at, sizeof(order) - at, "%s%08lx", k ? ", " : "",
+                                 static_cast<unsigned long>(c.entries[c.recent[k]].id));
+      if (wrote > 0) at += static_cast<size_t>(wrote);
+    }
+    Serial.printf("[playlist] the picker's order: %s%s\n", order, c.count > shown ? ", ..." : "");
+  }
+  Serial.printf("[playlist] %lu files: %lu listed, %lu not a playlist's, %lu unread, %lu past the cap; %lu leftover "
+                "tmps (%lu promoted); %lu twins (a disk check frees them); the highest seq %lu\n",
+                static_cast<unsigned long>(got.files), static_cast<unsigned long>(c.count),
+                static_cast<unsigned long>(got.bad), static_cast<unsigned long>(got.unread),
+                static_cast<unsigned long>(got.capped), static_cast<unsigned long>(got.tmps),
+                static_cast<unsigned long>(got.promoted), static_cast<unsigned long>(got.twins),
+                static_cast<unsigned long>(c.maxSeq));
+}
+
 // "e Road trip" and "eRoad trip" alike: the name after the form's letter.
 const char* nameAfter(const char* a) {
   while (*a == ' ') ++a;
   return a;
-}
-
-// Exactly 8 hex digits, nothing after: a playlist's id (Y<8 hex>).
-bool hexId(const char* a, uint32_t* id) {
-  uint32_t v = 0;
-  for (int i = 0; i < 8; ++i) {
-    const char c = a[i];
-    int d;
-    if (c >= '0' && c <= '9') {
-      d = c - '0';
-    } else if (c >= 'a' && c <= 'f') {
-      d = c - 'a' + 10;
-    } else if (c >= 'A' && c <= 'F') {
-      d = c - 'A' + 10;
-    } else {
-      return false;
-    }
-    v = (v << 4) | static_cast<uint32_t>(d);
-  }
-  if (a[8]) return false;
-  *id = v;
-  return true;
 }
 
 }  // namespace
@@ -247,6 +378,27 @@ PlaylistStore::PlaylistStore(Library& library, const queueview::DurationBook& du
 
 bool PlaylistStore::available() const { return library_.fatfs() && cardfat::ready(); }
 
+bool PlaylistStore::hexId(const char* a, uint32_t* id) {
+  uint32_t v = 0;
+  for (int i = 0; i < 8; ++i) {
+    const char c = a[i];
+    int d;
+    if (c >= '0' && c <= '9') {
+      d = c - '0';
+    } else if (c >= 'a' && c <= 'f') {
+      d = c - 'a' + 10;
+    } else if (c >= 'A' && c <= 'F') {
+      d = c - 'A' + 10;
+    } else {
+      return false;
+    }
+    v = (v << 4) | static_cast<uint32_t>(d);
+  }
+  if (a[8]) return false;
+  *id = v;
+  return true;
+}
+
 const char* PlaylistStore::refusal(bool held) const {
   if (!available()) return "no store (no card FatFs)";
   if (held) return "the card held";
@@ -282,6 +434,7 @@ playlist::Catalogue* PlaylistStore::listNow(const char* why, playlistfiles::List
   }
   const uint32_t ms = msSince(t0);
   if (got->tmps) logTmps(*got);
+  if (got->twins) logTwins(*got);
   if (!c) {
     Serial.printf("[playlist] not listed: %s in %lu ms (%s)\n",
                   got->got == Got::NoMemory ? "no memory" : "the card failed", static_cast<unsigned long>(ms), why);
@@ -418,7 +571,7 @@ void PlaylistStore::close(const char* why) {
   doc_ = nullptr;
 }
 
-uint32_t* PlaylistStore::stash(uint32_t n) {
+uint32_t* PlaylistStore::stash(uint32_t n, uint32_t offered, const char* label) {
   dropStash("another stash");
   const char* no = !available()                        ? "no store (no card FatFs)"
                    : !library_.index()                  ? "the fence"
@@ -427,16 +580,25 @@ uint32_t* PlaylistStore::stash(uint32_t n) {
   auto* ids = no ? nullptr : static_cast<uint32_t*>(psramAlloc(static_cast<size_t>(n) * sizeof(uint32_t)));
   char a[16], b[16];
   if (!ids) {
-    Serial.printf("[playlist] the queue's %s tracks not stashed: %s\n", queueview::grouped(n, a, sizeof(a)),
-                  no ? no : "no memory");
+    Serial.printf("[playlist] the picker's %s track%s not stashed: %s\n", queueview::grouped(n, a, sizeof(a)),
+                  plural(n), no ? no : "no memory");
     return nullptr;
   }
   stash_ = ids;
   stashN_ = n;
   stashStamp_ = library_.index()->buildStamp();
-  Serial.printf("[playlist] the queue's %s track%s stashed (%s B) for a new playlist\n",
-                queueview::grouped(n, a, sizeof(a)), plural(n),
-                queueview::grouped(n * static_cast<uint32_t>(sizeof(uint32_t)), b, sizeof(b)));
+  stashOffered_ = offered > n ? offered : n;
+  uistr::copy(stashLabel_, sizeof(stashLabel_), label ? label : "");
+  // "(of 19,443: the first 5,000)": an item past the cap, its first 5,000 stashed.
+  char of[48] = "";
+  if (stashOffered_ > n) {
+    char c[16];
+    snprintf(of, sizeof(of), " (of %s: the first %s)", queueview::grouped(stashOffered_, c, sizeof(c)),
+             queueview::grouped(n, a, sizeof(a)));
+  }
+  Serial.printf("[playlist] %s track%s stashed (%s B) for the picker: \"%s\"%s\n", queueview::grouped(n, a, sizeof(a)),
+                plural(n), queueview::grouped(n * static_cast<uint32_t>(sizeof(uint32_t)), b, sizeof(b)), stashLabel_,
+                of);
   return ids;
 }
 
@@ -446,10 +608,16 @@ void PlaylistStore::dropStash(const char* why) {
   Serial.printf("[playlist] the stash given back (%s track%s, %s B): %s\n", queueview::grouped(stashN_, a, sizeof(a)),
                 plural(stashN_), queueview::grouped(stashN_ * static_cast<uint32_t>(sizeof(uint32_t)), b, sizeof(b)),
                 why);
+  freeStash();
+}
+
+void PlaylistStore::freeStash() {
   psramFree(stash_);
   stash_ = nullptr;
   stashN_ = 0;
   stashStamp_ = 0;
+  stashLabel_[0] = 0;
+  stashOffered_ = 0;
 }
 
 playlist::Made PlaylistStore::create(const char* name, bool fromStash, bool held) {
@@ -497,15 +665,10 @@ playlist::Made PlaylistStore::create(const char* name, bool fromStash, bool held
   }
   if (m.what != Made::What::Ok) {
     logNotMade(m, name, no);
-    return m;  // (the stash stays: the pad keeps it for a retry after Taken; its close drops it)
+    return m;  // (the stash stays: the picker keeps it for a retry after Taken; its close drops it)
   }
   const uint32_t of = fromStash ? stashN_ : 0;
-  if (fromStash) {  // consumed
-    psramFree(stash_);
-    stash_ = nullptr;
-    stashN_ = 0;
-    stashStamp_ = 0;
-  }
+  if (fromStash) freeStash();  // consumed
   if (cat_) {  // it lacks the new one: the shown view reads again
     psramFree(cat_);
     cat_ = nullptr;
@@ -513,6 +676,110 @@ playlist::Made PlaylistStore::create(const char* name, bool fromStash, bool held
   }
   logMade(m, name, of, msSince(t0));
   return m;
+}
+
+playlist::Added PlaylistStore::add(uint32_t id, bool cardHeld) {
+  const uint32_t t0 = micros();
+  // Refused before the add is asked (Ok: not refused).
+  Added::What what = Added::What::Ok;
+  const char* no = refusal(cardHeld);
+  if (no) {
+    what = available() ? Added::What::Refused : Added::What::NoStore;
+  } else if (!stash_) {
+    what = Added::What::NoStash;
+  } else if (stashStamp_ != library_.index()->buildStamp()) {
+    what = Added::What::Stale;
+  } else if (noCardAnswers()) {  // (list()'s rule: not asked, as the card failed)
+    what = Added::What::CardFailed;
+    no = "no card answers";
+  }
+  // The listing whose highest seq the add's passes: the held one (the picker's, or a pad's), else
+  // one made for this call and freed by this call alone.
+  Catalogue* fresh = nullptr;
+  const Catalogue* listed = cat_;
+  if (what == Added::What::Ok && !listed) {
+    playlistfiles::Listed got;
+    fresh = listNow("an add", &got);  // (no folder yet: a list of 0, and the add finds no file)
+    listed = fresh;
+    if (!fresh) what = got.got == Got::NoMemory ? Added::What::NoMemory : Added::What::CardFailed;
+  }
+  playlist::Work* w = what == Added::What::Ok ? psramNew<playlist::Work>() : nullptr;
+  if (what == Added::What::Ok && !w) what = Added::What::NoMemory;
+  Lengths lengths{durations_, library_.catalog()};
+  playlistfiles::AddUndo rec;
+  // (One result, made in place by whichever answers: no copy of it in this frame.)
+  Added a = w ? playlistfiles::add(*library_.fatfs(), listed, id, stash_, stashN_, stashOffered_, library_.catalog(),
+                                   secondsOf, &lengths, *w, psramAlloc, psramFree, &rec)
+              : notAdded(id, what, stashOffered_);
+  psramDelete(w);
+  psramFree(fresh);  // (never cat_: a held list is freed below, once)
+  const bool ok = a.what == Added::What::Ok;
+  if (ok) {
+    // The Undo's record: this add's, on this mount.
+    undo_ = rec;
+    undoRemounts_ = sectordisk::guard().remounts;
+    logAdded(a, msSince(t0));
+    freeStash();  // consumed
+  } else {
+    // (Already, Full, Nothing and the refusals keep the stash: the picker's close drops it.)
+    logNotAdded(a, id, no);
+  }
+  // The folder may have changed (its tmp was prepared, or the file is gone), so the held list
+  // lacks the change. On Ok, a held page of that playlist also reads the new file.
+  if (ok || a.touched || a.what == Added::What::Missing) changed(ok ? id : 0, "an add changed the folder");
+  return a;
+}
+
+playlist::Undid PlaylistStore::undoAdd(uint32_t id, bool cardHeld) {
+  const uint32_t t0 = micros();
+  // An answer before any card call keeps the record: after the fence or no memory the toast keeps
+  // its Undo, tapped again (or Yu) once the fence lifts or memory comes back. No card answering:
+  // the UI's amber note replaces that toast, and the card's return is a remount, which the next
+  // check answers Changed. The remount's answer drops the record (it never passes).
+  if (const char* no = refusal(cardHeld)) {
+    logNotUndone(id ? id : undo_.id, no, undo_.id ? " (the Undo kept)" : nullptr);
+    return available() ? Undid::Refused : Undid::NoStore;
+  }
+  if (!undo_.id) {
+    logNotUndone(id, "nothing to undo", " (no add's record)");
+    return Undid::Nothing;
+  }
+  if (id && id != undo_.id) {  // another playlist's add, not that toast's
+    logOtherAdd(id, undo_.id);
+    return Undid::Nothing;
+  }
+  if (sectordisk::guard().remounts != undoRemounts_) {
+    logNotUndone(undo_.id, "changed since the add", " (the card was mounted again since)");
+    undo_ = playlistfiles::AddUndo{};
+    return Undid::Changed;
+  }
+  if (noCardAnswers()) {  // (list()'s rule: not asked, as the card failed)
+    logNotUndone(undo_.id, "the card failed", " (no card answers: the Undo kept)");
+    return Undid::CardFailed;
+  }
+  playlist::Work* w = psramNew<playlist::Work>();
+  if (!w) {
+    logNotUndone(undo_.id, "no memory", " (the Undo kept)");
+    return Undid::NoMemory;
+  }
+  uint32_t bytes = 0;
+  const Undid u = playlistfiles::undoAdd(*library_.fatfs(), undo_, *w, &bytes);
+  psramDelete(w);
+  const uint32_t was = undo_.id;
+  if (u == Undid::Ok) {
+    logUndone(undo_, bytes, msSince(t0));
+  } else {
+    logNotUndone(was, playlist::undidName(u), nullptr);
+  }
+  undo_ = playlistfiles::AddUndo{};  // the file was asked: used, whatever it answered
+  if (u == Undid::Ok || u == Undid::CardFailed || u == Undid::Failed) changed(was, "an add's Undo changed the folder");
+  return u;
+}
+
+void PlaylistStore::changed(uint32_t id, const char* why) {
+  release(why);
+  if (doc_ && id && doc_->id == id) close(why);
+  news_ = true;
 }
 
 size_t PlaylistStore::heldBytes() const {
@@ -530,15 +797,12 @@ size_t PlaylistStore::giveBack() {
   };
   add(cat_ != nullptr, "the list");
   add(doc_ != nullptr, "a playlist");
-  add(stash_ != nullptr, "the stash");
+  add(stash_ != nullptr, "the picker's item");
   psramFree(cat_);
   psramFree(doc_);
-  psramFree(stash_);
   cat_ = nullptr;
   doc_ = nullptr;
-  stash_ = nullptr;
-  stashN_ = 0;
-  stashStamp_ = 0;
+  freeStash();
   news_ = true;
   char a[16];
   Serial.printf("[playlist] the library update's memory check: %s B given back (%s)\n",
@@ -620,8 +884,13 @@ void PlaylistStore::command(const char* arg, bool held) {
   const char* a = arg ? arg : "";
   if (a[0] == '?') {
     Serial.println("[playlist] Y the list read now from the card; Y<8 hex> one file: its header, its first 10 lines, "
-                   "whole or not; Yn<name> a new playlist of the whole queue's tracks; Ye<name> a new empty one; Yg "
+                   "whole or not; Yn<name> a new playlist of the whole queue's tracks; Ye<name> a new empty one; "
+                   "Ya<8 hex> the whole queue (its first 5,000) added to that playlist; Yu the last add's Undo; Yg "
                    "the library update's memory check's give-back of the playlists' blocks; Y? this list");
+    return;
+  }
+  if (a[0] == 'u' && !a[1]) {  // (before the checks below: its own line says why it can't)
+    undoAdd(0, held);
     return;
   }
   if (!available()) {
@@ -648,35 +917,41 @@ void PlaylistStore::command(const char* arg, bool held) {
   // Y: a listing now into a block of its own (behind the fence too: headers only), freed after.
   playlistfiles::Listed got;
   if (Catalogue* c = listNow("the console's Y", &got)) {
-    for (uint32_t i = 0; i < c->count; ++i) {
-      const playlist::Entry& e = c->entries[i];
-      char s[16], untimed[24] = "";
-      if (e.untimed) snprintf(untimed, sizeof(untimed), " (%u untimed)", static_cast<unsigned>(e.untimed));
-      Serial.printf("[playlist]   %08lx  \"%s\"  %u track%s  %s s%s  seq %lu\n", static_cast<unsigned long>(e.id),
-                    e.name, static_cast<unsigned>(e.tracks), plural(e.tracks),
-                    queueview::grouped(e.seconds, s, sizeof(s)), untimed, static_cast<unsigned long>(e.seq));
-    }
-    Serial.printf("[playlist] %lu files: %lu listed, %lu not a playlist's, %lu unread, %lu past the cap; %lu leftover "
-                  "tmps (%lu promoted); the highest seq %lu\n",
-                  static_cast<unsigned long>(got.files), static_cast<unsigned long>(c->count),
-                  static_cast<unsigned long>(got.bad), static_cast<unsigned long>(got.unread),
-                  static_cast<unsigned long>(got.capped), static_cast<unsigned long>(got.tmps),
-                  static_cast<unsigned long>(got.promoted), static_cast<unsigned long>(c->maxSeq));
+    logListing(*c, got);
     psramFree(c);
   }
-  // What the store holds now.
+  logHeld();
+}
+
+// What the store holds now, and the last add's Undo.
+void PlaylistStore::logHeld() const {
   if (!heldBytes()) {
     Serial.println("[playlist] held now: nothing");
+  } else {
+    char l[16], d[16], s[16], all[16];
+    // The picker's item: ', of 14: "Discovery, 14 tracks"'.
+    char item[24 + kLabelBytes] = "";
+    if (stash_) {
+      char o[16];
+      snprintf(item, sizeof(item), ", of %s: \"%s\"", queueview::grouped(stashOffered_, o, sizeof(o)), stashLabel_);
+    }
+    Serial.printf("[playlist] held now: the list %s B (%lu listed), a playlist %s B (%08lx), the stash %s B (%lu "
+                  "tracks%s): %s B in all\n",
+                  queueview::grouped(cat_ ? cat_->bytes : 0, l, sizeof(l)),
+                  static_cast<unsigned long>(cat_ ? cat_->count : 0),
+                  queueview::grouped(doc_ ? doc_->bytes : 0, d, sizeof(d)),
+                  static_cast<unsigned long>(doc_ ? doc_->id : 0),
+                  queueview::grouped(stashN_ * static_cast<uint32_t>(sizeof(uint32_t)), s, sizeof(s)),
+                  static_cast<unsigned long>(stashN_), item,
+                  queueview::grouped(static_cast<uint32_t>(heldBytes()), all, sizeof(all)));
+  }
+  if (!undo_.id) {
+    Serial.println("[playlist] no add to undo");
     return;
   }
-  char l[16], d[16], s[16], all[16];
-  Serial.printf("[playlist] held now: the list %s B (%lu listed), a playlist %s B (%08lx), the stash %s B (%lu "
-                "tracks): %s B in all\n",
-                queueview::grouped(cat_ ? cat_->bytes : 0, l, sizeof(l)),
-                static_cast<unsigned long>(cat_ ? cat_->count : 0),
-                queueview::grouped(doc_ ? doc_->bytes : 0, d, sizeof(d)),
-                static_cast<unsigned long>(doc_ ? doc_->id : 0),
-                queueview::grouped(stashN_ * static_cast<uint32_t>(sizeof(uint32_t)), s, sizeof(s)),
-                static_cast<unsigned long>(stashN_),
-                queueview::grouped(static_cast<uint32_t>(heldBytes()), all, sizeof(all)));
+  Serial.printf("[playlist] the last add: %08lx, %lu -> %lu lines, seq %lu (Yu undoes it)%s\n",
+                static_cast<unsigned long>(undo_.id), static_cast<unsigned long>(undo_.oldTracks),
+                static_cast<unsigned long>(undo_.newTracks), static_cast<unsigned long>(undo_.newSeq),
+                sectordisk::guard().remounts != undoRemounts_ ? " (made on an earlier mount: Yu finds it changed)"
+                                                              : "");
 }

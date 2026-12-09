@@ -106,9 +106,11 @@ struct Header {
 // Two menus, one job each (the user's split). A tap anywhere on the
 // navigation area (everything above the seek bar's touch: the cover, the
 // title, the artist, the album, their margins) opens the navigation menu,
-// a 3-row sheet titled with the track: Go to artist, Go to album, Go to
-// folder, each with its name dim on the right (the folder cut from the
-// left: "…/Daft Punk/Discovery"). It acts on the track it was opened for.
+// a 4-row sheet titled with the track (from y 40): Add to playlist… (the
+// playlist picker), then Go to artist, Go to album, Go to folder where a
+// 3-row sheet had them, each Go to row with its name dim on the right (the
+// folder cut from the left: "…/Daft Punk/Discovery"). It acts on the track
+// it was opened for.
 // A built-in track, a Library not ready or a synthetic browse: a toast
 // instead. A Down lights the area (ROW_SEL around the cover, which stays as
 // it is). "..." opens the playback menu, "Playback": Shuffle (On/Off) and
@@ -221,7 +223,8 @@ private:
   // bar, not "Seek", which PlaybackController has. Nav: the navigation
   // area, the cover and the text.)
   enum Zone : int8_t { None = -1, Nav, WaitSpeaker, WaitCancel, Bar, AutoDj, Prev, PlayPause, Next, More };
-  // The navigation menu's rows, in order.
+  // The navigation menu's Go to rows, in order: its rows 1-3, after Add to
+  // playlist… at row 0 (onSheet() passes choice - 1).
   enum class Go : uint8_t { Artist, Album, Folders };
   // Which menu the sheet up is (onSheet()).
   enum class Ask : uint8_t { None, Nav, Playback };
@@ -394,14 +397,16 @@ private:
 // A container's list starts with its Play / Play next / + Queue bar; a
 // tapped track or file opens the same bar under it (Play: its album or
 // folder from it, so the rest follows; the other two: it alone); a long
-// press on any row offers the three in a sheet (and on a track the Auto DJ
-// index knows, a 4th: "Auto DJ from here", the track as a new queue and
-// Auto DJ on from it: the engine design's 2.4; the sheet's first row, so
-// the three stay where they are). Two levels down, the
-// header's pill is "‹ Library", the root crumb. Long alphabetical lists
-// (over 30) have the A-Z rail and its jump grid. The row that holds what
-// plays now (the artist, the album, the track, the folders on its path) is
-// tinted, and a page opened from Now Playing opens scrolled to it.
+// press on any row offers the three in a sheet, its last row split
+// "+ Queue | + Playlist…" (+ Playlist…: the playlist picker, given the
+// row's tracks; and on a track the Auto DJ index knows, a 4th: "Auto DJ
+// from here", the track as a new queue and Auto DJ on from it: the engine
+// design's 2.4; the sheet's first row, so the three stay where they are).
+// Two levels down, the header's pill is "‹ Library", the root crumb. Long
+// alphabetical lists (over 30) have the A-Z rail and its jump grid. The
+// row that holds what plays now (the artist, the album, the track, the
+// folders on its path) is tinted, and a page opened from Now Playing opens
+// scrolled to it.
 //
 // Mood filters (docs/MOOD-FILTERS.md 4.2, 7.2; the frames in-rest, inA-on,
 // inA-scrolled, A-empty-line, A-few): on the card's library with mood
@@ -444,12 +449,13 @@ private:
 // The New playlist row asks the Ui for the name pad (takeNewPlaylistAsk():
 // the pad is the Ui's); with no playlists, the line "No playlists yet"
 // under it; a row opens the playlist's page, its hold the sheet's Play,
-// Play next and + Queue (the file read at the act, then given back); the
-// rail past 30 rows, its heading's key the first name's. The list is the
-// host's (UiHost::playlistsList(): read synchronously at enter() and at
-// the view's switch, given back at leave() and when another view shows),
-// read anew at each draw, never kept: a block taken back under the page is
-// the Ui's news pass's to read again (it re-attaches the page). Nothing
+// Play next and + Queue | + Playlist… (the file read at the act, then
+// given back); the rail past 30 rows, its heading's key the first name's.
+// The list is the host's (UiHost::playlistsList(): read synchronously at
+// enter() and at the view's switch, given back at leave() and when another
+// view shows), read anew at each draw, never kept: a block taken back
+// under the page is the Ui's news pass's to read again (it re-attaches the
+// page). Nothing
 // behind the fence (its line), with no card FatFs (no New playlist row,
 // "Nothing here") or on uil's synthetic library.
 // A playlist's page (PageKind::Playlist, id the playlist's): read only;
@@ -462,6 +468,18 @@ private:
 // at leave()): its ids are the index's of its stamp, so a rebuilt index
 // shows none (index()). No crumb (2c's Edit pill is the header's one
 // pill), no rail, no status line (Ui::statusLineFor()).
+// The playlist picker (PageKind::PlaylistPick, the playlists design's
+// step 2b): pushed on whichever tab asked (a hold sheet's "+ Playlist…",
+// Now Playing's "Add to playlist…", the Queue's Save as a playlist…) and
+// never kept there (Ui::playlistPickEdge()), violet on every tab
+// (Ui::accent()). Its header: ✕ at the left, "Add to playlist", the
+// item's line its caller made ("Discovery, 14 tracks"; the host's stash
+// label). Its rows: the New playlist row (its Save adds the item to the
+// new playlist), then this player's playlists, the last added to first,
+// then A-Z (the list's `recent`), no chevron, no rail. The list is the
+// store's, as the view's, whatever the Library browses. A row's tap asks
+// the Ui for the add (takePick(): the row's place in the list, said once
+// the page's event is done); the Ui pops the picker whatever the add said.
 //
 // The listening stats' way in (docs/LISTENING-STATS.md 7.3): the view
 // tiles' Stats (until the view pill, the Artists root's first row). It
@@ -542,7 +560,8 @@ protected:
   // SearchMore, the last when more were found than ranked ("19,248 more:
   // add a letter to narrow them": its id the count), no control. The
   // Playlists view: Section, its "On this player" heading too; Playlist, a
-  // playlist's row (id the playlist's, index its place in the list).
+  // playlist's row (the view's and the picker's: id the playlist's, index
+  // its place in the list).
   enum class RowKind : uint8_t { None, Artist, Album, AllTracks, Track, Folder, File, Disc, Ranked, Section,
                                  StatsTryAgain, SearchMore, Playlist };
   struct RowRef {
@@ -564,10 +583,13 @@ protected:
   bool root() const { return kind_ == PageKind::Library; }
   // The root on its Playlists view.
   bool playlistsRoot() const { return root() && segment() == LibrarySegment::Playlists; }
+  // The playlist picker (on any tab: PageKind::PlaylistPick).
+  bool playlistPick() const { return kind_ == PageKind::PlaylistPick; }
   // The host's blocks this page shows, read anew at each use (a block can
   // go between a layout and a draw: every reader takes null as no rows):
-  // the list while the root shows Playlists, else null; the playlist
-  // while this playlist's page shows (its id), else null.
+  // the list while the root shows Playlists or the playlist picker shows,
+  // else null; the playlist while this playlist's page shows (its id), else
+  // null.
   const playlist::Catalogue* catalogue() const;
   const playlist::Doc* playlistDoc() const;
   // It shows a stats page (the hub, a shelf, Last 7 days): StatsPage's
@@ -580,7 +602,9 @@ protected:
   virtual bool playing(const RowRef& r) const;
   // What plays, in this index's ids, read again (enter(), a track change).
   virtual void notePlaying();
-  // Play (0) / Play next (1) / + Queue (2): `start` >= 0 plays `ids` from
+  // Play (0) / Play next (1) / + Queue (2) / + Playlist… (3:
+  // libraryparts::kToPlaylist): the ids handed to the playlist picker
+  // (Ui::pickPlaylist()), no queue edit. `start` >= 0 plays `ids` from
   // there. `name`: what the toast calls a whole container. The ids as the
   // queue's view reads them (IdView.h): a Library list's u32 array
   // (IdView::of() of a span), or a stats shelf's u16 ids in place in the
@@ -640,9 +664,23 @@ public:
     newPlaylistAsk_ = false;
     return a;
   }
-  // The Playlists root or a playlist's page shows (the Ui's news pass
-  // re-attaches them when the host took a block back).
-  bool showsPlaylists() const { return playlistsRoot() || kind_ == PageKind::Playlist; }
+  // A row of the playlist picker tapped (onTap(): its place in the list, in
+  // the byte after newPlaylistAsk_): the Ui adds the item to it once the
+  // page's event is done (Ui::route(): the add's card chain never runs
+  // under ListView's touch frames). Its playlist's id, said once (0: none,
+  // or the list gone since).
+  uint32_t takePick() {
+    const uint8_t k = pickAsk_;
+    pickAsk_ = kNoPick;
+    const playlist::Catalogue* c = catalogue();
+    return k != kNoPick && c && k < c->count ? c->entries[k].id : 0;
+  }
+  // The page shows the store's list: the Playlists root or the picker.
+  bool listsPlaylists() const { return playlistsRoot() || playlistPick(); }
+  // The Playlists root, a playlist's page or the picker shows (the Ui's
+  // news pass re-attaches them when the host took a block back or the
+  // folder changed under them).
+  bool showsPlaylists() const { return listsPlaylists() || kind_ == PageKind::Playlist; }
   // ---- the view tiles (Ui's LibraryTiles: the pill's tap opens them) ----
   // Each tile's face for a draw: the four views (label, icon, the list's
   // row count), Stats (live while the hub can show).
@@ -737,15 +775,20 @@ private:
   // the album's page.
   void playFound(uint32_t track);
 
-  // ---- this player's playlists (the Playlists view, PageKind::Playlist) ----
-  // The view's list, read now (the host's line): at enter() and the view's
-  // switch. Nothing behind the fence, on uil's library or with no store.
+  // ---- this player's playlists (the Playlists view, PageKind::Playlist, the picker) ----
+  // The list, read now (the host's line): at enter() (the Playlists root's
+  // and the picker's) and the view's switch. The view's: nothing behind the
+  // fence, on uil's library or with no store. The picker's: on the store
+  // alone, uil's browse included (its item is the card index's ids, its
+  // list the card's playlists).
   void listPlaylists();
   // The page's playlist, read now (the host's line): at enter(), before
   // anything reads index() (its ids are the doc's index's).
   void openPlaylist();
-  // A Playlists row's sheet: Play (0), Play next (1) or + Queue (2) of
-  // playlist `id`, its file read for the act and given back after it.
+  // A Playlists row's sheet: Play (0), Play next (1), + Queue (2) or
+  // + Playlist… (3, libraryparts::kToPlaylist: its tracks and name handed
+  // to the playlist picker) of playlist `id`, its file read for the act and
+  // given back after it.
   void actPlaylist(uint32_t id, int action);
   // The page's top bar's Shuffle: the playlist shuffled, playing (Ui::
   // shuffleAll()'s way: shuffle on, Undo on the toast).
@@ -789,6 +832,10 @@ private:
   bool dotDue();
   moodfilter::Filter filter_;
   bool newPlaylistAsk_ = false;  // the New playlist row tapped (in the padding after filter_: no growth)
+  static constexpr uint8_t kNoPick = 0xFF;
+  // The picker's row tapped (its place in the list; in the padding after
+  // newPlaylistAsk_: no growth).
+  uint8_t pickAsk_ = kNoPick;
   FilteredAlbums albums_;
   uint32_t passUs_ = 0;
   uint32_t passes_ = 0;
@@ -962,7 +1009,8 @@ private:
   // The row that holds what plays (kShowPlaying: from Now Playing, or the
   // rows' arrival at the place kept for it); -1: none.
   int32_t statsPlayingRow() const;
-  // A ranked row's Play, Play next and + Queue (its bar, its sheet), and
+  // A ranked row's Play, Play next and + Queue (its bar, its sheet), its
+  // sheet's + Playlist… (3: the ids handed to the playlist picker), and
   // the shelf's top bar (`topBar`, `r` None): through the queue's id view
   // over the snapshot's list, read anew now (D6: its key the live index's,
   // every id a track of it; a ranked row still the track it was). A None
@@ -1295,7 +1343,8 @@ private:
 //            ends above the bar)
 //   198-239  [Remove 2] [Play next] [More...]  (More: a sheet, "Save as a
 //            playlist..." the ticked tracks, or with none ticked the
-//            whole queue, through the name pad; "Clear up next" keeps
+//            whole queue, through the playlist picker, whose push ends
+//            selection mode; "Clear up next" keeps
 //            what plays; "Clear queue" (red) stops it after a
 //            confirmation; every edit has Undo)
 // Empty (mockup 18): "Your queue is empty" [Open Library] [Shuffle all],
@@ -1326,9 +1375,6 @@ public:
   // The next enter() shows entry `pos` (the toast's "View"), not where the
   // page was.
   void showOnEnter(uint32_t pos) { showPos_ = static_cast<int32_t>(pos); }
-  // Selection mode ends, its ticks gone (the name pad's Save of "Save as a
-  // playlist…" from the More sheet: Ui). QueuePage.cpp's.
-  void endSelecting();
 
   // ListView::Source
   uint32_t rows() override;

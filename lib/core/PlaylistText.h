@@ -22,8 +22,9 @@
 // `tracks` is the lines that follow, exactly (more, fewer, or a read the
 // card failed: not whole, and nothing of it used); `seconds` the lengths
 // known at its last write, added up, and `untimed` how many weren't known
-// ("92+ min"); `seq` the store-wide count at its last write (the picker's
-// "last used", 2b). The name runs to the line's end: UTF-8, its control
+// ("92+ min"); `seq` the store-wide count at its last write (the playlist
+// picker orders by it: the last added to first, among the playlists that
+// hold tracks). The name runs to the line's end: UTF-8, its control
 // characters read as spaces, at most kNameBytes - 1 bytes (a longer one
 // cut at a character boundary, however long its line). Each line is an
 // absolute card path as TrackCatalog::path() gives it; one the library
@@ -36,6 +37,7 @@ namespace playlist {
 
 inline constexpr uint32_t kMaxTracks = QueueModel::kMaxEntries;  // 5,000: what Play can queue
 inline constexpr uint32_t kMaxPlaylists = 200;                   // <id>.txt files in the folder
+static_assert(kMaxPlaylists <= 256, "the picker's order is a byte a playlist");
 inline constexpr size_t kNameBytes = 64;          // a name as held: 63 bytes at most (a typed one 24), NUL
 inline constexpr uint32_t kIdMask = 0x7FFFFFFFu;  // ids 1..2^31-1; the high bit: step 3's mStream copies
 inline constexpr const char* kFolder = "/.player/playlists";
@@ -43,7 +45,8 @@ inline constexpr const char* kFolder = "/.player/playlists";
 // One playlist as the folder's listing has it (its header line): 80 B.
 struct Entry {
   uint32_t id = 0;
-  uint32_t seq = 0;      // the store-wide count at its last write (2b: the picker's "last used")
+  uint32_t seq = 0;      // the store-wide count at its last write (the playlist picker's order among
+                         // those holding tracks: Catalogue::recent)
   uint32_t seconds = 0;  // the lengths known at its last write, added up
   uint16_t tracks = 0;   // its lines
   uint16_t untimed = 0;  // lines whose length wasn't known then
@@ -51,7 +54,8 @@ struct Entry {
 };
 static_assert(sizeof(Entry) == 80, "a listed playlist is 80 B");
 
-// The listing: this header, then `count` entries A-Z (textfold::compare), one block.
+// The listing: this header, then `count` entries A-Z (textfold::compare), then their order by
+// `seq` (recent), one block.
 struct Catalogue {
   uint32_t count = 0;   // listed
   uint32_t files = 0;   // <8 hex>.txt in the folder (listed, bad, unread, past the cap)
@@ -60,6 +64,13 @@ struct Catalogue {
   uint32_t maxSeq = 0;
   uint32_t bytes = 0;  // the block's size
   Entry* entries = nullptr;
+  // The entries' places (indexes into entries), the playlist picker's order: the last added to
+  // first (seq descending among those holding tracks), then the rest A-Z (an empty playlist, or
+  // one with seq 0, was never added to: the lower place first). In the same block after the
+  // entries, a byte each (kMaxPlaylists fits one). nullptr only when the first pass counted no
+  // <id>.txt (the block has no room for entries); a list of 0 whose files were all bad or unread
+  // still has one, its bytes 0: read it by `count`.
+  uint8_t* recent = nullptr;
   const Entry* find(uint32_t id) const;  // nullptr: not listed
 };
 
@@ -90,6 +101,32 @@ struct Made {
 // "ok", "no store", "refused", "in use", "full", "no stash", "another index's", "not a name",
 // "the card failed", "no memory", "a write failed"
 const char* madeName(Made::What w);
+
+// An add's outcome (UiHost::playlistAdd(): the picker's pick, the console's Ya). "n of m": added of offered.
+struct Added {
+  enum class What : uint8_t { Ok, Already, Full, Nothing, NoStore, Refused, NoStash, Stale, Missing, Bad,
+                              NotWhole, CardFailed, NoMemory, Failed };
+  What what = What::Failed;
+  bool touched = false;   // the folder's files may have changed (its tmp was prepared): a held list is stale
+  uint32_t id = 0;
+  uint32_t offered = 0;   // m: the item's whole count
+  uint32_t added = 0;     // n: the lines appended
+  uint32_t already = 0;   // stash entries whose path is one of its lines
+  uint32_t tones = 0, unknown = 0;  // left out as create() leaves them (test tones; ids with no path)
+  uint32_t capped = 0;    // left out past kMaxTracks (the item's own past 5,000 too: offered - stashed)
+  uint32_t tracks = 0, seconds = 0, untimed = 0, seq = 0, bytes = 0;  // the file after (Ok), before (Already, Full)
+  uint32_t twins = 0;     // a failed swap settled by quarantining the tmp (Ok all the same: the log)
+  char name[kNameBytes] = "";  // its name as its header has it, trimmed: the toast's
+};
+// "ok", "already in it", "full", "nothing to add", "no store", "refused", "no tracks stashed",
+// "another index's", "missing", "not a playlist's", "not whole", "the card failed", "no memory",
+// "a write failed"
+const char* addedName(Added::What w);
+// An add's Undo's outcome (UiHost::playlistUndo(): the toast's Undo, the console's Yu).
+enum class Undid : uint8_t { Ok, Nothing, Changed, Missing, NoStore, Refused, CardFailed, NoMemory, Failed };
+// "ok", "nothing to undo", "changed since the add", "missing", "no store", "refused", "the card
+// failed", "no memory", "a write failed"
+const char* undidName(Undid u);
 
 // A track's length in seconds (0: not known): the DurationBook's, else the catalog's hint.
 using SecondsFn = uint32_t (*)(void* ctx, uint32_t id);

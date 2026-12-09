@@ -82,8 +82,13 @@ using uistr::S;
 // toast's look (a playlist's View icon, its two lines) Toast's byte after
 // idle_; LibraryPage keeps 616 B with four views (segScroll_ +4, topRight_
 // an int16_t in the 2 B after albumsTop_) and the New playlist row's ask
-// in the padding after filter_. A byte that isn't accounted for fails
-// here: it goes to the owner with the figure, not into the carve.
+// in the padding after filter_. The playlists' step 2b (2026-12-09): no
+// growth: the playlist picker is a kind of LibraryPage's (its row's pick
+// in the byte after newPlaylistAsk_); the hold sheets' split row is the
+// Sheet's byte after up_; the toast's Undo owner a bit of its look byte;
+// the picker's push, due once a sheet's answer is done, the Ui's byte
+// after underOwed_. A byte that isn't accounted for fails here: it goes to
+// the owner with the figure, not into the carve.
 static_assert(sizeof(Ui) == 9640, "ui::Ui is 9,640 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 static_assert(kLibrarySegments == nvslayout::kLibraryViews, "NVS \"ui\"/\"lib_view\" keeps every Library view");
@@ -124,6 +129,7 @@ const char* pageKindName(uint8_t kind) {
     case PageKind::SearchResults: return "SearchResults";
     case PageKind::Eq: return "Eq";
     case PageKind::Playlist: return "Playlist";
+    case PageKind::PlaylistPick: return "PlaylistPick";
     default: return "-";
   }
 }
@@ -386,9 +392,11 @@ Page* Ui::pageFor(uint8_t kind) {
     // (The search's results too: Library rows, the status band as on any
     // list; its keys are a page of their own, no list, no band. And a
     // playlist's page: its tracks, a Library list with no status band:
-    // statusLineFor().)
+    // statusLineFor(); and the playlist picker, on any tab: no status band
+    // either.)
     case PageKind::SearchResults:
-    case PageKind::Playlist: return &libraryPage_;
+    case PageKind::Playlist:
+    case PageKind::PlaylistPick: return &libraryPage_;
     case PageKind::Search: return &searchPage_;
     // (The stats pages are lists of the Library tab, an object of their
     // own: the status band as on any of its lists, 7.1; Week drawn through
@@ -410,7 +418,9 @@ Page* Ui::pageFor(uint8_t kind) {
   }
 }
 
-uint16_t Ui::accent() const { return accent::of(nav_.tab()); }
+// The tab's; the picker's violet on any tab (its ✕ and rule, a toast over
+// it, the name pad from it; the tab bar keeps its own).
+uint16_t Ui::accent() const { return playlistPickShown() ? accent::Library : accent::of(nav_.tab()); }
 
 // ---- pages ----
 
@@ -646,20 +656,21 @@ void Ui::autoDjToast(const char* text, bool switchedOn) {
 autodjview::NewsWait::Up Ui::djUp() const {
   autodjview::NewsWait::Up up;
   up.editor = filters_.up();
-  up.undo = toast_.up() && toast_.undo();
+  up.undo = toast_.up() && toast_.offersUndo();  // (a playlist add's Undo too)
   up.toast = toast_.up();
   return up;
 }
 
 void Ui::autoDjNews(uint8_t news, uint32_t few) {
-  // An Undo toast up (a Play's, the button's, "Auto DJ from here"'s): what
-  // Auto DJ says waits until it goes, so its Undo stays offered for its 4
-  // s (a pick lands half a second after a one-track Play starts). The
-  // failure pause, a note, at once. The mood filters' editor up: all of
-  // it waits, the failure pause too (MOOD-FILTERS.md 4.5): a toast would
-  // cover its title row, and the count it shows says the rest. What
-  // waited and this take make one toast; a Few or a Jump it outranks
-  // waits for it to go (autodjview::NewsWait), not lost.
+  // An Undo toast up (a Play's, the button's, "Auto DJ from here"'s, a
+  // playlist add's): what Auto DJ says waits until it goes, so its Undo
+  // stays offered for its 4 s (a pick lands half a second after a
+  // one-track Play starts). The failure pause, a note, at once. The mood
+  // filters' editor up: all of it waits, the failure pause too
+  // (MOOD-FILTERS.md 4.5): a toast would cover its title row, and the
+  // count it shows says the rest. What waited and this take make one
+  // toast; a Few or a Jump it outranks waits for it to go
+  // (autodjview::NewsWait), not lost.
   autodjview::Toast t;
   if (!djNews_.take(news, djUp(), few, &t)) return;
   // A count (Toast::count): its text says it, "Only 37 tracks fit: they
@@ -703,6 +714,8 @@ void Ui::showTop() {
   statsEdge(nav_.tab() == NavModel::Tab::Library ? "leaving the stats pages" : "another tab");
   // No Search page left in the Library tab's stack: its block goes back.
   searchEdge();
+  // No tab keeps the playlist picker (its stash goes with it).
+  playlistPickEdge();
   // A page that shortened the list band (the Queue's selection mode) has
   // let it go in leave(); be sure. The Library's status line (updateStatus())
   // gets its shorter band here, before the page's first frame: it used to
@@ -739,6 +752,7 @@ void Ui::push(const NavModel::PageRef& p) {
   closeModal(true);
   if (page_) page_->leave();  // saves its place into its entry before the push
   page_ = nullptr;
+  if (playlistPickShown()) nav_.back();  // (a push over the picker replaces it: a picker is only ever a tab's top)
   nav_.push(p);
   showTop();
 }
@@ -852,13 +866,18 @@ void Ui::resetLibraryTab() {
   const bool shown = started_ && !suspended_;
   if (shown) closeModal(true);
   const bool onLibrary = shown && nav_.tab() == NavModel::Tab::Library;
-  if (onLibrary && page_) {
+  // A picker over Now Playing or the Queue: its item is ids of the index
+  // that went (the fence, a rebuild, uil): it goes too (the edge drops its
+  // stash).
+  const bool picked = shown && !onLibrary && playlistPickShown();
+  if ((onLibrary || picked) && page_) {
     page_->leave();  // before its entries are replaced
     page_ = nullptr;
   }
+  if (picked) nav_.back();
   setLibraryRoot();
   if (!shown) return;
-  if (onLibrary) {
+  if (onLibrary || picked) {
     showTop();
   } else if (page_) {
     page_->repaint();  // names may have changed under the same ids
@@ -1018,13 +1037,14 @@ size_t Ui::giveSearchBack() {
 
 void Ui::dropSearchPages() {
   // (The same pass's hooks for the playlists: the memory check gave their
-  // blocks back. The shown Playlists view or playlist's page reads anew
-  // now, so the next pass's input, routed before Ui::loop()'s news pass,
-  // meets no layout of a block that went (a row's press drawn blank, its
-  // tap dropped by the late re-attach); then a FromQueue pad whose tracks
-  // it took closes, the page under it drawn from the new layout.)
+  // blocks back. First a picker whose item it took goes (a pad over it
+  // closed), the page under it entered anew; then the shown Playlists
+  // view, playlist's page or picker reads anew now, so the next pass's
+  // input, routed before Ui::loop()'s news pass, meets no layout of a
+  // block that went (a row's press drawn blank, its tap dropped by the late
+  // re-attach).)
+  dropPlaylistPick("the library update's memory check took its item back");
   playlistsNewsPass("the memory check's give-back");
-  dropNamePadStash();
   if (searchPage_.engine().isOpen()) return;
   const int depth = nav_.depth(NavModel::Tab::Library);
   for (int l = 0; l < depth; ++l) {
@@ -1154,7 +1174,7 @@ bool Ui::closeModal(bool notify) {
     if (notify && owner) owner->onFiltersClosed(changed);
   }
   if (names_) {
-    // (Cancelled: its text goes; a FromQueue pad's stash with it.)
+    // (Cancelled: its text goes; over the picker, the picker keeps its item.)
     closeNamePad(notify ? "cancelled: a tab, a push, another overlay or the fence" : "another screen took the display");
     closed = true;
   }
@@ -1213,7 +1233,7 @@ void Ui::uncover(int oldBottom) {
   if (dialog_.up()) dialog_.draw();
 }
 
-void Ui::toast(const char* text, bool undo, uint32_t viewKey) {
+void Ui::toast(const char* text, bool undo, uint32_t viewKey, uint32_t atMs) {
   viewKey_ = viewKey;
   undoSwitchesDjOff_ = false;  // (autoDjToast() sets it after)
   // An add: the next visit to the Queue shows it (the review's graft).
@@ -1225,7 +1245,7 @@ void Ui::toast(const char* text, bool undo, uint32_t viewKey) {
     return;
   }
   const int was = toast_.bottom();
-  toast_.show(text, undo, viewKey != QueueModel::kNone, accent(), nowMs_);
+  toast_.show(text, undo, viewKey != QueueModel::kNone, accent(), atMs ? atMs : nowMs_);
   uncover(was);
   Serial.printf("[ui] toast: %s%s%s\n", text, undo ? " (Undo)" : "",
                 viewKey != QueueModel::kNone ? " (View)" : "");
@@ -1233,7 +1253,8 @@ void Ui::toast(const char* text, bool undo, uint32_t viewKey) {
 
 void Ui::refuse(const char* text) {
   // (A playlist's View isn't kept: it would take the note's View to the
-  // Queue with a playlist's id.)
+  // Queue with a playlist's id; nor its Undo: the toast's undo() is the
+  // queue's alone.)
   const bool playlistView = toast_.up() && toast_.viewsPlaylist();
   const queueview::ToastButtons keep = queueview::keptByRefusal(toast_.up(), toast_.undo(),
                                                                 toast_.view() && !playlistView, viewKey_,
@@ -1251,7 +1272,7 @@ void Ui::refuse(const char* text) {
                 keep.viewKey != QueueModel::kNone ? " (View)" : "");
 }
 
-void Ui::warn(const char* text) {
+void Ui::warn(const char* text, uint32_t atMs) {
   // (As toast(): the pocket guard's note for a B click while the
   // calibration is up drew over it.)
   if (!started_ || suspended_) {
@@ -1260,7 +1281,7 @@ void Ui::warn(const char* text) {
   }
   viewKey_ = QueueModel::kNone;
   const int was = toast_.bottom();
-  toast_.show(text, false, false, col::AMBER, nowMs_);
+  toast_.show(text, false, false, col::AMBER, atMs ? atMs : nowMs_);
   uncover(was);
   Serial.printf("[ui] note: %s\n", text);
 }
@@ -1280,7 +1301,13 @@ void Ui::viewInQueue(uint32_t key) {
   if (pos == QueueModel::kNone) return;  // undone, or removed since
   queuePage_.showOnEnter(pos);
   if (nav_.tab() == NavModel::Tab::Queue) {
-    // (Toasts with View come from the Library, but be safe.)
+    // (Toasts with View come from the Library, but be safe.) The picker
+    // over the Queue: it goes, the Queue shows at the entry (re-entering
+    // the top would enter the picker again).
+    if (playlistPickShown()) {
+      back();
+      return;
+    }
     if (page_) {
       page_->leave();
       page_->enter(nav_.top());
@@ -1302,7 +1329,7 @@ void Ui::endPageTouch() {
 }
 
 void Ui::openSheet(OverlayOwner* owner, const char* title, const char* const* rows, int n,
-                   const char* const* details, int primary, int danger, const uint16_t* inks) {
+                   const char* const* details, int primary, int danger, const uint16_t* inks, bool split) {
   endPageTouch();
   closeModal(true);
   sheetOwner_ = owner;
@@ -1310,7 +1337,7 @@ void Ui::openSheet(OverlayOwner* owner, const char* title, const char* const* ro
   sheetStays_ = 0;
   sheetLeaves_ = 0;
   sheetOpenedMs_ = millis();
-  sheet_.open(title, rows, n, accent(), details, primary, danger, inks);
+  sheet_.open(title, rows, n, accent(), details, primary, danger, inks, split);
   applyCover();
   // A 4-row sheet would reach the header row: a toast up stays on top.
   if (toast_.up() && sheet_.top() < toast_.bottom()) toast_.draw();
@@ -1320,12 +1347,14 @@ void Ui::sheetFollows(int row, SheetFollow what) {
   if (sheet_.up() && row >= 0 && row < Sheet::kMaxRows) sheetFollow_[row] = what;
 }
 
+// (An answer each: a row, or a split row's right half. A half never
+// follows: sheetFollows() keeps kMaxRows.)
 void Ui::sheetStays(int row) {
-  if (sheet_.up() && row >= 0 && row < Sheet::kMaxRows) sheetStays_ |= static_cast<uint8_t>(1u << row);
+  if (sheet_.up() && row >= 0 && row < Sheet::kAnswers) sheetStays_ |= static_cast<uint8_t>(1u << row);
 }
 
 void Ui::sheetLeaves(int row) {
-  if (sheet_.up() && row >= 0 && row < Sheet::kMaxRows) sheetLeaves_ |= static_cast<uint8_t>(1u << row);
+  if (sheet_.up() && row >= 0 && row < Sheet::kAnswers) sheetLeaves_ |= static_cast<uint8_t>(1u << row);
 }
 
 uint16_t Ui::autoDjDetail(char* buf, size_t size) const {
@@ -2008,13 +2037,16 @@ void Ui::loop(uint32_t nowMs) {
   const bool clockSet = statsHeld_ && statsUndated();
   if (host_.statsNews()) statsNewsPass(clockSet ? "the clock set since its ask" : "the stats' news");
   // The playlists' news, the same way: the folder changed under a block
-  // the Playlists view or a playlist's page showed (a create, the
-  // console's Yn and Ye too; a listing that promoted a cut Save's tmp): the
-  // page shown reads anew now, dark or under a modal too, before any draw
-  // from its old layout (a glance's wake, a sheet's row that opens a
-  // modal). The memory check's give-back (and the console's Yg) is read in
-  // its own pass, by dropSearchPages() after the card tasks', so the next
-  // pass's input, routed before this, meets the new layout too.
+  // the Playlists view, a playlist's page or the picker showed (a create,
+  // an add, its Undo, the console's Yn, Ye, Ya and Yu too; a listing that
+  // promoted a cut write's tmp): the page shown reads anew now, dark or
+  // under a modal too, before any draw from its old layout (a glance's
+  // wake, a sheet's row that opens a modal). An add's Undo reads its own
+  // at once (undoPlaylistAdd()), a pick and the pad's Save theirs before
+  // the page under enters. The memory check's give-back (and the console's
+  // Yg) is read in its own pass, by dropSearchPages() after the card
+  // tasks', so the next pass's input, routed before this, meets the new
+  // layout too.
   playlistsNewsPass("the playlists' news");
   snapshotUs = micros() - passT0;
   // The first boot, its language picked (or its picker left), and the
@@ -2511,7 +2543,8 @@ void Ui::route(const InputEvent& e) {
       Serial.println("[ui] format: a touch right after the second question opened, ignored");
     } else if (dialog_.up()) {
       touch_ = TouchOn::Dialog;
-    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up() || names_) &&
+    } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up() || names_ ||
+                playlistPickShown()) &&
                static_cast<int32_t>(e.ms - sheetOpenedMs_) < static_cast<int32_t>(Sheet::kSettleMs)) {
       // The settle: a touch that starts this soon after a sheet opened is
       // the finger that opened it coming back (a double tap on "..." or on
@@ -2519,12 +2552,15 @@ void Ui::route(const InputEvent& e) {
       // cells are under it): the whole touch goes nowhere, no tick. The
       // jump grid's too, at each of its levels (a double tap on the rail's
       // letters' button: M or T; on a big letter: its second level; on
-      // '<': the search's key).
+      // '<': the search's key). And the playlist picker's (a double tap on
+      // "+ Playlist…", "Add to playlist…" or Save as a playlist… would land
+      // on a playlist row: a pick writes the card).
       touch_ = TouchOn::None;
-      Serial.println(jumpGrid_.up() ? "[ui] jump grid: a touch right after it opened, ignored"
-                     : tiles_.up()  ? "[ui] view tiles: a touch right after they opened, ignored"
-                     : names_       ? "[ui] name pad: a touch right after it opened, ignored"
-                                    : "[ui] sheet: a touch right after it opened, ignored");
+      Serial.println(jumpGrid_.up()        ? "[ui] jump grid: a touch right after it opened, ignored"
+                     : tiles_.up()         ? "[ui] view tiles: a touch right after they opened, ignored"
+                     : names_              ? "[ui] name pad: a touch right after it opened, ignored"
+                     : playlistPickShown() ? "[ui] playlist picker: a touch right after it opened, ignored"
+                                           : "[ui] sheet: a touch right after it opened, ignored");
     } else if (sheet_.up()) {
       touch_ = TouchOn::Sheet;
     } else if (sleepSheet_.up()) {
@@ -2604,8 +2640,8 @@ void Ui::route(const InputEvent& e) {
       break;
     }
     case TouchOn::Sheet: {
-      const int r = sheet_.onEvent(e);
-      if (r >= 0 && r < Sheet::kMaxRows && (sheetStays_ >> r) & 1u) {
+      const int r = sheet_.onEvent(e, !input_.calibrated());
+      if (r >= 0 && r < Sheet::kAnswers && (sheetStays_ >> r) & 1u) {
         // A staying row: its owner acts, the sheet stays up, the row shows
         // the new state (the snapshot now, as retryCard() takes it).
         tick();
@@ -2617,7 +2653,7 @@ void Ui::route(const InputEvent& e) {
         OverlayOwner* owner = sheetOwner_;
         // A leaving row (sheetLeaves()): the page under isn't drawn again,
         // its owner's next page is, over the sheet's pixels.
-        underOwed_ = r >= 0 && r < Sheet::kMaxRows && (sheetLeaves_ >> r) & 1u;
+        underOwed_ = r >= 0 && r < Sheet::kAnswers && (sheetLeaves_ >> r) & 1u;
         sheet_.close();
         if (underOwed_) {
           applyCover();
@@ -2625,6 +2661,12 @@ void Ui::route(const InputEvent& e) {
           repaintUnder();
         }
         if (owner) owner->onSheet(r >= 0 ? r : -1);
+        // "+ Playlist…", "Add to playlist…", Save as a playlist…: the item
+        // stashed in the answer (pickPlaylist(), pickStashed()); the picker
+        // pushed now, the answer's frames gone (act()'s 704 B among them),
+        // before the "stayed after all" draw below (showTop() clears
+        // underOwed_).
+        if (pickDue_) openPlaylistPick();
         // It stayed after all (no showTop() since): the page under now,
         // under what its owner said instead (a refusal's toast). Under a
         // modal it opened instead, everything as on a wake, a list's band
@@ -2751,13 +2793,16 @@ void Ui::route(const InputEvent& e) {
         const bool sleepButton = hit == Toast::kHitExtend || hit == Toast::kHitTurnOff;
         const bool refused = sleepButton && SleepTimer::toastTap(e.x, e.atRightEdge(), host_.touchLandedUnattended()) ==
                                                 SleepTimer::ToastButton::None;
-        if (!refused) tick();
+        // (A playlist add's Undo ticks where it acts: refused, its miss buzz alone.)
+        if (!refused && !(hit == 2 && toast_.undoesPlaylist())) tick();
         if (refused) {
           toast_.draw(0);
         } else if (sleepButton) {
           toast_.hide();
           uncover(was);
           host_.sleepChoose(hit == Toast::kHitExtend ? SleepSheet::kExtend : SleepSheet::kTurnOff);
+        } else if (hit == 2 && toast_.undoesPlaylist()) {
+          undoPlaylistAdd(was);  // a playlist add's: the store's, not the queue's
         } else if (hit == 2) {
           const bool shuffled = player_.shuffle();
           // (An add that pushed out what played: those come back where they were.)
@@ -2821,13 +2866,20 @@ void Ui::route(const InputEvent& e) {
     }
     case TouchOn::Page:
       if (page_) page_->onEvent(e);
-      // The New playlist row (the Playlists view's top bar as a row) asks
-      // for the name pad: opened now that the page's event is done.
-      if (page_ == &libraryPage_ && libraryPage_.takeNewPlaylistAsk()) openNamePad(NamePad::For::New);
+      // The New playlist row (the Playlists view's, the picker's) asks for
+      // the name pad; a picker's row for the add: done now that the page's
+      // event is.
+      if (page_ == &libraryPage_ && libraryPage_.takeNewPlaylistAsk()) {
+        openNamePad(playlistPickShown() ? NamePad::For::FromPicker : NamePad::For::New);
+      } else if (page_ == &libraryPage_ && playlistPickShown()) {
+        if (const uint32_t id = libraryPage_.takePick()) playlistPicked(id);
+      }
       break;
     default:
       break;
   }
+  // (A stash made outside a sheet's answer: pushed all the same.)
+  if (pickDue_) openPlaylistPick();
   if (ends) touch_ = TouchOn::None;
 }
 
@@ -2852,6 +2904,12 @@ void Ui::suspend() {
   toast_.hide();
   hud_.hide();
   if (page_) page_->leave();
+  // The picker never outlives what took the display: popped, its stash
+  // dropped; resume()'s showTop() shows the page under it.
+  if (playlistPickShown()) {
+    nav_.back();
+    host_.playlistStashDrop("another screen took the display");
+  }
   // The stats pages left with the UI (D2: the held condition needs it up),
   // their place saved by leave(): the snapshot released. resume() comes
   // back through showTop(), whose edge asks again.

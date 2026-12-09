@@ -7,6 +7,7 @@
 #include "FormatAsk.h"
 #include "FrameClock.h"
 #include "HostStatus.h"
+#include "IdView.h"
 #include "InputEvent.h"
 #include "NavModel.h"
 #include "PlaylistText.h"
@@ -333,7 +334,7 @@ public:
   // drawn if it shows. Nothing left (the fence's own reset), or the engine
   // open: nothing. main.cpp asks each pass, after the card tasks' (and the
   // console's Yg after its give-back). First the playlists' hooks of the
-  // same pass: playlistsNewsPass(), then dropNamePadStash().
+  // same pass: dropPlaylistPick(), then playlistsNewsPass().
   void dropSearchPages();
   // The keys the search types with (Output > Search keys: searchboards'
   // number, 0 Letters until main.cpp's boot read sets the saved one).
@@ -352,24 +353,29 @@ public:
   // `viewKey`: the queue entry (its key) of the first track an add put in
   // the queue: the toast also offers "View" (the Queue, scrolled to it),
   // and the next visit to the Queue shows and highlights what was added.
-  void toast(const char* text, bool undo, uint32_t viewKey = QueueModel::kNone);
+  // `atMs`: the clock its time counts from (0: the pass's, nowMs_; millis()
+  // for one shown after card work in the same pass).
+  void toast(const char* text, bool undo, uint32_t viewKey = QueueModel::kNone, uint32_t atMs = 0);
   // An add the full queue refused (no played track in it to push out:
-  // docs/QUEUE-MODES.md 15.8): its note, keeping the Undo and View of the
-  // toast it covers (nothing changed: the last edit's undo stays, and its
-  // button with it: queueview::keptByRefusal()).
+  // docs/QUEUE-MODES.md 15.8): its note, keeping the queue's Undo and View
+  // of the toast it covers (nothing changed: the queue's last edit's undo
+  // stays, and its button with it: queueview::keptByRefusal()); over a
+  // playlist's toast it keeps neither (its View would open the Queue with a
+  // playlist's id; its Undo isn't the queue's).
   void refuse(const char* text);
-  // A note in amber (a track skipped, no card yet).
-  void warn(const char* text);
+  // A note in amber (a track skipped, no card yet). `atMs`: as toast()'s.
+  void warn(const char* text, uint32_t atMs = 0);
   // A plain toast that stays `ms` (the next boot's "Turned off after 20
   // minutes idle").
   void note(const char* text, uint32_t ms);
   // `primary`: the row that is the main choice (-1 none); `danger`: the
-  // row in red (-1 none); `inks`: each detail's colour (nullptr: all dim).
-  // A touch that starts within Sheet::kSettleMs of its opening goes
-  // nowhere.
+  // row in red (-1 none); `inks`: each detail's colour (nullptr: all dim);
+  // `split`: the last row is two halves, its label and `details[n - 1]`
+  // (Sheet::open()); its right half answers n. A touch that starts within
+  // Sheet::kSettleMs of its opening goes nowhere.
   void openSheet(OverlayOwner* owner, const char* title, const char* const* rows, int n,
                  const char* const* details = nullptr, int primary = -1, int danger = -1,
-                 const uint16_t* inks = nullptr);
+                 const uint16_t* inks = nullptr, bool split = false);
   // What a row of the sheet just opened shows as its detail, and follows
   // while it is up: the sleep timer's state ("23 min", "Fading", "Off"),
   // shuffle ("On", "Off"), repeat ("Off", "All", "One") or Auto DJ ("On",
@@ -385,11 +391,14 @@ public:
   void sheetFollows(int row, SheetFollow what);
   // A tap on row `row` of the sheet just opened doesn't close it: the
   // owner's onSheet(row) acts, the row's highlight goes and its followed
-  // detail shows the new state (Now Playing's Shuffle and Repeat).
+  // detail shows the new state (Now Playing's Shuffle and Repeat). `row`
+  // is an answer: a row, or a split row's right half (n).
   void sheetStays(int row);
-  // A tap on row `row` of the sheet just opened leaves the page: its
-  // owner's onSheet(row) shows another (push(), showLibrary()), whose first
-  // frame covers the sheet, so the page under isn't drawn again first.
+  // A tap on answer `row` (a row, or a split row's right half: n) of the
+  // sheet just opened leaves the page: its owner's onSheet(row) shows
+  // another (push(), showLibrary(), the playlist picker pushed once the
+  // answer is done), whose first frame covers the sheet, so the page under
+  // isn't drawn again first.
   // Drawn whole and covered at once, it flashed between the sheet and the
   // next page (Now Playing's "..." > Auto DJ: the tap's event 90 ms with
   // that draw, 47 without; its Go to rows 92 and 49, MEASURED). An owner
@@ -415,15 +424,34 @@ public:
   bool tilesUp() const { return tiles_.up(); }
   // The name pad (ui/NamePad; the playlists design's Name frame): over any
   // tab, the tab bar live. New: the Playlists view's New playlist row (and
-  // uiYn): Save makes an empty playlist and shows its page. FromQueue: the
-  // Queue's More… > Save as a playlist…, its tracks stashed first
-  // (UiHost::playlistStash()): Save makes the playlist of them, "Added N
-  // tracks to" over its name, View. The default name's number from the
-  // store's list, held for the pad's life (made now when none is held: its
-  // close gives it back). Refused (a toast; a FromQueue stash dropped): the
-  // fence, no store, no memory for it. A touch within Sheet::kSettleMs goes
-  // nowhere. True: up.
+  // uiYn): Save makes an empty playlist and shows its page. FromPicker: the
+  // playlist picker's New playlist row: Save makes the playlist of the
+  // picker's item (its stash: UiHost::playlistStash(), the picker's, never
+  // dropped by the pad), the picker goes, "Added N tracks to" over its
+  // name, View; ‹ goes back to the picker. The default name's number from
+  // the store's list, held for the pad's life (made now when none is held:
+  // its close gives it back). Refused (a toast): the fence, no store, no
+  // memory for it. A touch within Sheet::kSettleMs goes nowhere. True: up.
   bool openNamePad(NamePad::For what);
+  // ---- the playlist picker (PageKind::PlaylistPick; ui/UiPlaylistPick.cpp) ----
+  // "+ Playlist…" (a hold sheet's right half: LibraryTabPage::act()) and
+  // Now Playing's "Add to playlist…": `ids` (their first 5,000) stashed for
+  // the picker with their whole count and the picker's line under its
+  // title, "label, N tracks" made for its room (`label`: a container's
+  // name, or one track's title: "…, 1 track"), then the picker pushed on
+  // the current tab. Its callers: a sheet's answer under route() (pushed
+  // once that answer is done: its frames gone first), or a console form
+  // that calls openPlaylistPick() itself once it returns (uiYt): outside
+  // route(), nothing else takes pickDue_ until the next touch. Refused:
+  // the fence or no store, a toast and nothing stashed; no memory, a toast,
+  // the stash held before given back by the store and a picker shown
+  // closed (dropPlaylistPick()); the UI not up or no ids, false and no
+  // toast.
+  bool pickPlaylist(const IdView& ids, const char* label);
+  // The same for an item the caller stashed itself (the Queue's ticked
+  // rows: UiHost::playlistStash(), filled): the picker pushed once the
+  // sheet's answer is done.
+  void pickStashed() { pickDue_ = true; }
   // A stats page comes up (StatsPage::enter()): what every page of the Library
   // tab does on its way in, the albums' filter on a card it can't filter
   // goes (docs/MOOD-FILTERS.md 4.2).
@@ -457,20 +485,23 @@ public:
   // What Auto DJ's loop step had to say (autodjview::News bits, main.cpp
   // after its step): one toast (autodjview::newsToast(): a note for the
   // failure pause and for few tracks fitting its mood filter, `few` of
-  // them now: autodjview::fewCount()). While a toast with Undo is up, it
-  // waits until that goes (the failure pause doesn't), and an Undo tapped
-  // drops it (but Few). While the mood filters' editor is up, all of it
-  // waits until the editor goes, the failure pause too (MOOD-FILTERS.md
-  // 4.5); Auto DJ's editor closed on a change drops the filter's own news
-  // that waited (the change says its own, from its count). A Few or Jump
-  // that the toast made of what waited outranks shows once it goes
-  // (autodjview::NewsWait).
+  // them now: autodjview::fewCount()). While a toast with Undo is up (the
+  // queue's or a playlist add's), it waits until that goes (the failure
+  // pause doesn't); the queue's Undo tapped drops it (but Few:
+  // NewsWait::undone()), a playlist add's Undo keeps it all, shown once its
+  // answer goes (NewsWait::afterToast()). While the mood filters' editor
+  // is up, all of it waits until the editor goes, the failure pause too
+  // (MOOD-FILTERS.md 4.5); Auto DJ's editor closed on a change drops the
+  // filter's own news that waited (the change says its own, from its
+  // count). A Few or Jump that the toast made of what waited outranks
+  // shows once it goes (autodjview::NewsWait).
   void autoDjNews(uint8_t news, uint32_t few);
   // The Queue's entries that are Auto DJ's (its DJ marks): never marked as
   // a Library add, nor scrolled to (queueview::AddedMark).
   queueview::QuietKeys djKeys() const;
-  // The console's qu undid the queue's last edit: an Undo toast still up
-  // goes at the next pass, and its line says so (UndoWatch).
+  // The console's qu undid the queue's last edit: the queue's Undo toast
+  // still up goes at the next pass (a playlist add's stays), and its line
+  // says so (UndoWatch).
   void queueUndone() { undoWatch_.undone(); }
   // Auto DJ's pick dropped the queue's undo (QueueModel::appendQuiet()):
   // the same, its line saying so.
@@ -616,15 +647,21 @@ private:
   // staying row just tapped, drawn again if its detail didn't change).
   void followSheet(int pressed = -1);
   SheetFollow sheetFollow_[Sheet::kMaxRows] = {};
-  uint8_t sheetStays_ = 0;      // a bit per row
-  uint8_t sheetLeaves_ = 0;     // a bit per row (sheetLeaves())
+  uint8_t sheetStays_ = 0;      // a bit per answer (a row, or a split row's right half)
+  uint8_t sheetLeaves_ = 0;     // a bit per answer (a row, or a split row's right half: sheetLeaves())
   // A leaving row tapped, its owner answering: the page under the sheet
   // isn't drawn again yet. showTop() draws the next page instead; a page
   // that stayed is drawn once its owner has answered (route()).
   bool underOwed_ = false;
-  uint32_t sheetOpenedMs_ = 0;  // (the settle: Sheet::kSettleMs; the sleep sheet's, the editor's, the jump grid's)
+  // A picker push due once the sheet's answer is done (pickPlaylist(),
+  // pickStashed(): route()), in the byte before sheetOpenedMs_ (no growth).
+  bool pickDue_ = false;
+  // (The settle: Sheet::kSettleMs; the sleep sheet's, the editor's, the
+  // jump grid's, the name pad's, the playlist picker's.)
+  uint32_t sheetOpenedMs_ = 0;
   // The shuffle mode the last pass saw, and a qu since: when the queue's
-  // undo goes (a toggle drops it, qu uses it), an Undo toast up goes too.
+  // undo goes (a toggle drops it, qu uses it), the queue's Undo toast up
+  // goes too.
   queueview::UndoWatch undoWatch_;
   void sleepTitle(char* buf, size_t size) const;
   // The Library's status line: the band shortened under it while it shows.
@@ -636,10 +673,12 @@ private:
   // rule for showTop(), updateStatus() and redrawAll(), so the band is
   // never shortened by one and given back by another (no flash on a push
   // or a Back between Week and the hub). Never on a playlist's page either
-  // (2c's edit band is its own there); the Playlists root keeps it.
+  // (2c's edit band is its own there), nor on the picker; the Playlists
+  // root keeps it.
   bool statusLineFor(const Page* p) const {
     return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind) &&
-           nav_.top().kind != static_cast<uint8_t>(PageKind::Playlist);
+           nav_.top().kind != static_cast<uint8_t>(PageKind::Playlist) &&
+           nav_.top().kind != static_cast<uint8_t>(PageKind::PlaylistPick);
   }
   // The line itself, `text` in it (empty: the line's background alone).
   void drawStatusLine(const char* text);
@@ -754,9 +793,9 @@ private:
   // one ask (D9 as replaced) or the rise's card mark, as a rise would.
   void statsMadeUpCommand(uint8_t n);
   // ---- the playlists (ui/UiPlaylists.cpp; docs/ARCHITECTURE.md "Playlists") ----
-  // The name pad goes (`why`: its [ui] line): a FromQueue pad's stash
-  // dropped, the list given back when its open made it; nothing drawn
-  // under it (the caller does: repaintUnder(), or the next page).
+  // The name pad goes (`why`: its [ui] line): the list given back when its
+  // open made it; nothing drawn under it (the caller does: repaintUnder(),
+  // or the next page).
   void closeNamePad(const char* why);
   // Its Save: the name typed (trimmed) or the default, made now
   // (UiHost::playlistCreate()); the outcome said by playlistSaved(). Only
@@ -765,35 +804,85 @@ private:
   void savePlaylistName();
   // The Save's answer: Taken, the amber "Name in use" (the pad stays, its
   // text kept); Ok, the pad closed and, for New, the playlist's page with
-  // "Made" over its name, for FromQueue, the Queue as it was (its selection
-  // mode ended) with "Added N tracks to" over the name and View; Full, the
-  // fence's refusals, no memory and the rest, the pad closed and its toast.
-  // A frame of its own (its text buffer never under the create).
-  __attribute__((noinline)) void playlistSaved(const playlist::Made& m, const char* name, bool fromQueue);
+  // "Made" over its name, for FromPicker, the picker gone (the page under
+  // it entered anew) with "Added N tracks to" (or "Added n of m to", of
+  // `offered`: the stash's whole count, read before the create) over the
+  // name and View; Full, the fence's refusals, no memory and the rest, the
+  // pad closed and its toast. A frame of its own (its text buffer never
+  // under the create).
+  __attribute__((noinline)) void playlistSaved(const playlist::Made& m, const char* name, bool fromPicker,
+                                               uint32_t offered);
   // "what: name" on two lines (Toast::kLookTwoLines); `view`: View opens
-  // playlist `id` (its glyph, 4 s). No Undo in 2a, and not an add to the
-  // queue (AddedMark untouched).
-  void playlistToast(const char* text, uint32_t id, bool view);
+  // playlist `id` (its glyph, 4 s). `undo`: its Undo is the add's
+  // (Toast::kLookPlaylistUndo; viewKey_ the playlist), its 4 s from
+  // millis() (the add's card work and the page under's re-entry ran since
+  // nowMs_ was read). `atMs`, without Undo: as toast()'s (the picker's
+  // create, after its back()). Not an add to the queue (AddedMark
+  // untouched).
+  void playlistToast(const char* text, uint32_t id, bool view, bool undo = false, uint32_t atMs = 0);
   // The toast's View (and uiY<8 hex>): playlist `id`'s page over the
   // Playlists root (the view not saved: a jump, as Now Playing's Go to).
   void viewPlaylist(uint32_t id);
-  // A FromQueue pad whose stash the library update's memory check took
-  // (UiHost::playlistStashed() 0): closed, what it covered drawn. In
-  // dropSearchPages() (after the news pass), which main.cpp calls every
-  // pass and the console's Yg after its give-back.
-  void dropNamePadStash();
+  // The picker is the page shown (the current tab's top: no tab keeps one).
+  bool playlistPickShown() const { return nav_.top().kind == static_cast<uint8_t>(PageKind::PlaylistPick); }
+  // The picker pushed for the stash held (pickPlaylist(), pickStashed(),
+  // the console's uiYq and uiYt): refused with no stash (its own refusal
+  // said why), the UI not up or behind the fence (the stash dropped).
+  // Clears pickDue_. True: it shows, sheetOpenedMs_ stamped once its
+  // listing is done (route()'s settle: the finger that opened it, coming
+  // back, never picks).
+  bool openPlaylistPick();
+  // showTop()'s edge (after the navigation): a picker on any tab but the
+  // current one popped there (NavModel::popTopsOf()), and with no picker on
+  // top, the stash dropped (no tab keeps a picker).
+  void playlistPickEdge();
+  // A picker's row (route(), after the page's event; the console's
+  // uiYp<8 hex>): the item added to playlist `id` (UiHost::playlistAdd():
+  // synchronous), the news taken (the page under enters anew), the picker
+  // popped whatever the add said, then playlistAdded(). A frame of its own.
+  __attribute__((noinline)) void playlistPicked(uint32_t id);
+  // An add's toast (its text never under the add's write): "Added N tracks
+  // to" / "Added n of m to" over the name with View and Undo; amber
+  // "Already in: X", "Playlist full: 5000 tracks at most"; the refusals'
+  // and failures' notes.
+  __attribute__((noinline)) void playlistAdded(const playlist::Added& a);
+  // The toast's Undo of a playlist add (route(), its hit 2 with
+  // Toast::undoesPlaylist(); the console's uiYu): UiHost::playlistUndo(the
+  // toast's playlist). Refused before any card call (the fence, the card
+  // held, no memory): the toast stays, its Undo still offered (a miss
+  // buzz). Else the store's news taken now (the shown page reads anew),
+  // then its answer ("Undone", "Nothing to undo", amber "not saved"), timed
+  // from millis() (the card work not counted), and Auto DJ's news that
+  // waited shown after it (NewsWait::afterToast()). Not the queue's: no
+  // player_.undo(), no djNews_.undone(). `was`: the toast's bottom before
+  // (uncover()).
+  __attribute__((noinline)) void undoPlaylistAdd(int was);
+  // The picker's stash gone under it (UiHost::playlistStashed() 0 with a
+  // picker shown: the library update's memory check took it back, or a new
+  // stash failed after the store dropped the old one): the picker popped
+  // (a pad over it closed), the news taken, `why` logged. First in
+  // dropSearchPages(), before the news pass (else it would read the folder
+  // for a picker that goes).
+  void dropPlaylistPick(const char* why);
+  // The console's uiYp, uiYp<8 hex>, uiYpn, uiYx, uiYu, uiYt
+  // (ui/UiPlaylistPick.cpp; Ui::command() asks it before
+  // playlistsCommand()). True: one of them.
+  bool playlistPickCommand(const char* a);
   // The store's news (UiHost::playlistsTakeNews(): a block the UI showed
   // was taken back, or the folder changed under it), once a pass before
   // the dark's return and the modal's check, in the memory check's own
-  // pass (dropSearchPages(): before the next pass's input), and on the
-  // wake: a shown Playlists root or playlist's page left and entered again
+  // pass (dropSearchPages(): before the next pass's input), on the wake,
+  // and at a playlist add's Undo (undoPlaylistAdd()): a shown Playlists
+  // root, playlist's page or picker left and entered again
   // (statsEnter()'s way: nothing drawn under a modal), so it reads anew and
   // its list is laid out afresh (the stats' news pass's answer to a block
   // that goes while its page shows).
   void playlistsNewsPass(const char* why);
-  // uiY: the playlists' state (no wake), uiYv the Playlists view, uiY<8
-  // hex> a playlist's page, uiYn / uiYq the name pad (new / the whole
-  // queue), uiYk<keys> its keys, uiYs its Save, uiYc its ‹.
+  // uiY: the playlists' state (no wake; the picker and the toast's Undo
+  // owner among it), uiYv the Playlists view, uiY<8 hex> a playlist's
+  // page, uiYn the name pad for a new playlist, uiYq the playlist picker
+  // for the whole queue, uiYk<keys> the pad's keys, uiYs its Save, uiYc its
+  // ‹ (the picker's own forms: playlistPickCommand(), asked first).
   void playlistsCommand(const char* a);
 
   UiHost& host_;

@@ -373,7 +373,7 @@ void Hud::draw() {
 // ---- Sheet ----
 
 void Sheet::open(const char* title, const char* const* rows, int n, uint16_t accent, const char* const* details,
-                 int primary, int danger, const uint16_t* inks) {
+                 int primary, int danger, const uint16_t* inks, bool split) {
   copy(title_, sizeof(title_), title);
   primary_ = primary;
   danger_ = danger;
@@ -386,6 +386,7 @@ void Sheet::open(const char* title, const char* const* rows, int n, uint16_t acc
   accent_ = accent;
   pressed_ = -1;
   up_ = true;
+  split_ = split && n_ > 0;
   // Every row 40 px: 3 rows from y 80 (SheetLayout.h).
   y0_ = sheet::top(n_);
   draw();
@@ -395,6 +396,7 @@ bool Sheet::setDetail(int i, const char* text) { return setDetail(i, text, col::
 
 bool Sheet::setDetail(int i, const char* text, uint16_t ink) {
   if (!up_ || i < 0 || i >= n_ || (std::strcmp(details_[i], text ? text : "") == 0 && inks_[i] == ink)) return false;
+  if (split_ && i == n_ - 1) return false;  // (its detail is the right half's label)
   copy(details_[i], sizeof(details_[i]), text);
   inks_[i] = ink;
   if (!panel_) return false;
@@ -410,6 +412,8 @@ void Sheet::drawRow(int i) {
     pushTitle();
     return;
   }
+  // A split row's right half (n_): its press and release are the row's render and push.
+  if (split_ && i == n_) i = n_ - 1;
   if (i < 0 || i >= n_) return;
   renderRow(i);
   pushRow(i);
@@ -441,6 +445,21 @@ void Sheet::renderRow(int i) {
   M5Canvas& s = *panel_;
   Fonts& f = Fonts::instance();
   const int y = kTitleH + i * kRowH;
+  if (split_ && i == n_ - 1) {
+    // "+ Queue | + Playlist…": each half its own press look, the rule between them.
+    const uint16_t left = pressed_ == i ? col::ROW_SEL : col::CARD;
+    const uint16_t right = pressed_ == n_ ? col::ROW_SEL : col::CARD;
+    s.fillRect(0, y, sheet::kSplitX, kRowH, left);
+    s.fillRect(sheet::kSplitX, y, kW - sheet::kSplitX, kRowH, right);
+    s.drawFastHLine(16, y, kW - 32, col::DIV);
+    s.drawFastVLine(sheet::kSplitX, y + sheet::kSplitRuleY, sheet::kSplitRuleH, col::DIV);
+    constexpr int room = sheet::kSplitLabelW;
+    f.draw(s, f.fitting(Font::Body, rows_[i], room), rows_[i], sheet::kSplitX / 2, y + kRowH / 2, room, col::TXT,
+           left, Fonts::Align::Centre);
+    f.draw(s, f.fitting(Font::Body, details_[i], room), details_[i], (sheet::kSplitX + kW) / 2, y + kRowH / 2, room,
+           col::TXT, right, Fonts::Align::Centre);
+    return;
+  }
   const uint16_t bg = i == pressed_ ? col::ROW_SEL : col::CARD;
   s.fillRect(0, y, kW, kRowH, bg);
   s.drawFastHLine(16, y, kW - 32, col::DIV);
@@ -489,12 +508,16 @@ void Sheet::pushTitle() {
   if (panel_) gfx::pushRows(*panel_, 0, y0_, kW, 0, kTitleH, true);
 }
 
-int Sheet::onEvent(const InputEvent& e) {
+int Sheet::onEvent(const InputEvent& e, bool skewed) {
   using T = InputEvent::Type;
   if (!up_) return -1;
   const int row = e.y >= y0_ + kTitleH ? (e.y - y0_ - kTitleH) / kRowH : -1;
   const bool onCross = e.y >= y0_ && e.y < y0_ + kTitleH && e.inRightEdgeZone(kSheetCrossHitX);
-  const int inRow = onCross ? kCross : row >= 0 && row < n_ ? row : -1;
+  // (A split row's right half: n_, sheet::answer(). A Down lights the half that will act; the
+  // Tap answers where it landed.)
+  const int inRow = onCross                ? kCross
+                    : row >= 0 && row < n_ ? sheet::answer(row, n_, split_, e.x, e.atRightEdge(), skewed)
+                                           : -1;
   // Presses draw the row (or the pill) alone: the whole sheet rendered
   // and the row pushed was 39 ms, twice a tap (MEASURED).
   if (e.type == T::Down) {

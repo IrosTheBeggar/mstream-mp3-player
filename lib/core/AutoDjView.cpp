@@ -363,11 +363,16 @@ bool NewsWait::due(const Up& up, bool on) {
 
 void NewsWait::filterChanged() {
   held_ = static_cast<uint8_t>(held_ & ~(kNewsFew | kNewsJump | kNewsOnce));
-  later_ = static_cast<uint8_t>(later_ & ~(kNewsFew | kNewsJump));
+  later_ = static_cast<uint8_t>(later_ & ~(kNewsFew | kNewsJump | kNewsOnce));
 }
 
 void NewsWait::undone() {
   later_ = static_cast<uint8_t>((held_ | later_) & kNewsFew);
+  held_ = 0;
+}
+
+void NewsWait::afterToast() {
+  later_ = static_cast<uint8_t>(later_ | held_);
   held_ = 0;
 }
 

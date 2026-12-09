@@ -103,6 +103,53 @@ void test_nav_back_pops_one_level_and_stops_at_the_root() {
   TEST_ASSERT_EQUAL_UINT8(11, m.top().kind);
 }
 
+// A page no tab but the shown one keeps (the playlist picker): every other
+// tab whose top is of its kind loses it (the page under it its top again,
+// its state as it was), a bit each said; the shown tab keeps its own, a
+// tab with another kind on top keeps it, and no root is ever popped.
+void test_nav_pop_tops_of() {
+  constexpr uint8_t K = 40;
+  NavModel m = rootedModel();
+  m.select(Tab::Library);
+  m.push(page(20, 1));
+  m.top().scrollPx = 210;
+  m.push(page(K));
+  m.select(Tab::Queue);
+  m.push(page(K));
+  m.select(Tab::Dance);
+  m.push(page(21, 2));  // another kind on top
+  m.select(Tab::NowPlaying);
+  m.push(page(K));
+  const uint8_t libraryAndQueue =
+      static_cast<uint8_t>(1u << static_cast<int>(Tab::Library) | 1u << static_cast<int>(Tab::Queue));
+  TEST_ASSERT_EQUAL_UINT8(libraryAndQueue, m.popTopsOf(K));
+  TEST_ASSERT_EQUAL_INT(2, m.depth(Tab::Library));
+  TEST_ASSERT_EQUAL_UINT8(20, m.top(Tab::Library).kind);
+  TEST_ASSERT_EQUAL_INT32(210, m.top(Tab::Library).scrollPx);
+  TEST_ASSERT_EQUAL_INT(1, m.depth(Tab::Queue));
+  TEST_ASSERT_EQUAL_UINT8(12, m.top(Tab::Queue).kind);
+  TEST_ASSERT_EQUAL_INT(2, m.depth(Tab::Dance));
+  TEST_ASSERT_EQUAL_UINT8(21, m.top(Tab::Dance).kind);
+  // The shown tab, its stack untouched.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Tab::NowPlaying), static_cast<int>(m.tab()));
+  TEST_ASSERT_EQUAL_INT(2, m.depth());
+  TEST_ASSERT_EQUAL_UINT8(K, m.top().kind);
+  // Nothing more to pop.
+  TEST_ASSERT_EQUAL_UINT8(0, m.popTopsOf(K));
+  TEST_ASSERT_EQUAL_INT(2, m.depth(Tab::Library));
+  // A root of that kind stays.
+  m.setRoot(Tab::Output, page(K));
+  TEST_ASSERT_EQUAL_UINT8(0, m.popTopsOf(K));
+  TEST_ASSERT_EQUAL_INT(1, m.depth(Tab::Output));
+  TEST_ASSERT_EQUAL_UINT8(K, m.top(Tab::Output).kind);
+  // Kind 0 is no page's: nothing, even over a page left at kind 0.
+  m.select(Tab::Queue);
+  m.push(page(0));
+  m.select(Tab::NowPlaying);
+  TEST_ASSERT_EQUAL_UINT8(0, m.popTopsOf(0));
+  TEST_ASSERT_EQUAL_INT(2, m.depth(Tab::Queue));
+}
+
 void test_nav_deep_pushes_drop_the_oldest_above_the_root() {
   NavModel m = rootedModel();
   m.select(Tab::Library);
@@ -1485,10 +1532,12 @@ void test_progress_id3v2_size() {
 
 // Every sheet row is at least 40 px, the touch minimum, however many rows
 // (a 4th rises into the header row, never onto the tab bar, and keeps 4
-// px off the touch strip: Now Playing's playback menu with Auto DJ, the
-// Library's long-press sheet with "Auto DJ from here", both from y 40); up
-// to 3 stay in the list's band (the navigation menu: 3 rows from y 80). The panel sprite holds the
-// tallest. A row's detail has what its label leaves (Sheet::render()).
+// px off the touch strip: Now Playing's navigation menu with Add to
+// playlist…, its playback menu with Auto DJ, the Library's long-press
+// sheet with "Auto DJ from here", all from y 40); up to 3 stay in the
+// list's band (the Library's long-press sheet: 3 rows from y 80). The
+// panel sprite holds the tallest. A row's detail has what its label
+// leaves (Sheet::render()).
 void test_sheet_rows_are_never_under_40_px() {
   TEST_ASSERT_TRUE(sheet::kRowH >= 40);
   for (int n = 1; n <= sheet::kMaxRows; ++n) {
@@ -1508,11 +1557,39 @@ void test_sheet_rows_are_never_under_40_px() {
   TEST_ASSERT_TRUE(36 + uitext::kToastButtonSlop >= 40);
 }
 
+// The split row (the Library's long-press sheets' last, "+ Queue |
+// + Playlist…"): its halves at x 160, the right one from 166 on a panel
+// with no correction saved (filtergrid::skew(), as the house's other
+// splits), and a clamped right-edge reading on it wherever it says it is;
+// the right half answers n, one past the last row (kAnswers - 1 on a
+// 4-row sheet), the left n - 1 as the whole row did. The other rows, and
+// an unsplit sheet's last, answer their row wherever the touch is. Each
+// half's label 8 px clear of its edges, the rule inside the row.
+void test_sheet_split_row_answers() {
+  TEST_ASSERT_EQUAL_INT(160, sheet::splitAt(false));
+  TEST_ASSERT_EQUAL_INT(166, sheet::splitAt(true));
+  TEST_ASSERT_EQUAL_INT(2, sheet::answer(2, 3, true, 159, false, false));
+  TEST_ASSERT_EQUAL_INT(3, sheet::answer(2, 3, true, 160, false, false));
+  TEST_ASSERT_EQUAL_INT(2, sheet::answer(2, 3, true, 165, false, true));
+  TEST_ASSERT_EQUAL_INT(3, sheet::answer(2, 3, true, 166, false, true));
+  TEST_ASSERT_EQUAL_INT(3, sheet::answer(2, 3, true, 120, true, false));  // a clamped reading
+  TEST_ASSERT_EQUAL_INT(1, sheet::answer(1, 3, true, 300, false, false));
+  TEST_ASSERT_EQUAL_INT(1, sheet::answer(1, 3, true, 300, true, true));
+  TEST_ASSERT_EQUAL_INT(2, sheet::answer(2, 3, false, 300, false, false));
+  TEST_ASSERT_EQUAL_INT(2, sheet::answer(2, 3, false, 300, true, false));
+  TEST_ASSERT_EQUAL_INT(3, sheet::answer(3, 4, true, 100, false, false));
+  TEST_ASSERT_EQUAL_INT(4, sheet::answer(3, 4, true, 200, false, false));
+  TEST_ASSERT_EQUAL_INT(sheet::kAnswers - 1, sheet::answer(3, 4, true, 200, false, false));
+  TEST_ASSERT_TRUE(sheet::kSplitLabelW + 16 <= sheet::kSplitX);
+  TEST_ASSERT_TRUE(sheet::kSplitRuleY > 0 && sheet::kSplitRuleY + sheet::kSplitRuleH < sheet::kRowH);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_nav_tabs_keep_their_stacks);
   RUN_TEST(test_nav_tapping_the_active_tab_pops_to_its_root);
   RUN_TEST(test_nav_back_pops_one_level_and_stops_at_the_root);
+  RUN_TEST(test_nav_pop_tops_of);
   RUN_TEST(test_nav_deep_pushes_drop_the_oldest_above_the_root);
   RUN_TEST(test_nav_replace_above_root);
   RUN_TEST(test_frame_clock_keeps_deadlines);
@@ -1550,5 +1627,6 @@ int main(int, char**) {
   RUN_TEST(test_progress_id3v2_size);
   RUN_TEST(test_progress_flac_streaminfo);
   RUN_TEST(test_sheet_rows_are_never_under_40_px);
+  RUN_TEST(test_sheet_split_row_answers);
   return UNITY_END();
 }

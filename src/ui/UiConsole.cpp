@@ -92,9 +92,9 @@ void Ui::printState() const {
                 volumeSheet_.up() ? (volumeSheetBt_ ? "open (headphones)" : "open (speaker)") : "no",
                 jumpGrid_.up() ? "open" : "no", tiles_.up() ? "open" : "no", dialog_.up() ? "open" : "no",
                 coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no",
-                !names_                                     ? "no"
-                : names_->what() == NamePad::For::FromQueue ? "open (the queue's tracks)"
-                                                            : "open (a new playlist)");
+                !names_                                      ? "no"
+                : names_->what() == NamePad::For::FromPicker ? "open (the picker's item)"
+                                                             : "open (a new playlist)");
   Serial.printf("[ui] bluetooth: link %s (try %u of %u, %s), session%s%s%s, play gate %s (%lu failed); queue marks: "
                 "added since key %ld, %d failed\n",
                 btPhaseName(state_.btLink.phase), (unsigned)state_.btLink.attempt, (unsigned)state_.btLink.attempts,
@@ -483,7 +483,9 @@ void Ui::command(const char* a) {
     searchCommand(a + 1);
     return;
   } else if (a[0] == 'Y') {
-    playlistsCommand(a + 1);
+    // The playlist picker's forms first (uiYp…, uiYx, uiYu, uiYt), then the
+    // rest of the playlists' (and their help).
+    if (!playlistPickCommand(a + 1)) playlistsCommand(a + 1);
     return;
   } else {
     Serial.println("[ui] ui: the navigation state; ui0-ui4 tap a tab (0 Now Playing, 1 Library, 2 Queue, 3 Dance, "
@@ -507,8 +509,11 @@ void Ui::command(const char* a) {
                    "work done at once), uiQr its results, uiQ- the query cleared, uiQb<query> a bench of each "
                    "prefix's work (nothing drawn), uiQm<0-3> the search keys (uiQm: which); uiY the playlists (no "
                    "wake), uiYv the Playlists view (as its tile), uiY<8 hex> a playlist's page, uiYn the name pad for "
-                   "a new playlist, uiYq the name pad for the whole queue (as More... > Save as a playlist...), "
-                   "uiYk<keys> its keys (a-z, _ the space, < delete), uiYs its Save, uiYc its back key");
+                   "a new playlist, uiYq the playlist picker for the whole queue (as More... > Save as a "
+                   "playlist...), uiYt the playing track to a playlist (as Now Playing's Add to playlist...), uiYp "
+                   "the picker's rows, uiYp<8 hex> pick that one, uiYpn its New playlist (the name pad), uiYx its X, "
+                   "uiYu the toast's Undo (a playlist add's), uiYk<keys> the name pad's keys (a-z, _ the space, < "
+                   "delete), uiYs its Save, uiYc its back key");
     return;
   }
   printState();
