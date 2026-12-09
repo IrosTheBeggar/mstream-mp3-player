@@ -351,9 +351,10 @@ mstream-queue 2 <entries> <current> <generation>
   of the lines that survive go into a second `MemorySink` (4 B each),
   then `assign(ids, n, current, /*shuffled*/ true, ranks)`. Dropped
   tracks leave gaps in the ranks, which is fine.
-- **The buffers grow by 11** (`4294967295 `): `LineReader::line_`
-  (QueueText.cpp:97) and `writeEntry()`'s (:26). Otherwise a 256-byte
-  path's line overflows, and its entry is dropped.
+- **The buffers grow by 11** (`4294967295 `): the line buffer
+  `queuetext::read()` gives `textlines::LineReader` (`lineBuf`,
+  QueueText.cpp:184) and `writeEntry()`'s `line` (:167). Otherwise a
+  256-byte path's line overflows, and its entry is dropped.
 - **The writer** picks the version from `q.shuffled()` at the header. A
   toggle between `begin()` and the header bumps `contentVersion()`, so
   the step returns Changed and the write starts again, as for any edit.
@@ -1665,6 +1666,16 @@ add's order; refused only when none fit.**
   container's + Queue a few tracks after a Play all), and refused only
   when no played track can go (right after the Play, its first track
   playing; or once every played one has gone: 15.8).
+- *Since 2026-12-08* (the playlists' step 2a, ARCHITECTURE.md
+  "Playlists"): a playlist on the player is one more container, the same
+  rule. Its page's Play, Shuffle and + Queue and its row's sheet (Play,
+  Play next, + Queue) take as many as fit, as an album's do, with the
+  same toasts; a playlist holds at most 5,000 tracks (this cap), so its
+  Play or Shuffle always fits. The other way, the Queue's selection mode
+  has **More…** in place of Clear…: its sheet's **Save as a playlist…**
+  writes the ticked entries in queue order, or the whole queue with none
+  ticked, as a new playlist (its tracks as they are: duplicates kept,
+  test tones left out), then "Clear up next" and "Clear queue".
 
 ### 15.4 Persistence (`queue.txt`)
 
@@ -1835,8 +1846,8 @@ refusing.**
 
 **The rule** (`QueueModel::insertAt()`, so every way an add comes in:
 the Library's Play next and + Queue on a track, an album, an artist, a
-folder or the Folders root; the console's `qn<n>` and `q+<n>`; PowerLab's
-`Pz`):
+folder or the Folders root, and since 2026-12-08 a playlist (15.3); the
+console's `qn<n>` and `q+<n>`; PowerLab's `Pz`):
 
 - **What played** (`played()`) is the entries before the current one
   that were **heard**: each entry is marked once it has been the current

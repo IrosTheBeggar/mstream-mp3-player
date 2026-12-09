@@ -235,7 +235,7 @@ change, and part 7 lists the questions):
   +--------------------------- the SD card (FAT32, MBR) ---------------------------+
   |  /music/...    audio and images: the software's files and the listener's own   |
   |  /.mstream/    manifest.bin -> tags-<gen>.bin, autodj-<gen>.bin, thumbs/        |
-  |  /.player/     device.txt, tags.bin, library.idx, queue.txt, thumbs/, ...      |
+  |  /.player/     device.txt, tags.bin, library.idx, queue.txt, playlists/, ...   |
   +--------------------------------------------------------------------------------+
       ^  the listener's PC: copies files under /music by hand
       |
@@ -339,6 +339,7 @@ built without exFAT and without GPT (`lib/core/CardFormat`). The tree:
     ├─ device.txt               what this firmware reads (the software reads it)
     ├─ tags.bin                 MPTG, source 1: the device's records
     ├─ plays.jnl, plays.1.jnl   MPPL: the play log (2.20; the software reads it)
+    ├─ playlists/<8 hex>.txt    this player's playlists, a file each (device-owned: 2.12.6)
     └─ tags.jnl, walk.jnl, library.idx, queue.txt, opus.idx, thumbs/ ...
                                 device-internal; may change in any firmware
 ```
@@ -1796,7 +1797,7 @@ each, about 1-2 minutes for 20,000 files through a USB reader
 | `/music/**` folders | create; remove only OWNED folders that are empty (OWNED in the ledger, or a folder op of the current plan: 2.12.5) | none | anything |
 | `/music` itself | create if missing | read | anything |
 | `/.mstream/**` | everything | **read only** (except as the sync agent: 2.12.4) | may delete it all (the device then scans; the software then sees a card with no ledger) |
-| `/.player/**` | **read only**; it relies on `device.txt` and the play log (`plays*.jnl`, 2.20) alone, and never reads the listening stats' files (`stats.bin`, `stats-<gen>.bin`: 2.12.6) | everything | may delete it all (the device rebuilds its caches; the log's plays not yet read are lost, and so is the listening stats' history, which the device can't rebuild: the plays its trims removed are counted nowhere else on the card, mStream keeping its own record of them) |
+| `/.player/**` | **read only**; it relies on `device.txt` and the play log (`plays*.jnl`, 2.20) alone, and never reads the listening stats' files (`stats.bin`, `stats-<gen>.bin`: 2.12.6) | everything | may delete it all (the device rebuilds its caches; the log's plays not yet read are lost, and so is the listening stats' history, which the device can't rebuild: the plays its trims removed are counted nowhere else on the card, mStream keeping its own record of them; and so are the playlists made on the player, `playlists/` (2.12.6), which are primary data as `stats.bin` is: made on the device, kept nowhere else) |
 | anything else on the card | never | never | anything |
 
 - **A file the listener changed** stops being the software's at the next
@@ -2051,6 +2052,23 @@ device MUST NOT write `/.mstream` in any other role.
   name (the one before or after a cut compaction) is removed only after
   the named one checked whole. The stats are primary data, not a cache: the
   device can't rebuild what its trims removed (2.11).
+- **This player's playlists** (firmware with the playlists' step 2a,
+  2026-12-08; ARCHITECTURE.md, "Playlists"): `/.player/playlists/<id>.txt`,
+  `<id>` 8 lowercase hex digits (random, kept for life), a header line
+  `mstream-playlist 1 <tracks> <seconds> <untimed> <seq> <name>` and then
+  one absolute card path a line. Primary data, not a cache (2.11): made
+  on the device, kept nowhere else. A playlist is written aside as
+  `<id>.tmp` (4 KB pieces, synced) and renamed (`tagstore::replace()`:
+  the cut rule above, its twins `<id>.xl1`-`.xl9`). A tmp alone (a cut
+  Save: no `<id>.txt` yet) is settled at the next listing of the folder,
+  up to 4 a listing: whole (its header, then exactly the lines it says,
+  the last ended), renamed `<id>.txt` and listed; torn, removed; no
+  verdict (the card failed the read, or its records are damaged), kept.
+  The step writes only new files: none is ever rewritten, so its
+  `replace()` never makes a twin; one comes only from a cut inside a
+  Save's rename (`<id>.txt` and `<id>.tmp` on one chain: the next
+  listing renames the tmp `<id>.xl1`, the rule below). The software
+  doesn't read them (2.11's row).
 - **`device.txt`** is written through `device.tmp` and a rename.
 - **A cut inside one of these renames** (2.12.1, "Cut renames") leaves
   `X` and `X.tmp` on one cluster chain, and the device's next write of
@@ -3101,7 +3119,11 @@ says the firmware keeps one (2.15).
   restart, the card pulled, the sleep timer).
 - **source:** 1 **manual**, the queue as the listener built it; 2
   **shuffle**, the queue shuffled; 3 **autodj**, a track Auto DJ added;
-  0 not said.
+  0 not said. Plays from a playlist on the player (firmware with the
+  playlists' step 2a, 2026-12-08) are queue plays, their source the
+  queue's as for any other: shuffle while the queue is shuffled (the
+  playlist's Shuffle turns that on), else manual. There is no playlist
+  source: one would be a change to this contract.
 
 | Field | An unknown value reads as |
 |---|---|
@@ -4148,6 +4170,9 @@ falls from about 50 ms to about 2 ms (ESTIMATED, metascan section 5.2).
 | qfp checks (only after a PC wrote times the skew rule can't explain) | none | at most about 2.7 min once |
 | The update step's pause (3.4.2) | under 0.1 s | about 9-12 s idle, 11-14 s while an MP3 plays (a 20k-line queue; a full one since the cap is about 1-1.5 s less) |
 | MPDJ's whole-file check | none (MPDJ v2 has none: each slot is checked as it is read, AUTODJ-INDEX.md 8.5) | none (v1's DJNB check was 3.5-5 s of reads, 6 MB) |
+| The player's playlists listed (2026-12-08, the playlists' step 2a: at the Playlists view's way in, or a name pad's open with no list held; at the listener's act, not the boot) | ms (a few playlists) | about 0.4-1 s at the cap of 200 playlists (each file's open, 2-5 ms, and its first sector) |
+| A playlist's page read (its file whole, a `findTrack` a line, as the queue's) | about 60-70 ms at 500 lines | about 0.5 s at the cap of 5,000 lines |
+| A playlist saved (its tmp in 4 KB pieces, the sync, the rename) | ms | about 0.4 s of writes at 5,000 tracks, with the sync and the rename |
 
 If L2 measures more than 3 s for the queue, a binary fast path (track ids
 saved with the index's build stamp, used when the stamp matches) can come

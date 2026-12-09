@@ -48,6 +48,9 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  StatsVisit (their pages' snapshot, its grades, the phase)    |
               |  StatsView  StatsText  IdView (their pages; the queue's view) |
               |  EqCurve  EqStage  EqView (the equalizer: docs/EQ.md)         |
+              |  ViewTiles (the Library's view tiles)                         |
+              |  TextLines  PlaylistText  PlaylistFiles  PlaylistName         |
+              |  (this player's playlists: /.player/playlists)                |
               +------------------------------+--------------------------------+
                                              |
               +------------------------------+--------------------------------+
@@ -71,6 +74,8 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         EmptyState, FilterSheet (the mood filters' editor)    |
               |         StatsPage (the Library tab's listening stats pages)   |
               |         SearchPage (the Library's search: its four keys)      |
+              |         LibraryTiles (the view tiles), NamePad (the name pad; |
+              |         UiPlaylists: the Ui's side of the playlists)          |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
@@ -80,6 +85,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  app/ListeningStats (listening stats: stats.bin, console H)   |
               |  app/StatsLists (their lists, the pages' asks: console H)     |
               |  app/EqSettings (the equalizer's setting: NVS, BtSink, Q)     |
+              |  app/PlaylistStore (playlists on the card: PSRAM, console Y)  |
               |  main.cpp: input events, Bluetooth events, UiHost             |  ESP8266Audio
               +---------------------------------------------------------------+
 ```
@@ -588,7 +594,24 @@ The rules that keep it deadlock- and glitch-free:
   in that same loop pass, right after the card tasks'
   (`Ui::dropSearchPages()`, the Library tab at its root; logged `[lib]
   the library update's memory check: the search's block given back
-  ...`).
+  ...`). Then the playlists' blocks (2026-12-08, the playlists' step 2a:
+  main.cpp's `playlistsGiveBack()`, `app/PlaylistStore::giveBack()`; the
+  list, the playlist a page holds, the queue's tracks the name pad is
+  saving, each PSRAM and each in `alsoFreed`, the list held for the name
+  pad's life too), at the same check and only then: on a plain `gb` of the
+  same library the check passes, and the fence gives them back instead
+  (`resetLibraryTab()`'s `leave()` the view's list and a page's playlist,
+  its `closeModal()` the name pad's list and stash). Their UI goes in the
+  same pass: `Ui::dropSearchPages()` first takes the store's news
+  (`playlistsNewsPass()`, the UI's Library section: "The store's news"),
+  so a Playlists view or a playlist's page that showed a block reads
+  again before the next pass's input, then closes a name pad left without
+  its tracks (`dropNamePadStash()`). Logged after the store's own
+  line (`[playlist] the library update's memory check: N B given back
+  (the list, a playlist, the stash)`): `[lib] the library update's memory
+  check: the playlists' blocks given back (N B): PSRAM's largest free
+  block A B -> B B`. The console's `Yg` runs the same function, then the
+  UI's hook, so a trial reaches the path a plain `gb` never does.
 
 **One rule for the loop's own card writes** (2026-11-27). The loop task
 writes to the card itself in three places: a play's slot and the listening
@@ -638,6 +661,19 @@ write: held while a list moves or a finger is down)`). Not checked on the
 device: the audio's reasons for the queue's file (the gate is the one the
 play log's device rounds ran: METADATA.md, LISTENING-STATS.md) and the
 Opus cache's save (no Opus track was played).
+
+The playlists' one write (2026-12-08, the playlists' step 2a: a new
+playlist, at the name pad's Save or the console's `Yn` and `Ye`) is not
+behind the gate: the listener tapped Save and waits on it, so it is
+written there and then (its tmp in 4 KB pieces, synced, renamed), in a
+start, the gapless window or a ring under half alike. Its reads (the
+Playlists view's listing, a page's file, the view tile's count) are at
+the listener's acts too, each synchronous. The owner's call 18 of the
+step's plan: so they stay until the device's trial measures them at the
+caps with music playing (ESTIMATED: a 5,000-track Save about 0.4 s of
+writes, a 5,000-line page about 0.5 s, a listing of 200 playlists 0.4-1
+s: "Playlists" in Library and queue), pacing in a later step if it hears
+or logs a cost.
 
 ### The loop task's stack
 
@@ -749,6 +785,43 @@ hundred bytes in PSRAM (app/TagConsole's `Work`).
   (METADATA.md 3.8). S1 as first built's boot save left 3,700 B unused
   (round 1's run K). The rotation's save read 3,708 B at every stop of
   the plan's K (two rotation saves, 2026-11-19); DO low is not read yet.
+- **The playlists read and write on the loop** (2026-12-08, the
+  playlists' step 2a; "Playlists" in Library and queue), mostly under
+  `Ui::route` from a tap, under no console command (the console's `Y`,
+  `Yn`, `Ye` and `uiY...` print their own `[console]` stack line). Every
+  line, chunk and path of a
+  read or a write, and a write's 4 KB gather buffer, are a PSRAM
+  `playlist::Work` (4,866 B) made for each call, the folder's `FF_DIR`
+  and `FILINFO` too (the store's `FatDir`); the listing sorts its entries
+  by a heap sort (`std::make_heap`, `std::sort_heap`: loops, never
+  `std::sort`'s introsort, as the stats' records), and a Save's toast text
+  is formatted in a `noinline` frame of its own after the create has
+  returned (`Ui::playlistSaved()`, 272 B with its `char t[128]`; the
+  name's in `Ui::savePlaylistName()`, 144 B, the default's in
+  `defaultNameOf()`). What can't move: FatFs's own frames (`FatFs::rename`'s
+  two 300 B paths, `FatFile::openRead`'s one, `f_open`'s long-name
+  buffer) and the SD driver's. `-fstack-usage`'s sums from the loop
+  task's top (MEASURED-HOST: each frame from the core2 build's `.su`
+  files; ESTIMATED: FatFs's and the SD driver's at the figures above,
+  `f_open` 624 B, the sector cache and the SD driver 800 B, `f_rename`
+  704 B as `f_open`'s with a second `DIR` and its 32 B entry buffer;
+  `loop()` 656 B with `handleInput()` inlined, main's too):
+
+  | Chain | Used | Of it ESTIMATED | Left of 6,656 |
+  |---|---|---|---|
+  | The Playlists tile: `Ui::onTile` (224 B, its faces) → `pickView` → `switchSegment` → `listPlaylists` → `PlaylistStore::list` → `listNow` → `playlistfiles::list` (480 B) → `tagstore::settle` → `collectTwinsOf` → `twinShares` → `FatFs::entry` → `FatFile::openRead` (336 B) → `f_open` | **4,432 B** (the deepest) | 1,424 | 2,224 |
+  | A Save with no list held: `Ui::savePlaylistName` → `MainUiHost::playlistCreate` → `PlaylistStore::create` → `listNow` → ... the same | 4,336 B | 1,424 | 2,320 |
+  | The Queue's More... > Save as a playlist..., the name pad's listing: `QueuePage::onSheet` (32 B) → `Ui::openNamePad` (96 B) → ... the same | 4,224 B | 1,424 | 2,432 |
+  | A Save's rename: ... `playlistfiles::create` (368 B) → `tagstore::replace` → `FatFs::rename` (640 B) → `f_rename` | 3,968 B (4,112 through `toTwin`, which a new file never takes) | 1,504 | 2,688 |
+  | New playlist's Save, then its page: `savePlaylistName` → `playlistSaved` (272 B) → `showLibrary` → `showTop` → `LibraryPage::enter` → `openPlaylist` → `PlaylistStore::open` → `playlistfiles::load` (224 B) → `FatFile::openRead` → `f_open` | 3,952 B | 1,424 | 2,704 |
+  | A playlist's page from its row: `LibraryPage::onEvent` → ... → `onTap` → `Ui::push` → `showTop` (144 B) → `enter` → ... → `load` → `f_open` (its lines' reads, `readDoc` 192 B: 3,152 B) | 3,824 B | 1,424 | 2,832 |
+
+  The five biggest frames of the deepest: the SD driver 800 B, `loop()`
+  656, `f_open` 624, `playlistfiles::list` 480, `FatFile::openRead` 336.
+  With the SD driver's log line on top (about 1.6 KB) it comes to about
+  6.0 KB, 2.2 KB left. Not yet read on the device: the by-hand Saves,
+  page opens and the view's way in show in `ui`'s lowest since the boot,
+  read after them.
 - **ESTIMATED worst cases**, bytes used from the stack's top (from the
   image: each function's `entry` frame, its calls and long calls, the
   VFS's, FatFs's disk and the console's function pointers by hand, the
@@ -1357,7 +1430,9 @@ dark only a wake does: the PWR key, or a touch with Touch when off on
 Wake; a touch Nothing ignores, and the glance's, aren't input, and the
 glance shows the fade as its moon's "fading"), the only
 controls that act on it; they come before an open sheet's (the toast is
-drawn over it) and take a tap to y 77. A screen lit when the fade starts
+drawn over it) and take a tap to y 77 (with no sheet or overlay up:
+over the playlists' name pad, since 2026-12-08, y 72-77 is its first
+key row's). A screen lit when the fade starts
 stays lit while it counts down to the pause (the screen's `holdLit`,
 below; `SleepTimer::fadeCountingDown()`: a timed fade's 30 s, a track's
 fade in the boundary track's last 10 s); the pause's screen off still
@@ -2226,7 +2301,10 @@ after the search keys, so a build of main from between the two wrote 7
 with no `eq`: the same number, the equalizer off. 0.16.0 released
 schema 7. Schema 8 is schema 7's keys and what the release after 0.16.0
 adds: `ui`/`lib_view`, the **Library's view** (a u8, the root's
-`LibrarySegment`: 0 Artists, 1 Albums, 2 Folders), queued when a view
+`LibrarySegment`: 0 Artists, 1 Albums, 2 Folders, 3 Playlists; 3 came
+with the playlists' step 2a, 2026-12-08, before 0.17.0 was cut, so
+schema 8 was never released without it and takes no new number: a build
+of main from between the two reads 3 as Artists), queued when a view
 tile is picked (the playlists design's B: the root header's view pill
 opens the tiles) and read once at boot (`Ui::begin()`): no key, or a
 value this firmware doesn't know (a later one's view), reads as Artists
@@ -3063,6 +3141,189 @@ strings.
   since it began, dropped and written again whole), an edit not yet written
   written without its 2 s, then the position and the resume point. `queue.tmp` only replaces
   `queue.txt` complete, so a flush that fails leaves the last good file.
+- **Playlists** (2026-12-08, the playlists design's step 2a; this
+  player's playlists, made on it: `app/PlaylistStore` over lib/core's
+  `PlaylistText`, `PlaylistFiles` and `PlaylistName`, host-tested in
+  test_playlist_text, test_playlist_files and test_playlist_name; the
+  view, the page and the name pad in the UI section's Library and
+  Overlays; built and host-tested, not yet on a device).
+  - **The folder** `/.player/playlists/` (METADATA.md 2.2, 2.11, 2.12.6),
+    made at the first Save (`/.player` first, as the device's other
+    files): one file a playlist, `<id>.txt`, its id 8 lowercase hex digits
+    (a computer's upper-cased name reads the same), random 31-bit and not
+    0, drawn up to 16 times against the listing and two card questions
+    (`Fs::entry()`: its `<id>.txt`, and its `<id>.tmp`, which a listing
+    may have kept and which may be a playlist's only copy; an id with
+    either on the card is drawn again, a question the card failed ends
+    the Save as the card failed; each question an `f_open` and its close,
+    about 2-5 ms by the house's figure, ESTIMATED, not measured), kept for
+    life: the page's `PageRef` id. The high bit
+    is kept for mStream's copies (the playlists' step 3, "From
+    mStream"). At most 200
+    (`playlist::kMaxPlaylists`), each of up to 5,000 tracks
+    (`playlist::kMaxTracks`, the queue's `kMaxEntries`: what a Play can
+    queue).
+  - **The text** (`playlist::parseHeader()`, `writeHeader()`; queue.txt's
+    grammar with a magic and a name of its own): line 1 `mstream-playlist
+    1 <tracks> <seconds> <untimed> <seq> <name>`, the four numbers
+    unsigned decimal of 32 bits at most, one space after each, the name to
+    the line's end (1 to 63 bytes, a typed one 24; a control character
+    reads as a space; cut at a UTF-8 boundary, however long the line: a
+    header past the 257-byte line buffer reads as its first 257 bytes, so
+    a long name a computer wrote, past about 230 bytes, is cut to 63
+    bytes at most and the playlist listed, read and checked as any
+    other, not counted as not a playlist's), then exactly `tracks`
+    lines, an absolute card path each as `TrackCatalog::path()` gives it
+    (`\r\n` read too). `seconds` adds up the lengths known at the write
+    (the DurationBook's, else the catalog's hint), `untimed` counts the
+    others, `seq` is one more than the highest of the playlists the
+    listing read (2b's picker's "last used"). Another magic, version 2 or later, a field missing or
+    signed, `tracks` over 5,000 or `untimed` over `tracks`, a name of
+    spaces: not a playlist's, counted and not listed. The writer never
+    writes a header the reader would refuse.
+  - **A page's read** (`playlist::readDoc()`, `playlistfiles::load()`):
+    one block, a 112 B `Doc` and 4 B a line of the header's count, the
+    count checked before each id is stored (a header that undercounts its
+    lines never writes past its block). More lines than it says, fewer,
+    or a read the card failed is **not whole**: nothing of it shows, and
+    the page says "Can't read this playlist". A line that is empty,
+    longer than a path, not a path the index lists, or not a library
+    track (a `tone:` line a computer wrote: `TrackCatalog::find()` answers
+    a built-in id) is **hidden and kept** in the file (2a never rewrites
+    one): a page shows and counts the library's tracks alone, each id
+    under `trackCount()`, and the doc carries the index's `buildStamp()`.
+  - **A Save** (`playlistfiles::create()`) is 2a's one write, always a
+    new file: a name in use is refused (`playlistname::sameName()`: ASCII
+    letters case-blind, every other byte exact; the list sorts by
+    `textfold::compare`), and so is the 201st. The queue's ids are taken
+    as they were stashed: test tones left out and counted, an id with no
+    path left out and counted, an unlisted entry written by the path it
+    keeps, duplicates kept. Then `<id>.tmp` is written in 4 KB pieces on
+    the file's 4 KB boundaries (`tagstore::writePiece()`'s rule), synced,
+    closed, and renamed `<id>.txt` (`tagstore::replace()`: METADATA.md
+    2.12.6). A failed write removes the tmp; a refused rename keeps it,
+    whole, for the next listing.
+  - **The listing** (`playlistfiles::list()`): one pass over the folder's
+    names counts the `<id>.txt` and notes the tmps a cut Save left; up to
+    4 of those are settled by 2.12.6's rule (`tagstore::settle()` with
+    `playlist::check()`, the header and then exactly its lines, the last
+    with its `\n`): whole, promoted (the playlist appears); torn,
+    removed; no verdict (the card failed the read, its records damaged),
+    kept. A second pass reads each header, its first line (a longer one
+    its first 257 bytes, as above), into an 80 B
+    `Entry`, 200 at most (the rest counted past the cap), sorted A-Z
+    (`textfold::compare`, ties by id) by a heap sort; one block of 28 B
+    and 80 B for each `<id>.txt` the first pass counted (the bad and the
+    unread ones too, up to the cap), 16 KB at 200. **The view tile's count** is one
+    pass over the names, no file opened (`playlistfiles::count()`),
+    cached for the index until a listing or a Save; a pass that failed is
+    not made again on that mount, nor asked while no card answers
+    (`sectordisk::cardOut()` with the guard's `foreign` unset: each FatFs
+    call would try the card's init again, about 0.6 s), since the tiles
+    ask at every touch while up.
+  - **What is held, and when** (each block PSRAM, the store's, given
+    back at the end of what made it; the UI reads them anew at each draw
+    and act, never keeps one): the list while the Playlists view shows
+    (read at its `enter()` and the view's switch, given back at its
+    `leave()` and the switch away), or for the name pad's life when the
+    pad's open read it (the pad owns it then, and its Save checks against
+    it: one listing a Save); one playlist while its page shows (read at
+    `enter()`, given back at `leave()`), or for a Playlists row's sheet's
+    act; the queue's ids for "Save as a playlist..." (4 B a track, exactly
+    the count, noted with the index's `buildStamp()`) until the pad's Save
+    consumes them or its close drops them. For each call and never across
+    a pass: a `playlist::Work` (4,866 B: a chunk, a line, a path, the
+    write's 4 KB gather buffer), the folder's `FF_DIR` and `FILINFO`, and
+    FatFs's own `FatFile` (about 4.1 KB). The store's object is 56 B of
+    PSRAM, made in `setup()`; all it holds is in the library update's
+    memory check (`alsoFreed`, the give-back: "The loop's pass").
+  - **Refused**, the same everywhere (`PlaylistStore::refusal()`): no
+    card FatFs (the flash fallback) or no store (no PSRAM at boot): no
+    New playlist row, "Nothing here", a Save "Couldn't save it to the
+    card"; behind the update's fence (no index: a playlist's ids are the
+    index's): the fence's line, a Save "Updating the library: a moment";
+    while the card is held (another card in the slot, the guard's
+    restart): nothing read (a list or a playlist already held still
+    shows; the view entered then shows "Nothing here" under its New
+    playlist row, a page "Can't read this playlist"), a Save the fence's
+    "Updating the library: a moment"; on `uil<n>`'s synthetic library the UI asks nothing; a stash
+    of another index (its `buildStamp()` moved under the pad): the same as
+    the fence; no memory: `toast.no_memory`; a card question failed:
+    nothing written, "Can't read this playlist" or "Couldn't save it to
+    the card". While no card answers (`sectordisk::cardOut()` with the
+    guard's `foreign` unset, the tile's count's rule) the list (the
+    view's, the name pad's), a playlist (its page, a row's sheet's act)
+    and a Save make no FatFs call at all and answer as a card question
+    that failed (the view
+    "Nothing here" under its New playlist row, which still shows; "Can't
+    read this playlist"; "Couldn't save it to the card"; a list or a
+    playlist already held still shows), logged `[playlist] not listed:
+    no card answers (the Playlists view)`, `[playlist] 0000002a not read:
+    no card answers` and `[playlist] not made: no card answers ("Road
+    trip")`: once FatFs's mount has found the card gone, no act of the
+    playlists tries its init again (each FatFs call would, about 0.6 s on
+    the loop). A card put back is not seen by the
+    playlists until another reader's remount (a track's start, the
+    player's card-hold retry) or the console's `Y` and `Y<8 hex>`, which
+    still ask. `cardOut()` is true as well
+    while another card answers; the one such state the card hold leaves
+    off (a remount's identity unread while the boot holds the card jobs:
+    every write refused until a restart, which no remount replaces) is
+    asked as any card is, since it answers reads: the view lists, a page
+    and a row's sheet read, the tile's count is taken, and a Save asks
+    the card and fails at its write ("Couldn't save it to the card", its
+    `[playlist] not made: ...` line saying what failed), as
+    `PlayHistory`'s flush tells the two apart.
+  - **Costs** (ESTIMATED from the house's figures, none measured for
+    playlists yet; each read and write logs its ms): a 500-line page about
+    60-70 ms; at the caps, a 5,000-line page about 0.5 s (a read and a
+    `findTrack` a line, as the full queue's restore: METADATA.md 3.2.5),
+    a 5,000-track Save about 0.4 s of writes (4 KB pieces at about 1
+    MB/s: SWAP-MODE.md 7.2) with its sync and rename (and before them
+    its id's two card questions a draw, 2-5 ms each), a listing of 200
+    about 0.4-1 s (each file's open, 2-5 ms, and its first sector), at the
+    view's way in and at a name pad's open when no list is held. All on
+    the loop, at the listener's acts, outside the write gate ("The loop's
+    pass"): the step's owner's call, the device's trial to measure them.
+  - **The console** `Y...` (README's table; app/SerialConsole.h): `Y` a
+    listing into a block of its own (each playlist's id, name, tracks,
+    seconds, untimed and seq; the files, the bad, the unread, past the
+    cap, the tmps), behind the fence too, then what is held; `Y<8 hex>`
+    one file's header, its first 10 lines and the whole-file check (a
+    header line past 257 B is read as the list, a page and `check()` read
+    it: `[playlist] /.player/playlists/0000002a.txt: "<the name, cut>", 24
+    tracks, 5,520 s (2 untimed), seq 7 (its line cut at 257 B)`; a long
+    line that doesn't parse, `not a playlist's header: "..." (cut)`);
+    `Yn<name>` a new playlist of the whole queue (main.cpp's: the queue
+    is main's; refused while the name pad holds the stash, which it would
+    take, and behind the fence; its stash dropped after, whatever the
+    create said), `Ye<name>` an empty one; `Yg` the give-back as the
+    memory check runs it (main.cpp's `playlistsGiveBack()`, then
+    `Ui::dropSearchPages()`: a page shown reads again there, logged
+    `[ui] playlists: read again under the page (the memory check's
+    give-back)`). No whole-folder check: it would hold the
+    loop for up to 200 files of 5,000 lines. The UI's `uiY...` is the UI
+    section's (Console). The lines:
+
+    ```
+    [playlist] listed 12 playlists (14 files: 1 not a playlist's, 1 unread) in 38 ms, 1,148 B held (the Playlists view)
+    [playlist] no playlists yet (no /.player/playlists): 28 B held (the Playlists view)
+    [playlist] the list given back (1,148 B): the Playlists view left
+    [playlist] not listed: no card answers (the Playlists view)
+    [playlist] 0000002a "Road trip": 24 lines, 22 shown, 2 not in the library, read in 12 ms, 208 B held
+    [playlist] 0000002a not read: not whole (24 lines said, 23 there) in 9 ms
+    [playlist] 0000002a not read: no card answers
+    [playlist] 0000002a given back (208 B): its page left
+    [playlist] the queue's 26 tracks stashed (104 B) for a new playlist
+    [playlist] made 0000002a "Road trip": 24 tracks (of 26: 2 test tones left out), 92 min, seq 7, 3,112 B, in 41 ms
+    [playlist] not made: "Road trip" is in use (0000001f)
+    [playlist] not made: no card answers ("Road trip")
+    [playlist] 14 files in /.player/playlists (the view tile's count) in 3 ms
+    [playlist] the library update's memory check: 1,460 B given back (the list, a playlist, the stash)
+    ```
+
+    A listing that met a cut Save's tmps says how many, and how many it
+    promoted, in one line (not each tmp by its id).
 - **SD access while playing**: the index cache and the queue file are
   written and read in pieces of at most 4 KB (`storage/FileStream`): one
   `f_write` holds the FAT volume's lock for its whole length, and the decoder
@@ -3376,7 +3637,7 @@ strings.
   9,608 B since the list's row source in parts, 9,560 B since the A-Z
   rail's three buttons, 9,568 B since Now Playing's volume keys,
   9,608 B since the Library's search and 9,640 B since the equalizer's
-  page: the UI
+  page, which the playlists' step 2a kept: the UI
   section's "The pages' objects"). S3a first
   carved the snapshot as a plain block, and the device's run 3a-4
   (2026-11-21) found that, held, it moved main's
@@ -4168,6 +4429,34 @@ Queue, Dance and Output (with its Pair and About pages).
   (`listtouch::Host::pressable(row, x, rightEdge)`, test_list_touch), so a
   touch on the name, or on a sign with the band at its end, neither lights
   the row nor ticks, and its tap does nothing.
+  **The playlists' step 2a** (2026-12-08; the files and the store in
+  Library and queue's "Playlists", the view, the page and the name pad
+  below) adds a page kind and no page object: a playlist's page is
+  `PageKind::Playlist` (21, the last, so the kinds before it keep their
+  numbers), served by `LibraryPage` as `SearchResults` is, and the
+  Playlists view is the root's fourth view (`LibrarySegment::Playlists`,
+  3; `kLibrarySegments` 4, NVS's `kLibraryViews` with it). What they show
+  is the host's (`UiHost`'s playlists block, every method with a no-store
+  default; main.cpp's `MainUiHost` forwards to `app/PlaylistStore`), read
+  anew at each draw, never kept. The name pad (`ui/NamePad`, Overlays
+  above) is a PSRAM object made at its open, 72 B. The Ui's side of the
+  playlists (the pad's open, close and Save, the toasts, the news pass,
+  `uiY`) is a file of its own, `src/ui/UiPlaylists.cpp`, as `UiConsole.cpp`
+  holds the console's. `ui::Ui` stays **9,640 B** (gdb): the pad's
+  pointer is the 4 B before `motion_` (after `statsView_`, offset 9572),
+  the toast's look the byte after its `idle_` (`Toast` 156 B; offset 1379
+  in the Ui); `LibraryPage` stays 616 B with four views (`segScroll_` 4 B
+  longer, paid by `topRight_`, an `int16_t` now in the 2 B after
+  `albumsTop_`) and the New playlist row's ask in the padding after
+  `filter_`. The Ui's holes at 9516, 4412 and 8788 and the sheet's at
+  its 765 are left free (2b's and 2c's). `.bss` is 16 B over main's: the
+  console's `Y` action (a `std::function`, `SerialConsole` 944 B); the
+  store's pointer (after the queue's object) took the 4 B of alignment
+  padding that sat before the library's. The
+  image is 35,176 B larger (PlatformIO's Flash figure: 4,698,755 B on
+  `core2` and 4,698,787 B on `core2-dio`, against 4,663,579 B and
+  4,663,611 B for main 364f41b built here; RAM 63,112 B against
+  63,096 B).
   **The console's commands have files of their own** (2026-11-29, the
   round's housekeeping; they are in every build still, the release's
   checks drive the device through them). The UI's (`ui...`:
@@ -4442,6 +4731,71 @@ Queue, Dance and Output (with its Pair and About pages).
   applied and saved through `UiHost::autoDjSetMoods()`, whose count the
   editor shows; its close on a change settles it
   (`UiHost::autoDjMoodSettled()`) and draws the page's rows again.
+  The **playlists' name pad** (`ui/NamePad`, 2026-12-08, the playlists
+  design's Name frame; its Ui side, `Ui::openNamePad()` and the rest, in
+  `src/ui/UiPlaylists.cpp`; host-tested in test_playlist_name and, with
+  the firmware's fonts in every language, test_ui_playlists; not yet on a
+  device) is an overlay of the same kind: over the content area (y
+  36-239) in the overlays' panel, the tab bar live, not a page, closed and
+  cancelled (its text gone, and a stash of the queue's tracks with it) by
+  a tab, a push, a dialog, a sheet, the language, the fence or a screen of
+  its own (`closeModal()`); a PSRAM object, 72 B, made at its open and
+  given back at its close (the Ui's pointer in its padding). It opens from
+  the Playlists view's New playlist row (`For::New`: its Save makes an
+  empty playlist and shows its page) and from the Queue's More… > Save as
+  a playlist… (`For::FromQueue`, the queue's ids stashed first: its Save
+  makes the playlist of them); refused behind the fence and with no store
+  (their toasts). Its header is the search keys' (`searchlayout::name`):
+  ‹, the field (Bold, its end after "…" when long:
+  `playlistname::tailFrom()` steps whole code points; the caret; while
+  nothing is typed the default name, dim, after it), **Save** where the
+  search's count pill is and as wide as its word (Bold within 76 px,
+  `uitext::kNameSaveTextW`, else Small: German's "Speichern", French's
+  "Enregistrer" and Russian's "Сохранить" are drawn in Small, with no
+  short form; the field keeps 150 px of text or more), and the rule; then
+  the letter grid's 28 keys, every one live. Typing is
+  `playlistname::type()`'s: a capital first, lowercase after it (after a
+  space too: "Road trip"), 24 bytes, a space only after a character that
+  isn't one; a key refused is the double buzz, and delete's hold empties
+  the field. The default name is "Playlist N" in the UI's language
+  (`playlist.name_default`, 24 bytes at most in each), N the first number
+  from the count + 1 that no listed playlist's name has
+  (`playlistname::defaultNumber()`); the list it counts is the store's
+  held one (the Playlists view's), else read at the open and held for the
+  pad's life, and its Save checks against that list, so a Save reads the
+  folder once. Save: the name trimmed (empty: the default) goes to
+  `UiHost::playlistCreate()`, the toast's text formatted after it in a
+  frame of its own (`Ui::playlistSaved()`). A name in use keeps the pad
+  and its text under the amber "Name in use: Kitchen", whose header row
+  ‹ and Save pass through as a page header's do (Save from x 240, the
+  header pill's zone: Russian's Save, from 229, is hit there from 240, a
+  tap at 229-239 hiding the toast first). A toast over the pad takes its
+  own 36 px alone (y 36-71): the sleep fade's and the idle warning's
+  take no tap below them here (elsewhere to y 77, `uitext::
+  kToastButtonSlop`), so a reading at y 72-77 is the first key row's
+  (its D to G under +10 min, Turn off and Keep on), a key, never one of
+  those buttons. Made, the pad goes: New lands
+  on the new playlist's page over the Playlists view with "Made" over the
+  name; From the Queue on the Queue, selection mode ended, with "Added 3
+  tracks to" over the name and View. Full ("Playlists full: 200 at
+  most"), the fence, no memory or a card that refused the write close it
+  with their toast. A touch within the settle time of its opening goes
+  nowhere, as on a sheet; A and C change the volume (the HUD over the tab
+  bar), and B does what it does under the filters' editor. Its log:
+  `[ui] playlists: the name pad (a new playlist), its default "Playlist
+  5"` (or "(the queue's 26 tracks)"), `[ui] playlists: the name pad
+  closed (saved)` (or "cancelled: its back key", "cancelled: a tab, a
+  push, another overlay or the fence", "the library update's memory
+  check took its tracks back", "full", "not saved", ...).
+  **A playlist's toast** (`Ui::playlistToast()`; the toast's look byte,
+  `Toast::kLookPlaylist | kLookTwoLines`, in the padding after its
+  `idle_`) is "what: name" on two lines always ("Added 3 tracks to" in
+  Small over "Road trip", the name whole in Body, else Small; host-tested
+  at 1 to 5,000 tracks in every language), with no Undo (a playlist made
+  is no edit of the queue); its View, 4 s, is the playlist glyph and
+  opens the playlist's page over the Playlists view
+  (`Ui::viewPlaylist()`), and a refusal's toast never keeps it as it
+  keeps the Queue's View.
 - **Lists** (`ui/ListView`, with `ListLayout`, host-tested): virtualised rows
   (a source gives a count and a row renderer; standard pieces for 1- and
   2-line rows, the number column, a disc, a 40x40 thumbnail slot, a
@@ -5684,9 +6038,10 @@ Queue, Dance and Output (with its Pair and About pages).
   `lib/core/SearchLayout`'s numbers. A tap opens the **view tiles**
   (`src/ui/LibraryTiles`, an overlay as the jump grid is, over the list's
   band; `lib/core/ViewTiles`' geometry and hits, host-tested on the
-  calibrated and the lab's uncorrected panel): Artists | Albums, Playlists'
-  place | Folders, Stats | Tracks' place (the playlists work's next step
-  and a title sort, neither built), 149 x 50 px each, the view shown
+  calibrated and the lab's uncorrected panel): Artists | Albums,
+  Playlists | Folders, Stats | Tracks' place (a title sort, not built;
+  Playlists was a place too until the playlists' step 2a, 2026-12-08,
+  below), 149 x 50 px each, the view shown
   ringed in the accent. A tile switches the view (the root PageRef's id;
   each keeps its own scroll; the view shown again goes to its top) and is
   saved (`ui`/`lib_view`, schema 8: the next boot opens on it); a tap on
@@ -5728,7 +6083,8 @@ Queue, Dance and Output (with its Pair and About pages).
   results' ‹ goes back to the keys. The row
   holding what plays (its artist, album, track, the folders on its path) is
   tinted in every list. The rail and the jump grid are on the Artists and
-  Albums lists and on folders of folders, once over 30. **Mood filters**
+  Albums lists, the Playlists view (since 2026-12-08) and on folders of
+  folders, once over 30. **Mood filters**
   (docs/MOOD-FILTERS.md 4.2, 7.2; frames `in-rest`, `inA-*`, `A-*`): on
   the card's library with mood words (`LibraryIndex::hasMoods()`; not
   behind the fence, not `uil<n>`'s), the Albums list's first row is the
@@ -5788,6 +6144,86 @@ Queue, Dance and Output (with its Pair and About pages).
   reading (the boot fold's end, a re-read's end, the clock set).
   The lists are the visit's snapshot, asked as the pages come up and
   released as they go (Library and queue's Listening stats bullet).
+  **The Playlists view** (the playlists design's step 2a, 2026-12-08: its
+  canvas's Playlists and PlEmpty frames, the rows' glyph look rather than
+  its mosaic; the files, the store and their refusals in Library and
+  queue's "Playlists"; built and host-tested, not yet on a device): its
+  tile is live with the count (the held list's, else the tile's one pass
+  over the folder's names), its glyph `icons::kPlaylist` (22 x 18), SOFT.
+  The list: the **New playlist** row first (the top bar as a row, as the
+  Albums list's Filters row: [+] on a 40 px plate in the violet, "New
+  playlist" over "Name it, then add from any list", a chevron; only on
+  the card's library with a store), its tap the name pad (below); then,
+  with one playlist or more, the heading **On this player** (Bold in the
+  accent from x 12, its count Small DIM at the right, a DIV rule under
+  it: `uitext::kSection*`; no tap, no hold), then this player's playlists
+  A-Z (`textfold::compare`, the folders' order): the glyph on its plate,
+  the name over "24 tracks · 92 min" (`playlist::subText()`: the Queue's
+  time, minutes to 99, then "1 h 32 min", rounded up, "+" while a length
+  isn't known: `queueview::appendTime()`, which rounds up with no sum
+  that wraps, so a header's 4,294,967,295 s, a computer's edit, reads
+  "1193046 h 29 min", not "0 min"; the count alone where the whole line
+  doesn't fit the 204 px beside the rail, as French and Polish at the caps), a chevron. With
+  none: the New playlist row, then "No playlists yet". Past 30 rows the
+  rail, the heading's key the first name's so the keys never go down; the
+  jump grid's title "Playlists". A tap opens the playlist's page; a hold,
+  the sheet "Road trip, 24 tracks" with Play, Play next and + Queue (no
+  Auto DJ row; the file read for the act and given back:
+  `LibraryPage::actPlaylist()`; an empty one says "Nothing in it yet", one
+  whose lines are none of the library's tracks "Nothing here", as their
+  pages say).
+  Behind the fence the fence's line and no New playlist row; with no
+  store, or on `uil<n>`'s library, "Nothing here"; with no list (the card
+  held, failed or answering none: Library and queue's "Playlists",
+  Refused) "Nothing here" under the New playlist row. The list is read at
+  the view's `enter()` and at the switch to it, and given back at its
+  `leave()` and the switch away.
+  **A playlist's page** (`PageKind::Playlist`, its id the playlist's), read
+  only: ‹, its name, "24 tracks · 92 min" (the library's tracks of it: a
+  line the library doesn't list is hidden, and kept in the file); the top
+  bar **Play**, **Shuffle**, **+ Queue** (Play from the first, or a random
+  one while shuffled; Shuffle as `Ui::shuffleAll()`: the playlist
+  shuffled, shuffle on, Undo on its toast; + Queue with View to the
+  Queue; each with the containers' cap, refusals and toasts); its tracks
+  numbered by their place (`ListView::number`'s 30 px cuts 1,000 and up,
+  as the Queue's), each title over "Artist · Album", with the inline bar
+  (Play plays the playlist from it) and the hold sheet every list has.
+  Empty: its empty state (the glyph SOFT on a disc, "Nothing in it yet",
+  "Hold an album, artist, folder or track, then tap + Playlist.", whose
+  button comes with step 2b, and **Go to Albums**: the Albums view, not
+  saved as the view, a jump as Now Playing's Go to). Not whole, gone or
+  the card failed: "Can't read this playlist". No crumb (step 2c's Edit
+  pill is to be the header's one pill), no rail, no status line
+  (`Ui::statusLineFor()`; the Playlists view keeps it). The playlist is
+  read at the page's `enter()`, before anything reads `index()` (the doc
+  carries its index's `buildStamp()`, so a rebuilt index shows none and
+  `act()` refuses a stale doc), and given back at `leave()`: back, a push,
+  a tab, the fence's `resetLibraryTab()`, a rebuild and `suspend()` all
+  pass there. Plays from it are queue plays, their source the queue's as
+  for any other: shuffle while the queue is shuffled (its Shuffle turns
+  that on), else manual (METADATA.md 2.20.3: no playlist source).
+  **The store's news**: a block can go while its page shows (the memory
+  check's give-back, the console's `Yg`, `Yn` and `Ye`, a listing that
+  promoted a cut Save's tmp), and `ListView` keeps the row count of its
+  last `attach()`; no page's `update()` runs while dark or under a modal,
+  yet the wake after a glance and a sheet's row that opens a modal draw
+  the band at once. So the Ui reads the store's news once a pass, right
+  after the stats' news (before the dark's return and the modal's check);
+  again after the card tasks' pass (`Ui::dropSearchPages()`, so in the
+  memory check's own pass and after the console's `Yg`, not at the next
+  pass's `Ui::loop()`: that pass's input, routed before it, would meet
+  the old layout, a row's press drawn blank); and on the wake
+  (`Ui::playlistsNewsPass()`, `statsReattach()`'s way): a Playlists view
+  or a playlist's page that shows is left and entered again (dark under a
+  modal, drawn whole when it goes), its listing or its read made there
+  and then, so its rows and rail are the new block's (`[ui] playlists:
+  read again under the page (the playlists' news)`, `(the memory check's
+  give-back)` or `(the wake)`). Every reader of a block
+  takes none as no rows besides (`rowAt()`, the heading's draw,
+  `rowName()`, `describe()`). A name pad up over the Playlists view gives
+  up the list it read, which the view now holds (`NamePad::disownList()`),
+  and a New playlist's Save takes the news itself: the page it opens
+  reads anew.
 - **The Library's search** (the search canvas's letter grid, the owner's
   pick of its five keyboards, 2026-11-27, then on 2026-11-29 three more of
   them, the setting Output > Search keys choosing: below; built and
@@ -5979,10 +6415,22 @@ Queue, Dance and Output (with its Pair and About pages).
   16", **All**/None, and a bar under a shorter list band: **Remove N**
   (red, wide enough for "Remove 16"; a bigger count drops the icon, never
   the number), **Play next** (the selection after the playing entry, in queue
-  order), **Clear...**: a sheet, "Clear up next" (keeps what plays and
-  what played) or "Clear queue" (stops; a dialog with a red Clear asks
-  first). Every edit has Undo on its toast. A track that failed keeps an
-  amber "!" (`KeyRing`, the last 16 entries by key). Empty: "Your queue is
+  order), **More…** (Clear... until the playlists' step 2a, 2026-12-08;
+  a plain button now, BTN and TXT, its sheet's danger its last row): a
+  sheet titled "3 of 16 selected" ("Queue, 16 tracks" with none ticked)
+  of **Save as a playlist…** with its count ("3 tracks"), "Clear up next"
+  (keeps what plays and what played) and "Clear queue" (red: stops; a
+  dialog with a red Clear asks first). Save as a playlist… stashes the
+  ticked entries in queue order, or with none ticked the whole queue
+  (`UiHost::playlistStash()`), and opens the name pad over the Queue at
+  once; its Save makes the playlist, ends selection mode and toasts
+  "Added 3 tracks to" over the name, View opening it ("Made" when no
+  track was kept: test tones alone); a cancelled pad keeps the mode and
+  its ticks. With entries ticked, a queue changed under the sheet saves
+  nothing (selection mode ends, the double buzz; with none ticked the
+  queue as it is now is saved); behind the fence, the fence's note. Every edit has Undo on its
+  toast (a playlist made is no edit of the queue: no Undo). A track that
+  failed keeps an amber "!" (`KeyRing`, the last 16 entries by key). Empty: "Your queue is
   empty", Open Library, Shuffle all (the whole library from a random
   track, shuffle on, one edit whose Undo puts the mode back too:
   QUEUE-MODES.md sections 2.5 and 2.6), or **Auto DJ** in Shuffle all's
@@ -6484,7 +6932,28 @@ Queue, Dance and Output (with its Pair and About pages).
   that pass: below the decoder, not above it).
   `uiQm<n>` sets the search keys as the Output row's tap does (saved: 0
   Letters, 1 Phone, 2 Smart, 3 QWERTY; an open search closes), `uiQm` says
-  which. A stats page logs a `[ui] stats` line for each item it stages
+  which. **`uiY`** (2026-12-08, the playlists' step 2a; the top-level
+  `Y...`, the data's, is Library and queue's "Playlists"): the playlists
+  as the UI holds them, nothing read from the card and no wake (the
+  store, the list held, the stash, the playlist held, the name pad and
+  its text, the page shown); `uiYv` the Playlists view, as its tile
+  picks it (saved); `uiY<8 hex>` a playlist's page over the Playlists
+  view, as the toast's View opens it; `uiYn` the name pad for a new
+  playlist; `uiYq` the name pad for the whole queue, as More… > Save as
+  a playlist… with none ticked (a modal up closed first, so a pad's own
+  stash never takes the new one's place; refused behind the fence and
+  with the queue empty); a pad opening over the coach cards closes them,
+  not marked seen (`ui`/`coach` not written: they share the overlays'
+  panel with it, and under their picture its touches would type and Save
+  unseen; shown again at the next boot; no line of their own, the pad's
+  `[ui] playlists: the name pad (...)` the only one); a pad refused (the
+  UI not up, the fence, no store) leaves them up, and with no memory for
+  the pad the page is drawn in their place before its toast;
+  `uiYk<keys>` its keys as taps press them (a-z,
+  `_` the space, `<` delete: a tick, or the double buzz), `uiYs` its
+  Save, `uiYc` its ‹. `ui`'s overlays line names the pad ("name pad
+  open (the queue's tracks)").
+  A stats page logs a `[ui] stats` line for each item it stages
   in place and for each act or tap it refuses, and `[ui] slow pass`'s
   snapshot part counts the stats' news pass. The screenshot (`X`) reads the list band back through the scroll
   offset, as before. For tests without a hand on the device there is a
