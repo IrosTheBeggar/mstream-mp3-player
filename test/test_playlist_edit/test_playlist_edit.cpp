@@ -342,7 +342,8 @@ void test_reveal_after_a_move() {
     std::vector<uint32_t> block;
     for (uint32_t i = 0; i < len; ++i) block.push_back(top + i);
     const uint32_t first = rng() % rows;
-    const uint32_t last = std::min(rows - 1, first + rng() % 4);
+    // (mt19937's result is uint_fast32_t: 64-bit on Linux, so the type is given.)
+    const uint32_t last = std::min<uint32_t>(rows - 1, first + static_cast<uint32_t>(rng() % 4));
     for (bool up : {true, false}) {
       const uint32_t got = revealFor(rows, block, up, first, last, &lo, &hi);
       TEST_ASSERT_EQUAL_UINT32(up ? lo : hi, got);
