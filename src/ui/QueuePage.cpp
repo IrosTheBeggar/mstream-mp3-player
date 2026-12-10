@@ -41,6 +41,7 @@
 #include "UiStrings.h"
 #include "UiText.h"
 #include "app/Psram.h"
+#include "ui/EditBar.h"
 #include "ui/Fonts.h"
 #include "ui/Gfx.h"
 #include "ui/Icons.h"
@@ -56,8 +57,8 @@ namespace {
 const S kActions[3] = {S::queue_action_play_now, S::queue_action_play_next, S::queue_action_remove};
 
 // The bottom bar's buttons (selection mode): x ranges; the last reaches the
-// edge. Remove has the room for "Remove 16" (uitext; test_ui_library).
-constexpr int kRemoveX = uitext::kRemoveX, kRemoveW = uitext::kRemoveW;
+// edge. Remove, first, is ui/EditBar's (uitext::kRemoveX, kRemoveW: the
+// room "Remove 5000" needs; test_ui_library, test_ui_playlists).
 constexpr int kNextX = uitext::kQueueNextX, kNextW = uitext::kQueueNextW;
 constexpr int kClearX = uitext::kQueueClearX, kClearW = uitext::kQueueClearW;
 constexpr int kEditBarH = kH - QueuePage::kBarY;  // 42
@@ -398,32 +399,9 @@ void QueuePage::drawBar() {
   const uint32_t n = selection_.count();
   c.fillRect(0, 0, kW, kEditBarH, col::SURF);
   c.drawFastHLine(0, 0, kW, col::DIV);
-  // Remove N: red, or an outline while nothing is selected.
-  {
-    const bool on = n > 0;
-    const uint16_t fill = !on ? col::SURF : barPressed_ == 0 ? col::SOFT : col::RED;
-    if (on) {
-      c.fillRoundRect(kRemoveX, 5, kRemoveW, 32, 8, fill);
-    } else {
-      c.drawRoundRect(kRemoveX, 5, kRemoveW, 32, 8, col::FAINT);
-    }
-    const uint16_t ink = on ? col::DARK : col::FAINT;
-    char t[48];
-    if (n > 0) {
-      trf(t, sizeof(t), S::queue_remove_n, n);
-    } else {
-      trf(t, sizeof(t), S::queue_remove);
-    }
-    // The count must show (it's what the finger is about to remove): the
-    // icon makes way for a big one ("Remove 120").
-    const int textRoom = kRemoveW - uitext::kRemoveTextX - 4;
-    if (f.width(Font::Bold, t) <= textRoom) {
-      icons::drawCentred(c, icons::kTrash, kRemoveX + 18, 21, ink);
-      f.draw(c, Font::Bold, t, kRemoveX + uitext::kRemoveTextX, 21, textRoom, ink, fill);
-    } else {
-      f.draw(c, Font::Bold, t, kRemoveX + kRemoveW / 2, 21, kRemoveW - 8, ink, fill, Fonts::Align::Centre);
-    }
-  }
+  // Remove N: red, or an outline while nothing is selected (the playlist's
+  // edit bar draws the same button: ui/EditBar).
+  editbar::drawRemove(c, n, barPressed_ == 0);
   // Play next.
   {
     const bool on = n > 0;

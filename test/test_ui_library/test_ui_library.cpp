@@ -4740,6 +4740,94 @@ void test_hold_title_keeps_its_count() {
   TEST_ASSERT_EQUAL_INT(226, sheet::kTitleW);
 }
 
+// A message with one name in it (librarytext::nameIn(), a dialog's title:
+// bt.forget_title's "Forget {0}?" here): a long name is cut to what the
+// words leave, never the words (the message's tail after {0} ends it), in
+// every language; a short one is whole, as the message formats it.
+void test_name_in_cuts_only_the_name() {
+  const Vlw bold(kVlwSansBold16);
+  const textfit::Font f = viewOf(bold);
+  const std::string longName = "Somebody's Very Long Bluetooth Headphones With A Name That Goes On";  // 66 characters
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    // The words around {0}: the template's head and tail.
+    const std::string tmpl = tr(S::bt_forget_title);
+    const size_t at = tmpl.find("{0}");
+    TEST_ASSERT_TRUE(at != std::string::npos);
+    const std::string head = tmpl.substr(0, at), tail = tmpl.substr(at + 3);
+    char t[96], plain[96];
+    librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, longName.c_str(), t, sizeof(t));
+    fits(bold, t, uitext::kDialogTitleW);
+    const std::string got = t;
+    TEST_ASSERT_TRUE_MESSAGE(got.compare(0, head.size(), head) == 0, t);  // the words before it whole
+    TEST_ASSERT_TRUE_MESSAGE(got.size() >= tail.size() && got.compare(got.size() - tail.size(), tail.size(), tail) == 0,
+                             t);                                           // ... and after it
+    TEST_ASSERT_TRUE_MESSAGE(got.find("\xE2\x80\xA6") != std::string::npos, t);  // the name cut
+    TEST_ASSERT_TRUE_MESSAGE(got.size() > head.size() + tail.size() + 3, t);   // some of it shows
+    // A short name: whole, the message as it is.
+    librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, "Sony", t, sizeof(t));
+    uistr::trf(plain, sizeof(plain), S::bt_forget_title, "Sony");
+    TEST_ASSERT_EQUAL_STRING(plain, t);
+  }
+  uistr::setLang(uistr::Lang::En);
+  char t[96];
+  librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, longName.c_str(), t, sizeof(t));
+  const size_t len = strlen(t);
+  TEST_ASSERT_TRUE_MESSAGE(len > 7 && strncmp(t, "Forget ", 7) == 0 && strcmp(t + len - 4, "\xE2\x80\xA6?") == 0, t);
+  librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, "Sony WH-1000XM4", t, sizeof(t));
+  TEST_ASSERT_EQUAL_STRING("Forget Sony WH-1000XM4?", t);
+  // No name, no room: the words alone.
+  librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, nullptr, t, sizeof(t));
+  TEST_ASSERT_EQUAL_STRING("Forget ?", t);
+  TEST_ASSERT_EQUAL_UINT(0, librarytext::nameIn(f, uitext::kDialogTitleW, S::bt_forget_title, "Sony", t, 0));
+}
+
+// A playlist's edit bar (uitext::plEditBarAt()): Remove N, ▲, ▼ and …, each
+// gap split at its middle, … to the screen's edge and a clamped right-edge
+// reading.
+void test_playlist_edit_bar_hits() {
+  using namespace uitext;
+  TEST_ASSERT_EQUAL_INT(0, plEditBarAt(0, false));
+  TEST_ASSERT_EQUAL_INT(0, plEditBarAt(kRemoveX + kRemoveW - 1, false));
+  TEST_ASSERT_EQUAL_INT(0, plEditBarAt(148, false));
+  TEST_ASSERT_EQUAL_INT(1, plEditBarAt(149, false));
+  TEST_ASSERT_EQUAL_INT(1, plEditBarAt(kPlUpX, false));
+  TEST_ASSERT_EQUAL_INT(1, plEditBarAt(204, false));
+  TEST_ASSERT_EQUAL_INT(2, plEditBarAt(205, false));
+  TEST_ASSERT_EQUAL_INT(2, plEditBarAt(kPlDownX + kPlIconW - 1, false));
+  TEST_ASSERT_EQUAL_INT(2, plEditBarAt(260, false));
+  TEST_ASSERT_EQUAL_INT(3, plEditBarAt(261, false));
+  TEST_ASSERT_EQUAL_INT(3, plEditBarAt(314, false));
+  TEST_ASSERT_EQUAL_INT(3, plEditBarAt(319, false));
+  TEST_ASSERT_EQUAL_INT(3, plEditBarAt(0, true));
+  TEST_ASSERT_EQUAL_INT(3, plEditBarAt(150, true));
+  // Each button's own pixels are its own.
+  for (int x = kRemoveX; x < kRemoveX + kRemoveW; ++x) TEST_ASSERT_EQUAL_INT(0, plEditBarAt(x, false));
+  for (int x = kPlUpX; x < kPlUpX + kPlIconW; ++x) TEST_ASSERT_EQUAL_INT(1, plEditBarAt(x, false));
+  for (int x = kPlDownX; x < kPlDownX + kPlIconW; ++x) TEST_ASSERT_EQUAL_INT(2, plEditBarAt(x, false));
+  for (int x = kPlMoreX; x < kPlMoreX + kPlIconW; ++x) TEST_ASSERT_EQUAL_INT(3, plEditBarAt(x, false));
+  // The bar's geometry: the Queue's Remove, then three 50 px buttons to x 314.
+  TEST_ASSERT_EQUAL_INT(152, kPlUpX);
+  TEST_ASSERT_EQUAL_INT(208, kPlDownX);
+  TEST_ASSERT_EQUAL_INT(264, kPlMoreX);
+  TEST_ASSERT_EQUAL_INT(314, kPlMoreX + kPlIconW);
+}
+
+// Remove N's label (uitext::removeLabel(), the Queue's bar and a playlist's):
+// Bold beside the trash up to 104 px, Bold alone up to 132, Small past it.
+void test_remove_label_rule() {
+  using uitext::RemoveLabel;
+  TEST_ASSERT_EQUAL_INT(104, uitext::kRemoveIconTextW);
+  TEST_ASSERT_EQUAL_INT(132, uitext::kRemoveAloneW);
+  TEST_ASSERT_TRUE(uitext::removeLabel(0) == RemoveLabel::BesideIcon);
+  TEST_ASSERT_TRUE(uitext::removeLabel(104) == RemoveLabel::BesideIcon);
+  TEST_ASSERT_TRUE(uitext::removeLabel(105) == RemoveLabel::Bold);
+  TEST_ASSERT_TRUE(uitext::removeLabel(132) == RemoveLabel::Bold);
+  TEST_ASSERT_TRUE(uitext::removeLabel(133) == RemoveLabel::Small);
+  TEST_ASSERT_TRUE(uitext::removeLabel(400) == RemoveLabel::Small);
+}
+
 // Device info (Output > About > Device info): About's row to it, the
 // page's header, and every row with the widest facts the firmware can
 // give (app/Diagnostics' names, Arduino's chip models): the label in
@@ -5401,10 +5489,13 @@ void test_view_tiles_hits_on_both_panels() {
 // tracks of DurationBook's longest, 65,535 s, one untimed: "5,000 tracks ·
 // 91020 h 50+ min") in whichever form playlist::subText() chose for that
 // room (French and Polish drop the time there), and the count alone, the
-// floor; the page header's line whole in its room (no crumb there:
-// headerRight(0) - 28, LibraryPage::header()'s lineW()); the heading in
-// what the widest count leaves it beside the rail (kSectionTitleW), the
-// count at 200 in its own (Small, kSectionCountW).
+// floor; the page header's line whole in its room with no Edit pill (no
+// crumb there: headerRight(0) - 28, LibraryPage::header()'s lineW(); behind
+// the fence or with no store); the heading in what the widest count leaves
+// it beside the rail (kSectionTitleW), the count at 200 in its own (Small,
+// kSectionCountW). Beside the Edit pill, on every readable playlist of this
+// player, the room is headerRight(pillW(Edit)) - 28, 195-220 px, where the
+// time may give way: test_ui_playlists' test_edit_header_fits checks that.
 void test_playlists_view_rows_fit() {
   using namespace uitext;
   const Vlw body(kVlwSans16), small(kVlwSans13), bold(kVlwSansBold16);
@@ -5437,7 +5528,7 @@ void test_playlists_view_rows_fit() {
     // The row's form is the whole line or the count alone, never a cut one.
     TEST_ASSERT_TRUE_MESSAGE(std::strcmp(row, whole) == 0 || std::strcmp(row, alone) == 0, row);
     if (std::strcmp(row, whole) != 0) ++timeDropped;
-    // The page's header: whole in every language at the caps.
+    // The page's header with no Edit pill: whole in every language at the caps.
     spare(small, whole, headerLineW);
     spare(bold, tr(S::playlist_on_this_player), kSectionTitleW);
     spare(small, uistr::grouped(playlist::kMaxPlaylists).str(), kSectionCountW);
@@ -6388,6 +6479,9 @@ int main(int, char**) {
   RUN_TEST(test_folder_header_counts_fit);
   RUN_TEST(test_library_header_lines);
   RUN_TEST(test_hold_title_keeps_its_count);
+  RUN_TEST(test_name_in_cuts_only_the_name);
+  RUN_TEST(test_playlist_edit_bar_hits);
+  RUN_TEST(test_remove_label_rule);
   RUN_TEST(test_right_half_neighbours_survive_the_lab_panel);
   RUN_TEST(test_library_rows_from_tags);
   RUN_TEST(test_library_rows_from_paths);

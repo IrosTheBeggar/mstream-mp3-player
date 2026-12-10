@@ -198,6 +198,15 @@ enum class S : uint16_t {
   playlist_pick_title,  // Add to playlist
   playlist_already_in,  // Already in: {0}
   playlist_tracks_full,  // Playlist full: {0} tracks at most
+  playlist_rename,  // Rename…
+  playlist_delete,  // Delete playlist…
+  playlist_delete_confirm_title,  // Delete {0}?
+  playlist_delete_confirm_body,  // Its {0} tracks stay on the card; only the list goes.
+  playlist_delete_confirm_button,  // Delete
+  playlist_deleted,  // Deleted: {0}
+  playlist_renamed,  // Renamed to: {0}
+  playlist_edit_hint,  // Tap tracks to pick them
+  playlist_not_deleted,  // Couldn't delete it from the card
   library_action_play,  // Play
   library_action_play_next,  // Play next
   library_action_queue,  // + Queue
@@ -819,7 +828,7 @@ enum class S : uint16_t {
   month_nov,  // Nov
   month_dec,  // Dec
 };
-inline constexpr unsigned kStrings = 810;
+inline constexpr unsigned kStrings = 819;
 
 // The languages, English first: the mobile app's ten (one without a
 // catalogue yet draws English), and the pseudo-locale where UISTR_PSEUDO

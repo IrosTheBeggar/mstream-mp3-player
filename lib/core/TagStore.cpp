@@ -495,6 +495,28 @@ bool replace(Fs& fs, const Names& n) {
   return fs.rename(n.tmp, n.path);
 }
 
+bool retire(Fs& fs, const Names& n, const char* victim) {
+  Asking a(fs);
+  const Fs::Entry v = a.ask(victim);
+  if (a.failed()) return false;
+  if (!v.there) return true;
+  const uint32_t c = v.firstCluster;
+  bool shared = false;
+  if (c != 0) {
+    if (std::strcmp(victim, n.path) != 0) {
+      const Fs::Entry path = a.ask(n.path);
+      shared = path.there && path.firstCluster == c;
+    }
+    if (!shared && std::strcmp(victim, n.tmp) != 0) {
+      const Fs::Entry tmp = a.ask(n.tmp);
+      shared = tmp.there && tmp.firstCluster == c;
+    }
+    if (!shared) shared = twinShares(a, n, c, 0);
+  }
+  if (a.failed()) return false;
+  return shared ? toTwin(a, n, victim) : fs.remove(victim);
+}
+
 uint32_t collectTwins(Fs& fs, const Names& n, bool* unread) {
   Asking a(fs);
   const uint32_t left = collectTwinsOf(a, n);

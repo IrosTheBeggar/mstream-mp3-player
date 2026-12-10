@@ -87,8 +87,12 @@ using uistr::S;
 // in the byte after newPlaylistAsk_); the hold sheets' split row is the
 // Sheet's byte after up_; the toast's Undo owner a bit of its look byte;
 // the picker's push, due once a sheet's answer is done, the Ui's byte
-// after underOwed_. A byte that isn't accounted for fails here: it goes to
-// the owner with the figure, not into the carve.
+// after underOwed_. The playlists' step 2c (2026-12-09): no growth: a
+// playlist page's edit mode is a PSRAM object (PlaylistEditor: its ticks,
+// the doc they are over, what its sheet and dialog ask, the bar's press),
+// its pointer in the 4 B after fps_; the rename pad's playlist is the
+// PSRAM pad's. A byte that isn't accounted for fails here: it goes to the
+// owner with the figure, not into the carve.
 static_assert(sizeof(Ui) == 9640, "ui::Ui is 9,640 B (every byte of it is the owner's call: say what changed)");
 static_assert(sizeof(Ui) + 12 <= 9728, "ui::Ui has left the 9,728 B carve the owner allowed it");
 static_assert(kLibrarySegments == nvslayout::kLibraryViews, "NVS \"ui\"/\"lib_view\" keeps every Library view");
@@ -656,14 +660,14 @@ void Ui::autoDjToast(const char* text, bool switchedOn) {
 autodjview::NewsWait::Up Ui::djUp() const {
   autodjview::NewsWait::Up up;
   up.editor = filters_.up();
-  up.undo = toast_.up() && toast_.offersUndo();  // (a playlist add's Undo too)
+  up.undo = toast_.up() && toast_.offersUndo();  // (a playlist change's Undo too)
   up.toast = toast_.up();
   return up;
 }
 
 void Ui::autoDjNews(uint8_t news, uint32_t few) {
   // An Undo toast up (a Play's, the button's, "Auto DJ from here"'s, a
-  // playlist add's): what Auto DJ says waits until it goes, so its Undo
+  // playlist change's): what Auto DJ says waits until it goes, so its Undo
   // stays offered for its 4 s (a pick lands half a second after a
   // one-track Play starts). The failure pause, a note, at once. The mood
   // filters' editor up: all of it waits, the failure pause too
@@ -716,6 +720,9 @@ void Ui::showTop() {
   searchEdge();
   // No tab keeps the playlist picker (its stash goes with it).
   playlistPickEdge();
+  // No edit mode outlives a navigation (its band is this function's to set,
+  // below).
+  playlistEditEdge("its page left (a navigation)");
   // A page that shortened the list band (the Queue's selection mode) has
   // let it go in leave(); be sure. The Library's status line (updateStatus())
   // gets its shorter band here, before the page's first frame: it used to
@@ -2038,15 +2045,16 @@ void Ui::loop(uint32_t nowMs) {
   if (host_.statsNews()) statsNewsPass(clockSet ? "the clock set since its ask" : "the stats' news");
   // The playlists' news, the same way: the folder changed under a block
   // the Playlists view, a playlist's page or the picker showed (a create,
-  // an add, its Undo, the console's Yn, Ye, Ya and Yu too; a listing that
-  // promoted a cut write's tmp): the page shown reads anew now, dark or
-  // under a modal too, before any draw from its old layout (a glance's
-  // wake, a sheet's row that opens a modal). An add's Undo reads its own
-  // at once (undoPlaylistAdd()), a pick and the pad's Save theirs before
-  // the page under enters. The memory check's give-back (and the console's
-  // Yg) is read in its own pass, by dropSearchPages() after the card
-  // tasks', so the next pass's input, routed before this, meets the new
-  // layout too.
+  // an add, an edit, a rename, a delete or an Undo; the console's Yn, Ye,
+  // Ya, Yx, Ym, Yr, Yd and Yu too; a listing that promoted a cut write's
+  // tmp): the page shown reads anew now, dark or under a modal too, before
+  // any draw from its old layout (a glance's wake, a sheet's row that opens
+  // a modal). A change's Undo reads its own at once (undoPlaylistAdd()),
+  // and so do an edit, a rename and a delete in their own acts; a pick and
+  // the pad's Save read theirs before the page under enters. The memory
+  // check's give-back (and the console's Yg) is read in its own pass, by
+  // dropSearchPages() after the card tasks', so the next pass's input,
+  // routed before this, meets the new layout too.
   playlistsNewsPass("the playlists' news");
   snapshotUs = micros() - passT0;
   // The first boot, its language picked (or its picker left), and the
@@ -2541,6 +2549,15 @@ void Ui::route(const InputEvent& e) {
       // (test_hold_button's Asker::route() models this: keep it in step.)
       touch_ = TouchOn::None;
       Serial.println("[ui] format: a touch right after the second question opened, ignored");
+    } else if (dialog_.up() && ownDialog_ == OwnDialog::None &&
+               static_cast<int32_t>(e.ms - sheetOpenedMs_) < static_cast<int32_t>(Sheet::kSettleMs)) {
+      // A dialog whose opening stamps the settle (a playlist's delete, asked
+      // from the More sheet's row): a touch this soon after is the finger
+      // that tapped the row coming back (a double tap would land on Delete):
+      // it goes nowhere. Any other dialog's stamp is a sheet's, older than
+      // the settle by the time a row's tap opens it.
+      touch_ = TouchOn::None;
+      Serial.println("[ui] dialog: a touch right after it opened, ignored");
     } else if (dialog_.up()) {
       touch_ = TouchOn::Dialog;
     } else if ((sheet_.up() || sleepSheet_.up() || filters_.up() || jumpGrid_.up() || tiles_.up() || names_ ||
@@ -2793,7 +2810,7 @@ void Ui::route(const InputEvent& e) {
         const bool sleepButton = hit == Toast::kHitExtend || hit == Toast::kHitTurnOff;
         const bool refused = sleepButton && SleepTimer::toastTap(e.x, e.atRightEdge(), host_.touchLandedUnattended()) ==
                                                 SleepTimer::ToastButton::None;
-        // (A playlist add's Undo ticks where it acts: refused, its miss buzz alone.)
+        // (A playlist change's Undo ticks where it acts: refused, its miss buzz alone.)
         if (!refused && !(hit == 2 && toast_.undoesPlaylist())) tick();
         if (refused) {
           toast_.draw(0);
@@ -2802,7 +2819,7 @@ void Ui::route(const InputEvent& e) {
           uncover(was);
           host_.sleepChoose(hit == Toast::kHitExtend ? SleepSheet::kExtend : SleepSheet::kTurnOff);
         } else if (hit == 2 && toast_.undoesPlaylist()) {
-          undoPlaylistAdd(was);  // a playlist add's: the store's, not the queue's
+          undoPlaylistAdd(was);  // a playlist change's: the store's, not the queue's
         } else if (hit == 2) {
           const bool shuffled = player_.shuffle();
           // (An add that pushed out what played: those come back where they were.)
@@ -2904,6 +2921,9 @@ void Ui::suspend() {
   toast_.hide();
   hud_.hide();
   if (page_) page_->leave();
+  // No edit mode outlives another screen (resume()'s showTop() draws the
+  // page plain, its rows where they were).
+  playlistEditEdge("another screen took the display");
   // The picker never outlives what took the display: popped, its stash
   // dropped; resume()'s showTop() shows the page under it.
   if (playlistPickShown()) {

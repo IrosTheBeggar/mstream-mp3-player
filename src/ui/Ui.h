@@ -29,6 +29,7 @@
 #include "ui/Overlays.h"
 #include "ui/Page.h"
 #include "ui/Pages.h"
+#include "ui/PlaylistEditor.h"
 #include "ui/TabBar.h"
 #include "ui/Thumbs.h"
 #include "ui/UiHost.h"
@@ -428,10 +429,12 @@ public:
   // playlist picker's New playlist row: Save makes the playlist of the
   // picker's item (its stash: UiHost::playlistStash(), the picker's, never
   // dropped by the pad), the picker goes, "Added N tracks to" over its
-  // name, View; ‹ goes back to the picker. The default name's number from
-  // the store's list, held for the pad's life (made now when none is held:
-  // its close gives it back). Refused (a toast): the fence, no store, no
-  // memory for it. A touch within Sheet::kSettleMs goes nowhere. True: up.
+  // name, View and Undo (it deletes the new playlist if it is as made); ‹
+  // goes back to the picker. Rename (openRenamePad()): prefilled, no hint,
+  // Save renames. The default name's number from the store's list, held for
+  // the pad's life (made now when none is held: its close gives it back).
+  // Refused (a toast): the fence, no store, no memory for it. A touch within
+  // Sheet::kSettleMs goes nowhere. True: up.
   bool openNamePad(NamePad::For what);
   // ---- the playlist picker (PageKind::PlaylistPick; ui/UiPlaylistPick.cpp) ----
   // "+ Playlist…" (a hold sheet's right half: LibraryTabPage::act()) and
@@ -452,6 +455,52 @@ public:
   // rows: UiHost::playlistStash(), filled): the picker pushed once the
   // sheet's answer is done.
   void pickStashed() { pickDue_ = true; }
+  // ---- a playlist page's edit mode (ui/UiPlaylistEdit.cpp,
+  // ui/UiPlaylistEditMore.cpp; ui/PlaylistEditor) ----
+  // The editor while edit mode is on (null: off): the page shown is its
+  // playlist's (every navigation ends it).
+  PlaylistEditor* playlistEditor() const { return plEditor_; }
+  // The Edit pill (and uiYe): edit mode on the shown playlist page: its
+  // editor (PSRAM), the ticks over the doc's rows (none), the band 126 px
+  // with the bar under it, the list without its top bar (the same rows kept
+  // on screen), the header and the bar drawn. Refused: the fence (a toast),
+  // no store (amber), the playlist not read (the miss buzz), no memory (a
+  // toast).
+  void beginPlaylistEdit();
+  // Its ✕ (and uiYe): edit mode off: the editor given back, the band whole,
+  // the top bar back, the header drawn. (`why`: its line.)
+  void endPlaylistEdit(const char* why);
+  // The page's enter() (the store's news re-reads it: the editor outlives
+  // that): no doc, edit mode ends; the doc changed under it (another seq,
+  // line or row count, or its rows in another order), its ticks cleared;
+  // the band kept at 126.
+  void playlistEditEntered();
+  // The bar as the editor and the doc say (LibraryPage::repaint(), a
+  // toggle, the wake).
+  void drawEditBar();
+  // Every event of a touch that went down on the bar
+  // (LibraryPage::onEvent()): a Down presses Remove (some ticked), ▲ or ▼
+  // (a move that way changes something) or … (always); the Tap acts where
+  // it went down (tick, then Remove, the move, or the More sheet), drawn
+  // unpressed first; a drag, a release or a cancel unpresses.
+  void editBarEvent(const InputEvent& e);
+  // A row ticked or unticked (ListView's tap in selection mode): the bar
+  // and the header's count.
+  void editToggled();
+  // The header's All / None.
+  void editAll();
+  // The More sheet's answer (LibraryPage::onSheet() while its editor asks):
+  // Rename… opens the rename pad, Delete playlist… the dialog; -1 nothing.
+  // (ui/UiPlaylistEditMore.cpp)
+  void editSheetAnswer(int choice);
+  // The delete dialog's answer (LibraryPage::onDialog()): Delete (1)
+  // deletes it. (ui/UiPlaylistEditMore.cpp)
+  void editDialogAnswer(int button);
+  // The name pad in rename mode for playlist `id` (its page's doc held):
+  // prefilled with its name, no hint; Save renames it
+  // (UiHost::playlistRename()). Refused: openNamePad()'s, or the doc not
+  // that playlist's (a toast). True: up. (ui/UiPlaylists.cpp)
+  bool openRenamePad(uint32_t id);
   // A stats page comes up (StatsPage::enter()): what every page of the Library
   // tab does on its way in, the albums' filter on a card it can't filter
   // goes (docs/MOOD-FILTERS.md 4.2).
@@ -486,10 +535,10 @@ public:
   // after its step): one toast (autodjview::newsToast(): a note for the
   // failure pause and for few tracks fitting its mood filter, `few` of
   // them now: autodjview::fewCount()). While a toast with Undo is up (the
-  // queue's or a playlist add's), it waits until that goes (the failure
+  // queue's or a playlist change's), it waits until that goes (the failure
   // pause doesn't); the queue's Undo tapped drops it (but Few:
-  // NewsWait::undone()), a playlist add's Undo keeps it all, shown once its
-  // answer goes (NewsWait::afterToast()). While the mood filters' editor
+  // NewsWait::undone()), a playlist change's Undo keeps it all, shown once
+  // its answer goes (NewsWait::afterToast()). While the mood filters' editor
   // is up, all of it waits until the editor goes, the failure pause too
   // (MOOD-FILTERS.md 4.5); Auto DJ's editor closed on a change drops the
   // filter's own news that waited (the change says its own, from its
@@ -500,7 +549,7 @@ public:
   // a Library add, nor scrolled to (queueview::AddedMark).
   queueview::QuietKeys djKeys() const;
   // The console's qu undid the queue's last edit: the queue's Undo toast
-  // still up goes at the next pass (a playlist add's stays), and its line
+  // still up goes at the next pass (a playlist change's stays), and its line
   // says so (UndoWatch).
   void queueUndone() { undoWatch_.undone(); }
   // Auto DJ's pick dropped the queue's undo (QueueModel::appendQuiet()):
@@ -657,7 +706,8 @@ private:
   // pickStashed(): route()), in the byte before sheetOpenedMs_ (no growth).
   bool pickDue_ = false;
   // (The settle: Sheet::kSettleMs; the sleep sheet's, the editor's, the
-  // jump grid's, the name pad's, the playlist picker's.)
+  // jump grid's, the name pad's, the playlist picker's, a playlist's delete
+  // dialog's.)
   uint32_t sheetOpenedMs_ = 0;
   // The shuffle mode the last pass saw, and a qu since: when the queue's
   // undo goes (a toggle drops it, qu uses it), the queue's Undo toast up
@@ -673,8 +723,8 @@ private:
   // rule for showTop(), updateStatus() and redrawAll(), so the band is
   // never shortened by one and given back by another (no flash on a push
   // or a Back between Week and the hub). Never on a playlist's page either
-  // (2c's edit band is its own there), nor on the picker; the Playlists
-  // root keeps it.
+  // (its edit mode's band is its own there), nor on the picker; the
+  // Playlists root keeps it.
   bool statusLineFor(const Page* p) const {
     return (p == &libraryPage_ || p == &statsPage_) && !browse_ && statsview::statusLineOn(nav_.top().kind) &&
            nav_.top().kind != static_cast<uint8_t>(PageKind::Playlist) &&
@@ -807,18 +857,19 @@ private:
   // "Made" over its name, for FromPicker, the picker gone (the page under
   // it entered anew) with "Added N tracks to" (or "Added n of m to", of
   // `offered`: the stash's whole count, read before the create) over the
-  // name and View; Full, the fence's refusals, no memory and the rest, the
-  // pad closed and its toast. A frame of its own (its text buffer never
-  // under the create).
+  // name, View and Undo (the store's Made record: Undo deletes it if it is
+  // as made); Full, the fence's refusals, no memory and the rest, the pad
+  // closed and its toast. A frame of its own (its text buffer never under
+  // the create). (A rename's Save is renameFromPad()'s.)
   __attribute__((noinline)) void playlistSaved(const playlist::Made& m, const char* name, bool fromPicker,
                                                uint32_t offered);
-  // "what: name" on two lines (Toast::kLookTwoLines); `view`: View opens
-  // playlist `id` (its glyph, 4 s). `undo`: its Undo is the add's
-  // (Toast::kLookPlaylistUndo; viewKey_ the playlist), its 4 s from
-  // millis() (the add's card work and the page under's re-entry ran since
-  // nowMs_ was read). `atMs`, without Undo: as toast()'s (the picker's
-  // create, after its back()). Not an add to the queue (AddedMark
-  // untouched).
+  // `text` on two lines when it has ": " ("what: name",
+  // Toast::kLookTwoLines), else on one (a Remove's "Removed 3 tracks");
+  // `view`: View opens playlist `id` (its glyph, 4 s). `undo`: its Undo is
+  // the store's last change's (Toast::kLookPlaylistUndo; viewKey_ the
+  // playlist), its 4 s from millis() (the change's card work and the page
+  // under's re-entry ran since nowMs_ was read). `atMs`, without Undo: as
+  // toast()'s. Not an add to the queue (AddedMark untouched).
   void playlistToast(const char* text, uint32_t id, bool view, bool undo = false, uint32_t atMs = 0);
   // The toast's View (and uiY<8 hex>): playlist `id`'s page over the
   // Playlists root (the view not saved: a jump, as Now Playing's Go to).
@@ -846,16 +897,20 @@ private:
   // "Already in: X", "Playlist full: 5000 tracks at most"; the refusals'
   // and failures' notes.
   __attribute__((noinline)) void playlistAdded(const playlist::Added& a);
-  // The toast's Undo of a playlist add (route(), its hit 2 with
+  // The toast's Undo of a playlist's last change (an add, the picker's New,
+  // a rename, a remove, a delete: route(), its hit 2 with
   // Toast::undoesPlaylist(); the console's uiYu): UiHost::playlistUndo(the
   // toast's playlist). Refused before any card call (the fence, the card
   // held, no memory): the toast stays, its Undo still offered (a miss
-  // buzz). Else the store's news taken now (the shown page reads anew),
-  // then its answer ("Undone", "Nothing to undo", amber "not saved"), timed
-  // from millis() (the card work not counted), and Auto DJ's news that
-  // waited shown after it (NewsWait::afterToast()). Not the queue's: no
-  // player_.undo(), no djNews_.undone(). `was`: the toast's bottom before
-  // (uncover()).
+  // buzz). Else the store's news taken now (the shown page reads anew; but
+  // an Ok Undo of the picker's New closes that playlist's page, as a delete
+  // does: shown, by back(), the Playlists view under it listing anew;
+  // elsewhere on the Library tab, taken off its stack), then its answer
+  // ("Undone", "Nothing to undo", amber "not saved"), timed from millis()
+  // (the card work not counted), and Auto DJ's news that waited shown after
+  // it (NewsWait::afterToast()). Not the queue's: no player_.undo(), no
+  // djNews_.undone(). `was`: the toast's bottom before (uncover()). (Its
+  // name is from when an add was all it undid.)
   __attribute__((noinline)) void undoPlaylistAdd(int was);
   // The picker's stash gone under it (UiHost::playlistStashed() 0 with a
   // picker shown: the library update's memory check took it back, or a new
@@ -872,18 +927,84 @@ private:
   // was taken back, or the folder changed under it), once a pass before
   // the dark's return and the modal's check, in the memory check's own
   // pass (dropSearchPages(): before the next pass's input), on the wake,
-  // and at a playlist add's Undo (undoPlaylistAdd()): a shown Playlists
-  // root, playlist's page or picker left and entered again
-  // (statsEnter()'s way: nothing drawn under a modal), so it reads anew and
-  // its list is laid out afresh (the stats' news pass's answer to a block
-  // that goes while its page shows).
+  // at a playlist change's Undo (undoPlaylistAdd(); but a new playlist's
+  // Undo with its page shown takes the news, then back()), and after an
+  // edit, a rename or a delete that found the file changed or whose write
+  // failed (their callers, before the answer's text): a shown Playlists root,
+  // playlist's page or picker left and entered again (statsEnter()'s way:
+  // nothing drawn under a modal), so it reads anew and its list is laid out
+  // afresh (the stats' news pass's answer to a block that goes while its
+  // page shows). A playlist's page re-entered keeps its edit mode while
+  // its playlist reads (playlistEditEntered(): its ticks cleared if its
+  // rows changed; ended when no doc is read, as after a console Yd/Yu or a
+  // failed re-read, or with no memory for its ticks).
   void playlistsNewsPass(const char* why);
-  // uiY: the playlists' state (no wake; the picker and the toast's Undo
-  // owner among it), uiYv the Playlists view, uiY<8 hex> a playlist's
-  // page, uiYn the name pad for a new playlist, uiYq the playlist picker
-  // for the whole queue, uiYk<keys> the pad's keys, uiYs its Save, uiYc its
-  // ‹ (the picker's own forms: playlistPickCommand(), asked first).
+  // uiY: the playlists' state (no wake; the picker, edit mode, the toast's
+  // Undo owner and the store's last change among it), uiYv the Playlists
+  // view, uiY<8 hex> a playlist's page, uiYn the name pad for a new
+  // playlist, uiYq the playlist picker for the whole queue, uiYk<keys> the
+  // pad's keys (uiYk! empties it, as delete's hold), uiYs its Save, uiYc its
+  // ‹ (edit mode's forms, uiYe…: playlistEditCommand(), asked first; then
+  // the picker's own: playlistPickCommand()).
   void playlistsCommand(const char* a);
+  // ---- a playlist page's edit mode (ui/UiPlaylistEdit.cpp,
+  // ui/UiPlaylistEditMore.cpp) ----
+  // The editor given back (no drawing; `why`: its line).
+  void closePlaylistEditor(const char* why);
+  // showTop()'s edge, after the picker's, and suspend()'s (after the page's
+  // leave()): no edit mode outlives a navigation or another screen (the
+  // next page's band is showTop()'s); the page's entry, if still on the
+  // Library tab's stack, gets back the top bar's row in the scroll its
+  // leave() saved.
+  void playlistEditEdge(const char* why);
+  // The bar's Remove: the ticked rows out of the file now
+  // (UiHost::playlistRemove()); a file found changed or a write that
+  // failed: the page read again here (playlistsNewsPass()), then the
+  // answer, editAnswered(). A frame of its own (the Edited on the card
+  // chain; no text).
+  __attribute__((noinline)) void editRemove();
+  // The bar's ▲ / ▼: the ticked rows one place (UiHost::playlistMove(): the
+  // ticks follow); as editRemove().
+  __attribute__((noinline)) void editMove(bool up);
+  // The bar's …: the More sheet over the page (its owner the page), titled
+  // with the name: Rename…, Delete playlist… (red).
+  void openEditMore();
+  // An edit's answer, after its write and any re-read (no card work here:
+  // its text never over the card): Ok, the news taken, the ticks (a Remove:
+  // all clear over the new rows), seq, lines and digest from the new doc,
+  // the list, the bar and the header, a Remove's toast "Removed N tracks"
+  // with Undo (4 s from millis()), a move's block on screen (else the
+  // nearest: playlistedit::revealAfterMove()) kept in view and a
+  // playlist Undo toast hidden (its record went with the write); the
+  // refusals' and failures' notes (a file read again: the buzz when it
+  // reads, "Can't read" when it doesn't).
+  __attribute__((noinline)) void editAnswered(const playlist::Edited& r, bool remove, bool up);
+  // (ui/UiPlaylistEditMore.cpp:) the delete dialog ("Delete <name>?", its
+  // body, Cancel / Delete), a frame of its own for its 352 B of text; the
+  // settle stamped (a touch within Sheet::kSettleMs goes nowhere: route()).
+  __attribute__((noinline)) void askDeletePlaylist();
+  // The dialog's Delete: UiHost::playlistDelete(), the news taken, back()
+  // to the Playlists view (the edge ends edit mode; the view lists, purging
+  // the other trash), then playlistDeletedToast().
+  __attribute__((noinline)) void deletePlaylist(uint32_t id, const char* name);
+  // "Deleted: <name>" with Undo (4 s from millis()). A frame of its own
+  // (its text).
+  __attribute__((noinline)) void playlistDeletedToast(const char* name, uint32_t id);
+  // (ui/UiPlaylists.cpp:) the rename pad's Save: an unchanged name closes
+  // it quietly; else UiHost::playlistRename(); a file found changed or a
+  // write that failed: the page read again here (under the pad); then
+  // playlistRenamed(). A frame of its own (off savePlaylistName()'s: the
+  // create's chain keeps its size).
+  __attribute__((noinline)) void renameFromPad();
+  // The rename's answer (no card work here): Taken, the amber "Name in
+  // use" (the pad stays); Same, the pad closed quietly; Ok, the pad closed,
+  // the news taken, the page drawn again (edit mode kept), "Renamed to:
+  // <name>" with Undo; a file read again that reads: the pad stays, the
+  // buzz (Save again); the refusals' and failures' notes, the pad closed.
+  __attribute__((noinline)) void playlistRenamed(const playlist::Edited& r, const char* name);
+  // The console's uiYe forms (ui/UiPlaylistEditMore.cpp; Ui::command() asks
+  // it first). True: one of them.
+  bool playlistEditCommand(const char* a);
 
   UiHost& host_;
   Input& input_;
@@ -1050,6 +1171,9 @@ private:
   uint32_t framesWindowStart_ = 0;
   uint32_t framesInWindow_ = 0;
   float fps_ = 0;
+  // A playlist page's edit mode (PSRAM, made at its Edit pill:
+  // beginPlaylistEdit()), in the 4 B after fps_ (no growth).
+  PlaylistEditor* plEditor_ = nullptr;
   // What a loop pass costs (console ui, then counted again): the longest
   // pass and event, each part's longest, the mean pass; a pass or an
   // event over kSlowPassUs is logged as it happens ("[ui] slow pass").

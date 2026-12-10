@@ -18,6 +18,8 @@
 #include "SpeakerPace.h"
 #include "StatsView.h"
 
+class BitSet;  // (by reference only: a playlist page's ticks, lib/core BitSet)
+
 // What the UI reads of the rest of the firmware, and the few things it asks
 // of it. main.cpp implements UiHost; the UI takes one AppState snapshot a
 // loop pass (spec §10.1), and every screen redraws only what differs from
@@ -399,15 +401,18 @@ public:
 
   // ---- playlists (app/PlaylistStore; docs/ARCHITECTURE.md "Playlists") ----
   // This player's playlists, /.player/playlists/<8 hex>.txt on the card. Every block is the store's
-  // (PSRAM), made on the listener's own navigation and given back at its end (nothing held): the
-  // list (the Playlists view's or the playlist picker's while it shows, or the name pad's for the
-  // pad's life: read at its open when none is held, given back at its close), one playlist read
-  // whole (its page, or a Playlists row's sheet for the act), the playlist picker's item (made at
-  // "+ Playlist…", Now Playing's Add to playlist… or the Queue's Save as a playlist…, dropped when
-  // the picker closes); all given back by the library update's memory check (main.cpp's
-  // updateGiveBack()) and counted in its alsoFreed. Read anew at each draw and act, never kept. A
-  // new playlist is written whole beside the others; an add and its Undo rewrite a file (its tmp,
-  // then the swap), each at the tap.
+  // (PSRAM), made on the listener's own navigation and given back at its end: the list (the
+  // Playlists view's or the playlist picker's while it shows, or the name pad's for the pad's life:
+  // read at its open when none is held, given back at its close), one playlist read whole (its page,
+  // or a Playlists row's sheet for the act), the playlist picker's item (made at "+ Playlist…", Now
+  // Playing's Add to playlist… or the Queue's Save as a playlist…, dropped when the picker closes).
+  // But one: a Remove's Undo record (its rows' block, 10 B a removed row, up to 50 KB), kept past
+  // the page until the next change, its Undo, the memory check's give-back or the library update's
+  // fence (PlaylistStore::fenced()). All of them given back by the library update's memory check
+  // (main.cpp's updateGiveBack()) and counted in its alsoFreed. Read anew at each draw and act,
+  // never kept. A new playlist is written whole beside the others; an add and its Undo, a page's
+  // edit (Remove, ▲ / ▼), a rename, a delete and every Undo rewrite or rename a file (its tmp, then
+  // the swap; a delete one rename aside), each at the tap.
   // Each has a default that reads as a host with no store, so a host without them still builds.
   // The card's FatFs (not the flash fallback) and a store: playlists can be read and made.
   virtual bool playlistsAvailable() const { return false; }
@@ -421,7 +426,8 @@ public:
   // The list given back (its line); nothing held: nothing, no line.
   virtual void playlistsRelease(const char* why) { (void)why; }
   // How many <id>.txt (the view tile's count): the held list's, else one pass over the folder's names,
-  // kept until a create or another index. False: not known.
+  // kept until a create, a delete, a delete's or a new playlist's Undo, or another index. False: not
+  // known.
   virtual bool playlistsCount(uint32_t* n) {
     (void)n;
     return false;
@@ -467,24 +473,60 @@ public:
     a.id = id;
     return a;
   }
-  // The last add's Undo, if it was to playlist `id` (0: whichever it was) and its file is as the add
-  // left it: put back as it was (tmp, then the rename). The record goes once the file was asked
-  // (Ok, Changed, Missing, Failed); refused before that (Refused, NoStore, NoMemory, no card
-  // answering) it stays. The toast keeps its Undo only after Refused and NoMemory: a tap on it, or
-  // the console's Yu, takes the add back once the fence lifts or memory comes back. After no card
-  // answering the amber "not saved" note replaces it, and the card's return is a remount, after
-  // which the record answers Changed. (NoStore never follows an add: a store, once there, stays.)
+  // The shown page's playlist edited now (synchronous, its [playlist] line): the ticked rows (`ticks`, over
+  // the held doc's shown rows) out of the file; or moved one place up or down (the ticks follow on Ok).
+  // The held doc replaced by the new file's (no news for the page); the Undo record a Remove's, or dropped
+  // by a move.
+  virtual playlist::Edited playlistRemove(uint32_t id, const BitSet& ticks) {
+    (void)ticks;
+    return noEdit(id);
+  }
+  virtual playlist::Edited playlistMove(uint32_t id, BitSet& ticks, bool up) {
+    (void)ticks;
+    (void)up;
+    return noEdit(id);
+  }
+  // A new name (trimmed, valid), "in use" against the held list (the rename pad's) else a listing made for
+  // the call (its own id excepted, ASCII case-blind); the same name: Same, nothing written. The held doc
+  // (that playlist's) replaced by the renamed file's; the record a Rename's.
+  virtual playlist::Edited playlistRename(uint32_t id, const char* name) {
+    (void)name;
+    return noEdit(id);
+  }
+  // Playlist `id` put aside as <id>.del (its Undo renames it back); the held doc closed, the list freed
+  // (news); the record a Delete's (its .del kept from the listings' purge while it lasts).
+  virtual playlist::Edited playlistDelete(uint32_t id) { return noEdit(id); }
+  // What the Undo record is (uiY's line): its kind, `*id` its playlist.
+  virtual playlist::UndoKind playlistUndoKind(uint32_t* id) const {
+    if (id) *id = 0;
+    return playlist::UndoKind::None;
+  }
+  // The last change's Undo (an add, the picker's New, a rename, a remove, a delete), if it was playlist
+  // `id`'s (0: whichever: Yu) and its file is as the change left it: put back as it was (a rewrite
+  // through its tmp, then the swap; a delete's rename back). The record goes once the file was asked
+  // (Ok, Changed, Missing, CardFailed, Failed), but a delete's is kept on CardFailed or Failed (its .del
+  // perhaps the only copy; or a half rename back, the playlist back with its .del on its chain: Yu tries
+  // again); refused before that (Refused, NoStore, NoMemory, no card answering) it stays. The toast
+  // keeps its Undo only after Refused and NoMemory: a tap on it, or the console's Yu, takes the change
+  // back once the fence lifts (but a remove's: the fence drops its record,
+  // PlaylistStore::fenced(), so its toast then answers Nothing to undo) or memory comes back. After no
+  // card answering the amber "not saved" note replaces it, and the card's return is a remount, after
+  // which the record answers Changed (but a delete's: a rename back is safe). (NoStore never follows a
+  // change: a store, once there, stays.)
   virtual playlist::Undid playlistUndo(uint32_t id) {
     (void)id;
     return playlist::Undid::NoStore;
   }
   // A block the UI showed was taken back (the memory check, the console's Yg) or the folder changed
-  // under it (a create, an add or its Undo, the console's Yn/Ye/Ya/Yu, a listing that promoted a cut
-  // write's tmp): read again. True once each time. Its readers: the Ui's news pass, once a loop pass
-  // before the dark's return and the modal's check, in the memory check's own pass, and on the wake
-  // (Ui::playlistsNewsPass()); a New pad's Save on its Ok (Ui::playlistSaved()), and the pad's Save
-  // over the picker; a pick (Ui::playlistPicked()); the picker's give-back (Ui::dropPlaylistPick()).
-  // Each drops it, any news set before it with it: the page it opens reads anew.
+  // under it (a create, an add, an edit, a rename, a delete or an Undo, the console's
+  // Yn/Ye/Ya/Yx/Ym/Yr/Yd/Yu, a listing that promoted a cut write's tmp): read again. True once each
+  // time. Its readers: the Ui's news pass, once a loop pass before the dark's return and the modal's
+  // check, in the memory check's own pass, and on the wake (Ui::playlistsNewsPass()); a New pad's
+  // Save on its Ok (Ui::playlistSaved()), and the pad's Save over the picker; a pick
+  // (Ui::playlistPicked()); the picker's give-back (Ui::dropPlaylistPick()); an edit's, a rename's
+  // and a delete's own act; the Undo of the picker's New with that playlist's page shown
+  // (Ui::undoPlaylistAdd(): taken, then back(); its other answers go through the news pass). Each
+  // drops it, any news set before it with it: the page it opens reads anew.
   virtual bool playlistsTakeNews() { return false; }
 
   // ---- the speaker's pace, for a motion's line ----
@@ -498,6 +540,13 @@ public:
 
 protected:
   ~UiHost() = default;
+  // An edit's answer from a host with no store (the playlists' defaults).
+  static playlist::Edited noEdit(uint32_t id) {
+    playlist::Edited e;
+    e.what = playlist::Edited::What::NoStore;
+    e.id = id;
+    return e;
+  }
 };
 
 }  // namespace ui

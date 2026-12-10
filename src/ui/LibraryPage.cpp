@@ -5,8 +5,10 @@
 // review's grafts; the page's shape is in Pages.h): the root's view pill
 // and its header's search button, an artist, an album, all an
 // artist's tracks, a folder; this player's playlists (the Playlists view,
-// a playlist's page, a Playlists row's sheet, and the playlist picker:
-// what was held added to one of them, on any tab); the search's results,
+// a playlist's page and its edit mode's header, ticks and touches (the rest
+// of edit mode is the Ui's: ui/UiPlaylistEdit.cpp), a Playlists row's
+// sheet, and the playlist picker: what was held added to one of them, on
+// any tab); the search's results,
 // and the keys page's previews of them (drawPreviewRow(), drawPreviewLine();
 // the keys are SearchPage.cpp's); the Albums list's mood filter; and,
 // last in this file, the view tiles' faces (Ui's LibraryTiles overlay:
@@ -33,6 +35,7 @@
 #include "ui/Icons.h"
 #include "ui/LibraryParts.h"
 #include "ui/Pages.h"
+#include "ui/PlaylistEditor.h"
 #include "ui/Theme.h"
 #include "ui/Thumbs.h"
 #include "ui/Ui.h"
@@ -300,8 +303,15 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
   discs_.clear();
   if (kind_ == PageKind::Album && index()) discs_.set(*index(), id_);
   // (Before anything reads index(): a playlist's page has none until its
-  // playlist is read.)
-  if (kind_ == PageKind::Playlist) openPlaylist();
+  // playlist is read.) Then its edit mode, which a re-read keeps (the
+  // store's news: leave() and enter() again): its ticks over the doc read
+  // now (cleared when the rows changed), or edit mode ended (no doc); its
+  // band set before the list is attached (but under a modal: repaint()
+  // sets it once the modal goes).
+  if (kind_ == PageKind::Playlist) {
+    openPlaylist();
+    ui_.playlistEditEntered();
+  }
   notePlaying();
   if (root() && segment() == LibrarySegment::Folders && index()) {
     const uint32_t n = index()->treeTracks(LibraryIndex::rootFolder()).count;
@@ -319,6 +329,7 @@ void LibraryPage::enter(NavModel::PageRef& ref) {
                                           : "another index");
   }
   enterList(ref);
+  if (editor()) ui_.drawEditBar();  // (edit mode's bar, under its band)
 }
 
 void LibraryPage::leave() {
@@ -342,6 +353,21 @@ void LibraryPage::repaintHeader() {
   } else {
     ui_.drawHeader(header());
   }
+}
+
+// (QueuePage::repaint()'s order: the header, edit mode's bar, the rows.)
+// A playlist's page whose edit mode ended under a modal (the news pass's
+// re-read found no doc: Ui::playlistEditEntered() left the edit band then)
+// gets its band whole here, once the modal has gone (repaintUnder(), a
+// wake's redrawAll(), which draws the modal again after). (Its page never
+// has the status line: the whole band is its only one out of edit mode.)
+void LibraryPage::repaint() {
+  if (kind_ == PageKind::Playlist && !editor() && ui_.list().height() != ListView::kHeight) {
+    ui_.setListBand(ListView::kHeight);
+  }
+  repaintHeader();
+  if (editor()) ui_.drawEditBar();
+  ui_.repaintList();
 }
 
 // The search button, then the view pill: the root's header (the
@@ -484,17 +510,52 @@ Header LibraryPage::header() const {
       break;
     }
     case PageKind::Playlist: {
-      // Its name, then "24 tracks · 92 min" of the tracks the library lists
-      // (the time given way, never the count cut, in the second line's
-      // room: no crumb here, so about 282 px), or "No tracks yet"; nothing
-      // under the title while it isn't read.
       const playlist::Doc* d = playlistDoc();
       h.title = d ? d->name : tr(S::library_segment_playlists);
+      if (const PlaylistEditor* ed = editor()) {
+        // Edit mode (the playlists design's PlEdit): ✕, its name, and "3
+        // selected", or with none ticked "Tap tracks to pick them", beside
+        // the name when it fits whole there, else under it (subBelow, set
+        // above: never left out; under the name it has 187 px from x 36 to
+        // the pill in the narrowest language, which every language's line
+        // fits: test_ui_playlists' test_edit_header_fits, so never cut);
+        // the pill All, or None once every row is ticked; no pill with no
+        // rows. (subWhole does nothing while subBelow is set; without it,
+        // the line would be whole beside the name or left out.)
+        h.back = false;
+        h.cross = true;
+        h.subWhole = true;
+        const uint32_t n = ed->ticks.count();
+        const uint32_t shown = d ? d->shown : 0;
+        if (n) {
+          trnf(sub, subSize, S::queue_selected, n, n);
+        } else if (shown) {
+          trf(sub, subSize, S::playlist_edit_hint);
+        }
+        if (shown) {
+          h.right = tr(n == shown ? S::queue_none : S::queue_all);
+          h.rightMaxW = uitext::kQueuePillTextW;  // Small past it, as the Queue's
+          h.pressed = headerPressed_ == 2;
+        }
+        break;
+      }
+      // Its name, then "24 tracks · 92 min" of the tracks the library lists
+      // (the time given way, never the count cut, in the second line's
+      // room: no crumb here, so 282 px; beside the Edit pill what it leaves,
+      // 62-87 px less: about 219 in English), or "No tracks yet"; nothing
+      // under the title while it isn't read.
+      int room = lineW();
+      if (editPill()) {
+        h.right = tr(S::queue_edit);
+        h.rightMaxW = uitext::kQueuePillTextW;  // Small past it ("Wählen"), as the Queue's
+        h.pressed = headerPressed_ == 2;
+        room = uitext::headerRight(Header::pillW(h.right, uitext::kQueuePillTextW, false)) - 28;
+      }
       if (d && d->lines == 0) {
         h.sub = tr(S::playlist_no_tracks);
       } else if (d) {
         const textfit::Font small = Fonts::instance().fit(Font::Small);
-        playlist::subText(&small, lineW(), d->shown, d->knownS, d->untimed, sub, subSize);
+        playlist::subText(&small, room, d->shown, d->knownS, d->untimed, sub, subSize);
       }
       break;
     }
@@ -532,9 +593,15 @@ bool LibraryPage::update(uint32_t nowMs, bool frameDue, bool wholeRows) {
 
 void LibraryPage::onEvent(const InputEvent& e) {
   using T = InputEvent::Type;
+  // A playlist's edit mode: every event of a touch that went down on its
+  // bar (under the band) is the bar's, a drag's too (it scrolls nothing);
+  // a swipe up from the strip scrolls the list, even from under the bar
+  // (QueuePage's rules).
+  PlaylistEditor* const ed = editor();
   if (e.type == T::Down) {
-    touchInList_ = e.y >= ListView::kTop;
-    if (!touchInList_) {
+    if (ed) ed->onBar = e.y >= ListView::kTop + ui_.list().height();
+    touchInList_ = e.y >= ListView::kTop && !(ed && ed->onBar);
+    if (e.y < ListView::kTop) {
       if (root()) {
         // The search button (from the left edge), or the view pill (to the
         // right edge): searchlayout's split, at the gap's middle on a
@@ -550,14 +617,46 @@ void LibraryPage::onEvent(const InputEvent& e) {
     }
   } else if (e.type == T::DragStart && e.fromStrip) {
     touchInList_ = true;  // a swipe up from the strip: it scrolls the list
+    if (ed) ed->onBar = false;
+  }
+  if (ed && ed->onBar) {
+    ui_.editBarEvent(e);
+    return;
   }
   if (touchInList_) {
     ui_.list().onEvent(e);
+    // Edit mode: a row ticked or unticked (onTap()): the bar and the
+    // header's count.
+    if (e.type == T::Tap && editor()) ui_.editToggled();
     return;
   }
   if (e.type == T::Tap) {
     const int hit = headerPressed_;
     headerPressed_ = 0;
+    if (ed) {
+      // Edit mode's header: its ✕ ends it (the top bar back above the same
+      // rows), its pill ticks every row, or none.
+      if (hit == 1) {
+        ui_.tick();
+        ui_.endPlaylistEdit("its X");
+      } else if (hit == 2) {
+        ui_.tick();
+        ui_.editAll();
+      }
+      return;
+    }
+    if (hit == 2 && editPill()) {
+      // The Edit pill. A row a sheet left held is forgotten as edit mode
+      // begins (forgetHeld(), there: the console's uiYe takes the same
+      // way), so no sheet of edit mode's may answer for it (holds() is false
+      // while edit mode lives: none is held then).
+      ui_.tick();
+      ui_.beginPlaylistEdit();
+      // Refused: the pill up again (a toast over the header row draws the
+      // header as it goes).
+      if (!editor() && !ui_.toastUp()) repaintHeader();
+      return;
+    }
     if (hit == kSearchHit) {
       // The keys (refused: a toast over the header, which draws it again,
       // the press gone, when it goes).
@@ -615,14 +714,25 @@ void LibraryPage::describe(char* buf, size_t size) const {
   }
   if (kind_ == PageKind::Playlist) {
     const playlist::Doc* d = playlistDoc();
+    int k = 0;
     if (d) {
-      snprintf(buf + n, size - n, ", playlist %08lx \"%s\": %lu lines, %lu shown, %lu hidden (%s B)",
-               static_cast<unsigned long>(id_), d->name, static_cast<unsigned long>(d->lines),
-               static_cast<unsigned long>(d->shown), static_cast<unsigned long>(d->hidden),
-               queueview::grouped(d->bytes, a, sizeof(a)));
+      k = snprintf(buf + n, size - n, ", playlist %08lx \"%s\": %lu lines, %lu shown, %lu hidden (%s B)",
+                   static_cast<unsigned long>(id_), d->name, static_cast<unsigned long>(d->lines),
+                   static_cast<unsigned long>(d->shown), static_cast<unsigned long>(d->hidden),
+                   queueview::grouped(d->bytes, a, sizeof(a)));
     } else {
-      snprintf(buf + n, size - n, ", playlist %08lx NOT READ", static_cast<unsigned long>(id_));
+      k = snprintf(buf + n, size - n, ", playlist %08lx NOT READ", static_cast<unsigned long>(id_));
     }
+    // Its edit mode (uiY says more).
+    const PlaylistEditor* const ed = editor();
+    if (!ed || k < 0 || static_cast<size_t>(k) >= size - n) return;
+    size_t at = static_cast<size_t>(n) + static_cast<size_t>(k);
+    k = snprintf(buf + at, size - at, ", editing: %lu of %lu ticked (seq %lu)",
+                 static_cast<unsigned long>(ed->ticks.count()), static_cast<unsigned long>(ed->ticks.size()),
+                 static_cast<unsigned long>(ed->seq));
+    if (ed->pressed < 0 || k < 0 || static_cast<size_t>(k) >= size - at) return;
+    at += static_cast<size_t>(k);
+    snprintf(buf + at, size - at, ", the bar's %d pressed", static_cast<int>(ed->pressed));
     return;
   }
   // The search's results: the query they are of (uiQ says more).
@@ -695,9 +805,12 @@ bool LibraryPage::topBar() {
   // Playlists: the New playlist row (the card's library, a store to write
   // to); a playlist's page: Play / Shuffle / + Queue while it shows tracks.
   if (playlistsRoot()) return real() && ui_.host().playlistsAvailable();
+  // (Not in edit mode: the band holds the playlist's rows alone; the rows
+  // on screen stay where they were as the top bar goes and comes back:
+  // Ui::beginPlaylistEdit(), endPlaylistEdit().)
   if (kind_ == PageKind::Playlist) {
     const playlist::Doc* d = playlistDoc();
-    return d && d->shown > 0;
+    return d && d->shown > 0 && !editor();
   }
   // Albums: the mood filters' first row, on a card with mood data (4.2).
   if (root() && segment() == LibrarySegment::Albums) return moodRow();
@@ -742,9 +855,11 @@ const char* LibraryPage::emptyText() {
   // (no store, the card held or failed, uil's library).
   if (playlistsRoot()) return tr(catalogue() && real() ? S::playlist_none_yet : S::library_empty_nothing);
   // A playlist's page: lines but none the library lists, "Nothing here";
-  // none read, "Can't read this playlist".
+  // none read, "Can't read this playlist"; edit mode on an empty one, its
+  // empty state's title (that state's button would sit under the bar).
   if (kind_ == PageKind::Playlist) {
     const playlist::Doc* d = playlistDoc();
+    if (editor() && d && d->lines == 0) return tr(S::playlist_empty_title);
     return tr(!real() || (d && d->lines > 0) ? S::library_empty_nothing : S::playlist_cant_read);
   }
   // No album fits the filter: the line under the first row (4.2, D12).
@@ -756,10 +871,11 @@ const char* LibraryPage::emptyText() {
 // music; both with Try again.
 bool LibraryPage::emptyState(EmptyState& e) {
   // An empty playlist (the playlists design's PlEmpty): its glyph, how to
-  // add tracks, and a way to some.
+  // add tracks, and a way to some. Not in edit mode (its button would sit
+  // under the bar): emptyText()'s line.
   if (kind_ == PageKind::Playlist) {
     const playlist::Doc* d = playlistDoc();
-    if (!d || d->lines != 0 || !real()) return false;
+    if (!d || d->lines != 0 || !real() || editor()) return false;
     e.icon = &icons::kPlaylist;
     e.iconColour = col::SOFT;
     e.title = tr(S::playlist_empty_title);
@@ -1013,6 +1129,12 @@ void LibraryPage::onRowAction(const RowRef& r, int action, bool topBar) {
 }
 
 ListView::Tap LibraryPage::onTap(uint32_t row) {
+  // A playlist's edit mode: the row ticked, or unticked (ListView draws it
+  // again; onEvent() the bar and the header's count).
+  if (PlaylistEditor* const ed = editor()) {
+    ed->ticks.toggle(row);
+    return ListView::Tap::Handled;
+  }
   const RowRef r = rowAt(row);
   switch (r.kind) {
     case RowKind::Artist: ui_.push(page(PageKind::Artist, r.id)); return ListView::Tap::Handled;
@@ -1037,9 +1159,10 @@ ListView::Tap LibraryPage::onTap(uint32_t row) {
 
 // Every row but a disc divider holds: the bar's three actions and
 // + Playlist… in a sheet, without opening it. Not on the picker: its
-// sheet's split row would offer + Playlist… over a picker.
+// sheet's split row would offer + Playlist… over a picker; nor in a
+// playlist's edit mode (a long press ticks, as a tap: no sheet).
 bool LibraryPage::holds(uint32_t row) {
-  if (playlistPick()) return false;
+  if (playlistPick() || editor()) return false;
   const RowKind k = rowAt(row).kind;
   return k != RowKind::None && k != RowKind::Disc && k != RowKind::SearchMore && k != RowKind::Section;
 }
@@ -1232,6 +1355,45 @@ void LibraryPage::listPlaylists() {
 void LibraryPage::openPlaylist() {
   if (!real() || ui_.state().libraryFenced) return;  // (the fence's line, or uil's "Nothing here")
   ui_.host().playlistOpen(id_);
+}
+
+// ---- a playlist's edit mode (its state and the rest of it are the Ui's: ui/UiPlaylistEdit.cpp) ----
+//
+// The page draws its header (header()), hands ListView the editor for the
+// checkboxes (selection(), onTap()), and hands the Ui every event of a
+// touch on the bar (onEvent()), the More sheet's and the delete dialog's
+// answers (onSheet(), onDialog(): their owner is the page), and its own
+// enter() (Ui::playlistEditEntered(): the store's news re-reads the page
+// under edit mode).
+
+PlaylistEditor* LibraryPage::editor() const {
+  PlaylistEditor* const ed = ui_.playlistEditor();
+  return kind_ == PageKind::Playlist && ed && ed->id == id_ ? ed : nullptr;
+}
+
+bool LibraryPage::editPill() const {
+  return kind_ == PageKind::Playlist && real() && !ui_.state().libraryFenced &&
+         const_cast<Ui&>(ui_).host().playlistsAvailable() && index() && playlistDoc();
+}
+
+ListView::Selection* LibraryPage::selection() { return editor(); }
+
+void LibraryPage::onSheet(int choice) {
+  // (A More sheet answered after its editor ended under it, the news pass
+  // finding no doc, falls through to a held row that is empty: nothing.)
+  const PlaylistEditor* const ed = editor();
+  if (ed && ed->ask == PlaylistEditor::Ask::More) {
+    ui_.editSheetAnswer(choice);
+    return;
+  }
+  LibraryTabPage::onSheet(choice);
+}
+
+void LibraryPage::onDialog(int button) {
+  // (Nothing of this page after it: its Delete goes back to the Playlists
+  // view, which this object then shows.)
+  const PlaylistEditor* const ed = editor();
+  if (ed && ed->ask == PlaylistEditor::Ask::Delete) ui_.editDialogAnswer(button);
 }
 
 // The sheet's act on a row of the view: the file read now (it isn't held

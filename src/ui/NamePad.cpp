@@ -61,6 +61,18 @@ void NamePad::open(For what, uint16_t defaultN, uint16_t accent, bool ownsList) 
   ownsList_ = ownsList;
   down_ = kDownNone;
   text_[0] = '\0';
+  id_ = 0;
+}
+
+void NamePad::prefill(const char* name, uint32_t playlistId) {
+  playlistname::trimmed(name, text_, sizeof(text_));
+  id_ = playlistId;
+}
+
+bool NamePad::saves() const {
+  const char* c = text_;
+  while (*c == ' ') ++c;
+  return *c != '\0';
 }
 
 // ---- drawing ----
@@ -87,7 +99,7 @@ void NamePad::renderHeader(bool pressedSave) {
   const int room = sl::name::textRoom(b.fw);
   int tw = 0;
   if (text_[0]) {
-    // (Its tail by whole characters: a rename's prefill may be UTF-8, 2c.)
+    // (Its tail by whole characters: a rename's prefill may be UTF-8.)
     char tail[sizeof(text_) + 4];
     const char* shown = text_;
     if (const size_t from = playlistname::tailFrom(f.fit(Font::Bold), text_, room)) {
@@ -97,7 +109,8 @@ void NamePad::renderHeader(bool pressedSave) {
     tw = f.draw(s, Font::Bold, shown, sl::name::kTextX, sl::kFieldTextY, room, col::TXT, col::CARD);
   }
   s.fillRect(sl::name::caretX(tw), sl::kCaretY, sl::kCaretW, sl::kCaretH, accent_);
-  if (!text_[0]) {
+  // (A rename has no default: its empty field's Save is refused.)
+  if (!text_[0] && for_ != For::Rename) {
     char hint[32];
     trf(hint, sizeof(hint), S::playlist_name_default, defaultN_);
     f.draw(s, Font::Body, hint, sl::name::kHintX, sl::kFieldTextY, sl::name::hintRoom(b.fw), col::DIM, col::CARD);
@@ -179,6 +192,12 @@ NamePad::Did NamePad::key(int k) {
   return Did::Typed;
 }
 
+NamePad::Did NamePad::hold() {
+  if (!playlistname::clear(text_)) return Did::Refused;
+  pushHeader();
+  return Did::Typed;
+}
+
 NamePad::Did NamePad::onEvent(const InputEvent& e, bool skewed, Input& input) {
   using T = InputEvent::Type;
   switch (e.type) {
@@ -210,7 +229,8 @@ NamePad::Did NamePad::onEvent(const InputEvent& e, bool skewed, Input& input) {
       const int8_t d = down_;
       unpress();
       if (d == kDownBack) return Did::Cancel;
-      if (d == kDownSave) return Did::Save;
+      // (A rename's empty field: nothing to save, the buzz.)
+      if (d == kDownSave) return for_ == For::Rename && !saves() ? Did::Refused : Did::Save;
       return key(d);
     }
     case T::LongPress:

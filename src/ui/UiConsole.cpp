@@ -94,6 +94,7 @@ void Ui::printState() const {
                 coach_.up() ? (coach_.card() == 0 ? "card 1" : "card 2") : "no",
                 !names_                                      ? "no"
                 : names_->what() == NamePad::For::FromPicker ? "open (the picker's item)"
+                : names_->what() == NamePad::For::Rename     ? "open (a rename)"
                                                              : "open (a new playlist)");
   Serial.printf("[ui] bluetooth: link %s (try %u of %u, %s), session%s%s%s, play gate %s (%lu failed); queue marks: "
                 "added since key %ld, %d failed\n",
@@ -483,9 +484,10 @@ void Ui::command(const char* a) {
     searchCommand(a + 1);
     return;
   } else if (a[0] == 'Y') {
-    // The playlist picker's forms first (uiYp…, uiYx, uiYu, uiYt), then the
-    // rest of the playlists' (and their help).
-    if (!playlistPickCommand(a + 1)) playlistsCommand(a + 1);
+    // A playlist page's edit mode's forms first (uiYe…), then the playlist
+    // picker's (uiYp…, uiYx, uiYu, uiYt), then the rest of the playlists'
+    // (and their help).
+    if (!playlistEditCommand(a + 1) && !playlistPickCommand(a + 1)) playlistsCommand(a + 1);
     return;
   } else {
     Serial.println("[ui] ui: the navigation state; ui0-ui4 tap a tab (0 Now Playing, 1 Library, 2 Queue, 3 Dance, "
@@ -512,8 +514,11 @@ void Ui::command(const char* a) {
                    "a new playlist, uiYq the playlist picker for the whole queue (as More... > Save as a "
                    "playlist...), uiYt the playing track to a playlist (as Now Playing's Add to playlist...), uiYp "
                    "the picker's rows, uiYp<8 hex> pick that one, uiYpn its New playlist (the name pad), uiYx its X, "
-                   "uiYu the toast's Undo (a playlist add's), uiYk<keys> the name pad's keys (a-z, _ the space, < "
-                   "delete), uiYs its Save, uiYc its back key");
+                   "uiYu the toast's Undo (a playlist change's), uiYk<keys> the name pad's keys (a-z, _ the space, < "
+                   "delete, ! empties it: delete's hold), uiYs its Save, uiYc its back key; on a playlist's page: uiYe "
+                   "the Edit pill (or edit mode's X), uiYe<a>[-<b>] tick rows, uiYea All/None, uiYer Remove, "
+                   "uiYeu/uiYed up/down, uiYem the More sheet, uiYemr Rename... (the pad; uiYk, uiYk! empties it, "
+                   "uiYs, uiYc), uiYemd Delete playlist... (the dialog), uiYemd1/uiYemd0 its Delete/Cancel");
     return;
   }
   printState();

@@ -2,16 +2,21 @@
 // Copyright (C) 2026 IrosTheBeggar
 
 // Host tests for the playlists' places and texts on screen (the playlists
-// design's steps 2a and 2b), measured with the real fonts (the VLW DejaVu
-// data the firmware draws with) in every language with a catalogue: the
-// name pad's header (ui/NamePad: searchlayout::name), Save as wide as its
-// word, the field what it leaves, the default name's hint and the typed
-// name's end in their rooms; the header's and the keys' hits on a
+// design's steps 2a, 2b and 2c), measured with the real fonts (the VLW
+// DejaVu data the firmware draws with) in every language with a catalogue:
+// the name pad's header (ui/NamePad: searchlayout::name), Save as wide as
+// its word, the field what it leaves, the default name's hint and the
+// typed name's end in their rooms; the header's and the keys' hits on a
 // calibrated panel and on one with no correction saved; the Queue's More…
-// sheet (ui/QueuePage), the hold sheets' split row ("+ Queue | +
-// Playlist…", ui/Overlays' Sheet), the playlist picker's header, and the
-// playlists' toasts (Ui::playlistToast(), Ui::warn()). The Playlists
-// view's rows and a playlist's page are test_ui_library's.
+// sheet (ui/QueuePage); a playlist's edit mode: its page's header with
+// the Edit pill and in edit mode, the edit bars' Remove N
+// (uitext::removeLabel(): the Queue's and a playlist's), its More sheet's
+// Rename… and Delete playlist…, the Delete dialog (its title's name cut by
+// librarytext::nameIn(), its body, its button); the hold sheets' split row
+// ("+ Queue | + Playlist…", ui/Overlays' Sheet), the playlist picker's
+// header, and the playlists' toasts (Ui::playlistToast(), Ui::warn()), a
+// delete's and a rename's with Undo. The Playlists view's rows and a
+// playlist's page's rows are test_ui_library's.
 // Run: pio test -e native
 #include <unity.h>
 
@@ -26,6 +31,7 @@
 #include <vector>
 
 #include "CjkGlyphs16.h"
+#include "DialogLayout.h"
 #include "GlyphStore.h"
 #include "LibraryText.h"
 #include "PlaylistName.h"
@@ -489,6 +495,303 @@ void test_more_sheet_texts_fit() {
          under.empty() ? "none" : under.c_str());
 }
 
+// ---- a playlist's edit mode ----
+
+// A playlist's page header (LibraryPage::header()) in every language. Off
+// edit mode, the Edit pill (queue.edit, Bold within kQueuePillTextW, else
+// Small: Header::pillW()) leaves the name and its line headerRight(pill) -
+// 28 px (282 with no pill), and playlist::subText() made for that room
+// keeps its count at 5,000 tracks of 83 h 20+ min and at the caps (the
+// whole line or the count alone, never cut); "24 tracks · 92 min" whole,
+// and an empty playlist's "No tracks yet" whole. In edit mode (the ✕, the
+// name, All / None: None once every row is ticked), the line beside the
+// name when it fits whole there, else under it, measured here under it
+// (Small, from x 36 to the pill: the catalogue's 187 px for
+// queue.selected and playlist.edit_hint is the least any language's pill
+// leaves) says "3 selected" up to 5000, or with none ticked "Tap tracks to
+// pick them" (the pill All then). Each language's rooms are printed.
+void test_edit_header_fits() {
+  using namespace uitext;
+  const Vlw small(kVlwSans13), bold(kVlwSansBold16);
+  const textfit::Font f = viewOf(small);
+  auto pillW = [&](S id) {
+    const char* label = uistr::tr(id);
+    return (bold.width(label) <= kQueuePillTextW ? bold : small).width(label) + kHeaderPillPad;
+  };
+  TEST_ASSERT_EQUAL_INT(282, headerRight(0) - 28);
+  constexpr int kSubRoom = 187;  // en.json's room for the edit header's line (queue.selected, playlist.edit_hint)
+  std::string lineRooms, hintRooms;
+  int leastLine = 1000, leastSub = 1000, leastHint = 1000, timeDropped = 0;
+  std::string lineAt, subAt, hintAt;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    // Off edit mode: the line beside the Edit pill.
+    const int lineW = headerRight(pillW(S::queue_edit)) - 28;
+    lineRooms += std::string(uistr::tag(l)) + " " + std::to_string(lineW) + " ";
+    if (lineW < leastLine) {
+      leastLine = lineW;
+      lineAt = uistr::tag(l);
+    }
+    struct Sum {
+      uint32_t tracks, knownS, untimed;
+    };
+    for (const Sum s : {Sum{5000, 300000, 1}, Sum{5000, 5000u * 65535u, 1}, Sum{24, 92 * 60, 0}}) {
+      char line[96], whole[96], alone[96];
+      const size_t len = playlist::subText(&f, lineW, s.tracks, s.knownS, s.untimed, line, sizeof(line));
+      TEST_ASSERT_TRUE(len < sizeof(line) - 1);
+      playlist::subText(nullptr, 0, s.tracks, s.knownS, s.untimed, whole, sizeof(whole));
+      playlist::subText(&f, 0, s.tracks, 0, 0, alone, sizeof(alone));
+      fits(small, line, lineW);
+      // The whole line or the count alone (it keeps the count), never a cut one.
+      TEST_ASSERT_TRUE_MESSAGE(strcmp(line, whole) == 0 || strcmp(line, alone) == 0, line);
+      if (s.tracks == 24) TEST_ASSERT_EQUAL_STRING_MESSAGE(whole, line, uistr::tag(l));
+      if (s.knownS == 300000 && strcmp(line, whole) != 0) ++timeDropped;
+    }
+    // An empty playlist's header beside Edit: its "No tracks yet" whole (the catalogue's rooms for it,
+    // the rows' 204 and the dialog's, are wider than the least this leaves).
+    fits(small, uistr::tr(S::playlist_no_tracks), lineW);
+    // Edit mode: the line under the name, from x 36 to the All or None pill.
+    const int allRoom = headerRight(pillW(S::queue_all)) - 36, noneRoom = headerRight(pillW(S::queue_none)) - 36;
+    hintRooms += std::string(uistr::tag(l)) + " " + std::to_string(allRoom) + " ";
+    for (const int room : {allRoom, noneRoom}) {
+      if (room < leastSub) {
+        leastSub = room;
+        subAt = std::string(uistr::tag(l)) + (room == allRoom ? " (All)" : " (None)");
+      }
+    }
+    const char* hint = uistr::tr(S::playlist_edit_hint);
+    fits(small, hint, allRoom);  // nothing ticked: the pill is All
+    fits(small, hint, kSubRoom);
+    if (kSubRoom - small.width(hint) < leastHint) {
+      leastHint = kSubRoom - small.width(hint);
+      hintAt = std::string(uistr::tag(l)) + " \"" + hint + "\"";
+    }
+    for (uint32_t n : {1u, 3u, 99u, 999u, 5000u}) {
+      char t[48];
+      const size_t len = uistr::trnf(t, sizeof(t), S::queue_selected, n, n);
+      TEST_ASSERT_TRUE(len < sizeof(t) - 1);
+      fits(small, t, std::min(allRoom, noneRoom));
+      fits(small, t, kSubRoom);
+    }
+  }
+  uistr::setLang(uistr::Lang::En);
+  // The catalogue's room is what the narrowest pill leaves: every language's line fits under every pill.
+  TEST_ASSERT_TRUE(leastSub >= kSubRoom);
+  TEST_ASSERT_EQUAL_INT(219, headerRight(pillW(S::queue_edit)) - 28);
+  TEST_ASSERT_EQUAL_STRING("Edit", uistr::tr(S::queue_edit));
+  TEST_ASSERT_EQUAL_STRING("Tap tracks to pick them", uistr::tr(S::playlist_edit_hint));
+  char t[48];
+  uistr::trnf(t, sizeof(t), S::queue_selected, 3, 3);
+  TEST_ASSERT_EQUAL_STRING("3 selected", t);
+  printf("a playlist's header: the line's room beside Edit: %s(the least %d: %s); at 5000 tracks and 83 h the time "
+         "given way in %d language%s; edit mode's line under the name: %s(the least %d: %s); the hint's least spare "
+         "in %d: %d px (%s)\n",
+         lineRooms.c_str(), leastLine, lineAt.c_str(), timeDropped, timeDropped == 1 ? "" : "s", hintRooms.c_str(),
+         leastSub, subAt.c_str(), kSubRoom, leastHint, hintAt.c_str());
+}
+
+// Remove N on the edit bars (the Queue's and a playlist's: uitext::
+// removeLabel()), in every language, at every count of 1 to 4 digits (raw
+// digits, as the bars format them; 5,000 the most either can tick): Bold
+// beside the trash within 104 px, else Bold alone within 132, else Small
+// alone within 132 (German's "5000 entfernen"), so the count always shows
+// whole; "Remove" with nothing ticked beside the trash. The Small step's
+// languages and the least spare are printed.
+void test_edit_bar_labels_fit() {
+  using uitext::RemoveLabel;
+  const Vlw small(kVlwSans13), bold(kVlwSansBold16);
+  std::string inSmall;
+  int least = 1000;
+  std::string leastAt;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    for (uint32_t n : {1u, 3u, 9u, 12u, 99u, 120u, 999u, 1000u, 4999u, 5000u}) {
+      char t[48];
+      const size_t len = uistr::trf(t, sizeof(t), S::queue_remove_n, n);
+      TEST_ASSERT_TRUE(len < sizeof(t) - 1);
+      char digits[16];
+      snprintf(digits, sizeof(digits), "%lu", static_cast<unsigned long>(n));
+      TEST_ASSERT_NOT_NULL_MESSAGE(strstr(t, digits), t);
+      const int boldW = bold.width(t);
+      int spare = 0;
+      switch (uitext::removeLabel(boldW)) {
+        case RemoveLabel::BesideIcon:
+          fits(bold, t, uitext::kRemoveIconTextW);
+          spare = uitext::kRemoveIconTextW - boldW;
+          break;
+        case RemoveLabel::Bold:
+          fits(bold, t, uitext::kRemoveAloneW);
+          spare = uitext::kRemoveAloneW - boldW;
+          break;
+        case RemoveLabel::Small:
+          fits(small, t, uitext::kRemoveAloneW);
+          spare = uitext::kRemoveAloneW - small.width(t);
+          inSmall += std::string(uistr::tag(l)) + " \"" + t + "\" ";
+          break;
+      }
+      if (spare < least) {
+        least = spare;
+        leastAt = std::string(uistr::tag(l)) + " \"" + t + "\"";
+      }
+    }
+    const char* none = uistr::tr(S::queue_remove);
+    TEST_ASSERT_TRUE_MESSAGE(uitext::removeLabel(bold.width(none)) == RemoveLabel::BesideIcon, none);
+    fits(bold, none, uitext::kRemoveIconTextW);
+  }
+  uistr::setLang(uistr::Lang::En);
+  char t[48];
+  uistr::trf(t, sizeof(t), S::queue_remove_n, 3u);
+  TEST_ASSERT_EQUAL_STRING("Remove 3", t);
+  TEST_ASSERT_TRUE(uitext::removeLabel(bold.width(t)) == RemoveLabel::BesideIcon);
+  uistr::trf(t, sizeof(t), S::queue_remove_n, 5000u);
+  TEST_ASSERT_EQUAL_STRING("Remove 5000", t);
+  TEST_ASSERT_TRUE(uitext::removeLabel(bold.width(t)) != RemoveLabel::Small);  // English stays Bold
+  TEST_ASSERT_EQUAL_STRING("Remove", uistr::tr(S::queue_remove));
+  printf("the edit bars' Remove N: Small in %s; the least spare %d px (%s)\n", inSmall.empty() ? "none" : inSmall.c_str(),
+         least, leastAt.c_str());
+}
+
+// Edit mode's More sheet (the bar's …: Ui's openSheet(), the playlist's
+// name its title): "Rename…" and "Delete playlist…" (red) in Body within a
+// row's sheet::kTwoLineW, whole, in the sheet's 64-byte labels.
+void test_edit_more_sheet_fits() {
+  const Vlw body(kVlwSans16);
+  TEST_ASSERT_EQUAL_INT(288, sheet::kTwoLineW);
+  int least = 1000;
+  std::string leastAt;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    for (S id : {S::playlist_rename, S::playlist_delete}) {
+      const char* label = uistr::tr(id);
+      fits(body, label, sheet::kTwoLineW);
+      TEST_ASSERT_TRUE_MESSAGE(strlen(label) < 64, label);
+      if (sheet::kTwoLineW - body.width(label) < least) {
+        least = sheet::kTwoLineW - body.width(label);
+        leastAt = std::string(uistr::tag(l)) + " \"" + label + "\"";
+      }
+    }
+  }
+  uistr::setLang(uistr::Lang::En);
+  TEST_ASSERT_EQUAL_STRING("Rename\xE2\x80\xA6", uistr::tr(S::playlist_rename));
+  TEST_ASSERT_EQUAL_STRING("Delete playlist\xE2\x80\xA6", uistr::tr(S::playlist_delete));
+  printf("edit mode's More sheet: the least spare %d px (%s)\n", least, leastAt.c_str());
+}
+
+// The Delete dialog (ui/Overlays' Dialog, no icon) in every language: its
+// title "Delete <name>?" (Bold, uitext::kDialogTitleW) made by
+// librarytext::nameIn(), the name cut to what the words leave and the
+// words always whole: the template's text before {0} starts it and the
+// text after ends it ("?", " ?" in French), in the dialog's 96-byte title;
+// "Road trip" whole everywhere; "Sunday morning coffee", 24 capitals (the
+// widest a pad could type) and stored names at their most bytes (Latin,
+// Cyrillic, CJK) cut when they must, at a character. Its body, "Its 12 tracks stay on
+// the card; only the list goes." (grouped counts to 5000), wrapped in
+// Small to the card's 260 px in at most 3 lines of the Dialog's 96-byte
+// lines and its 256-byte body; "No tracks yet" with none. Its red button,
+// Bold within kDialogButtonTextW. The name's least room is printed.
+void test_delete_dialog_fits() {
+  using namespace uitext;
+  const Vlw bold(kVlwSansBold16), small(kVlwSans13);
+  const textfit::Font fb = viewOf(bold), fs = viewOf(small);
+  TEST_ASSERT_EQUAL_INT(kDialogTitleW, dialog::kW - 32);
+  const std::string wide24(playlistname::kMaxNameBytes, 'W');
+  const std::string wide63(playlist::kNameBytes - 1, 'W');
+  std::string cyr63, cjk63;
+  while (cyr63.size() + 2 <= playlist::kNameBytes - 1) cyr63 += "\xD0\x96";  // Ж
+  while (cjk63.size() + 3 <= playlist::kNameBytes - 1) cjk63 += "\xE6\x9B\xB2";  // 曲
+  TEST_ASSERT_EQUAL_size_t(63, cjk63.size());
+  const std::string names[] = {"Road trip", "Sunday morning coffee", "Saturday morning coffee", wide24, wide63, cyr63,
+                               cjk63};
+  int leastName = 1000;
+  std::string nameAt;
+  for (uistr::Lang l : kAllLangs) {
+    if (!uistr::hasCatalogue(l)) continue;
+    uistr::setLang(l);
+    // The template's words: what comes before {0} and after it.
+    char marked[96];
+    uistr::trf(marked, sizeof(marked), S::playlist_delete_confirm_title, "\x01");
+    const char* mark = strchr(marked, '\x01');
+    TEST_ASSERT_NOT_NULL(mark);
+    const std::string head(marked, static_cast<size_t>(mark - marked)), tail(mark + 1);
+    char words[96];
+    uistr::trf(words, sizeof(words), S::playlist_delete_confirm_title, "");
+    const int nameRoom = kDialogTitleW - textfit::drawnWidth(fb, words);
+    if (nameRoom < leastName) {
+      leastName = nameRoom;
+      nameAt = uistr::tag(l);
+    }
+    for (const std::string& name : names) {
+      char t[96];
+      const size_t len =
+          librarytext::nameIn(fb, kDialogTitleW, S::playlist_delete_confirm_title, name.c_str(), t, sizeof(t));
+      char msg[300];
+      snprintf(msg, sizeof(msg), "%s: \"%s\" (head \"%s\", tail \"%s\")", uistr::tag(l), t, head.c_str(), tail.c_str());
+      TEST_ASSERT_TRUE_MESSAGE(len < sizeof(t) - 1, msg);
+      TEST_ASSERT_EQUAL_size_t_MESSAGE(strlen(t), len, msg);
+      fits(bold, t, kDialogTitleW);
+      // The words whole around the name.
+      TEST_ASSERT_TRUE_MESSAGE(len >= head.size() + tail.size(), msg);
+      TEST_ASSERT_TRUE_MESSAGE(strncmp(t, head.c_str(), head.size()) == 0, msg);
+      TEST_ASSERT_TRUE_MESSAGE(strcmp(t + len - tail.size(), tail.c_str()) == 0, msg);
+      const std::string shown(t + head.size(), len - head.size() - tail.size());
+      if (bold.width(name.c_str()) <= nameRoom) {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(name.c_str(), shown.c_str(), msg);  // whole when it fits
+      } else {
+        // Cut, at a character, with "…": what is left of the name begins it.
+        const std::string ell = "\xE2\x80\xA6";
+        TEST_ASSERT_TRUE_MESSAGE(shown.size() > ell.size() && shown.compare(shown.size() - ell.size(), ell.size(), ell) == 0,
+                                 msg);
+        TEST_ASSERT_TRUE_MESSAGE(name.compare(0, shown.size() - ell.size(), shown, 0, shown.size() - ell.size()) == 0,
+                                 msg);
+      }
+    }
+    // "Road trip" is whole in every language.
+    char t[96], plain[96];
+    librarytext::nameIn(fb, kDialogTitleW, S::playlist_delete_confirm_title, "Road trip", t, sizeof(t));
+    uistr::trf(plain, sizeof(plain), S::playlist_delete_confirm_title, "Road trip");
+    TEST_ASSERT_EQUAL_STRING(plain, t);
+    // The body: at most 3 lines of 260 px, each in the Dialog's 96 bytes, the whole in its 256.
+    for (uint32_t n : {1u, 2u, 3u, 12u, 21u, 99u, 999u, 1000u, 1234u, 4999u, 5000u}) {
+      char body[256];
+      const size_t len =
+          uistr::trnf(body, sizeof(body), S::playlist_delete_confirm_body, n, uistr::grouped(n));
+      TEST_ASSERT_TRUE(len < sizeof(body) - 1);
+      char lines[4][160];
+      const int nl = textfit::wrap(fs, body, len, dialog::kW - 32, 4, &lines[0][0], sizeof(lines[0]));
+      char msg[300];
+      snprintf(msg, sizeof(msg), "%s: \"%s\" in %d lines", uistr::tag(l), body, nl);
+      TEST_ASSERT_TRUE_MESSAGE(nl >= 1 && nl <= 3, msg);
+      for (int i = 0; i < nl; ++i) {
+        fits(small, lines[i], dialog::kW - 32);
+        TEST_ASSERT_TRUE_MESSAGE(strlen(lines[i]) < 96, msg);
+      }
+      TEST_ASSERT_NOT_NULL_MESSAGE(strstr(body, uistr::grouped(n).str()), msg);
+    }
+    // With none: "No tracks yet", one line.
+    char lines[4][160];
+    const char* none = uistr::tr(S::playlist_no_tracks);
+    TEST_ASSERT_EQUAL_INT(1, textfit::wrap(fs, none, strlen(none), dialog::kW - 32, 4, &lines[0][0], sizeof(lines[0])));
+    fits(small, none, dialog::kW - 32);
+    // Its red button: Bold.
+    const char* button = uistr::tr(S::playlist_delete_confirm_button);
+    fits(bold, button, kDialogButtonTextW);
+    TEST_ASSERT_TRUE(strlen(button) < 48);
+  }
+  uistr::setLang(uistr::Lang::En);
+  char t[256];
+  librarytext::nameIn(fb, kDialogTitleW, S::playlist_delete_confirm_title, "Road trip", t, 96);
+  TEST_ASSERT_EQUAL_STRING("Delete Road trip?", t);
+  uistr::trnf(t, sizeof(t), S::playlist_delete_confirm_body, 12, uistr::grouped(12));
+  TEST_ASSERT_EQUAL_STRING("Its 12 tracks stay on the card; only the list goes.", t);
+  uistr::trnf(t, sizeof(t), S::playlist_delete_confirm_body, 1, uistr::grouped(1));
+  TEST_ASSERT_EQUAL_STRING("Its 1 track stays on the card; only the list goes.", t);
+  TEST_ASSERT_EQUAL_STRING("Delete", uistr::tr(S::playlist_delete_confirm_button));
+  printf("the Delete dialog: the name's least room in its title %d px (%s)\n", leastName, nameAt.c_str());
+}
+
 // ---- the hold sheets' split row ----
 
 // The Library's long-press sheets' last row, "+ Queue | + Playlist…"
@@ -647,14 +950,19 @@ void noteFits(const Vlw& body, const Vlw& small, const char* t) {
 // "Added 3 of 12 to" over the name, with View and Undo (as icons: the same
 // 204 px), up to "5000 of 99999"; the add's amber notes, "Already in:
 // Kitchen" and "Playlist full: 5000 tracks at most", on one line or split.
-// Each text in the toast's 128 bytes with a stored name of 63 (2c's rename
-// keeps the room).
+// A delete's and a rename's, "Deleted" and "Renamed to" over the name,
+// with Undo alone (its icon: the text to 6 px before it, 254 px), the
+// widest typed name cut there; a failed delete's note, "Couldn't delete it
+// from the card". Each text in the toast's 128 bytes with a stored name of
+// 63 (a computer's, or a rename's from it).
 void test_playlist_toasts_place_two_lines() {
   using namespace uitext;
   const Vlw body(kVlwSans16), small(kVlwSans13);
   const int withView = kToastCompactTextRight - kToastTextX, alone = kToastTextRight - kToastTextX;
+  const int withUndo = kToastUndoCX - 6 - kToastTextX;
   TEST_ASSERT_EQUAL_INT(204, withView);
   TEST_ASSERT_EQUAL_INT(284, alone);
+  TEST_ASSERT_EQUAL_INT(254, withUndo);
   const std::string widest = "W" + std::string(playlistname::kMaxNameBytes - 1, 'w');
   const std::string stored(playlist::kNameBytes - 1, 'x');  // a stored name at its most (2c's rename)
   const char* const names[] = {"Saturday morning coffee", "Sunday morning coffee", "Road trip", "Kitchen"};
@@ -667,7 +975,16 @@ void test_playlist_toasts_place_two_lines() {
       leastAt = std::string(uistr::tag(uistr::lang())) + " \"" + t + "\"";
     }
   };
-  int widestCut = 0;
+  int leastUndo = 1000;
+  std::string leastUndoAt;
+  auto noteUndo = [&](int spare, const char* t) {
+    if (spare < leastUndo) {
+      leastUndo = spare;
+      leastUndoAt = std::string(uistr::tag(uistr::lang())) + " \"" + t + "\"";
+    }
+  };
+  int widestCut = 0, leastNote = 1000;
+  std::string leastNoteAt;
   for (uistr::Lang l : kAllLangs) {
     if (!uistr::hasCatalogue(l)) continue;
     uistr::setLang(l);
@@ -694,6 +1011,11 @@ void test_playlist_toasts_place_two_lines() {
       }
       uistr::trf(t, sizeof(t), S::playlist_already_in, name);
       noteFits(body, small, t);
+      // A delete's and a rename's (Undo alone, its icon: 254 px).
+      for (S id : {S::playlist_deleted, S::playlist_renamed}) {
+        uistr::trf(t, sizeof(t), id, name);
+        noteUndo(twoLines(body, small, t, name, withUndo), t);
+      }
     }
     // The widest typed name: whole without View (Made, a new one; the taken note), cut beside it.
     char t[128];
@@ -712,6 +1034,21 @@ void test_playlist_toasts_place_two_lines() {
     uistr::trnf(t, sizeof(t), S::playlist_tracks_full, 5000, 5000);
     noteFits(body, small, t);
     noteFits(body, small, uistr::tr(S::playlist_not_saved));
+    const char* notDeleted = uistr::tr(S::playlist_not_deleted);
+    noteFits(body, small, notDeleted);
+    if (alone - body.width(notDeleted) < leastNote) {
+      leastNote = alone - body.width(notDeleted);
+      leastNoteAt = std::string(uistr::tag(l)) + " \"" + notDeleted + "\"";
+    }
+    // The widest typed name beside Undo: the what whole, the name cut (Small 266 in 254).
+    for (S id : {S::playlist_deleted, S::playlist_renamed}) {
+      uistr::trf(t, sizeof(t), id, widest.c_str());
+      const char* c = strstr(t, ": ");
+      TEST_ASSERT_NOT_NULL_MESSAGE(c, t);
+      fits(small, std::string(t, static_cast<size_t>(c - t)).c_str(), withUndo);
+      TEST_ASSERT_EQUAL_STRING(widest.c_str(), c + 2);
+      TEST_ASSERT_TRUE(small.width(widest.c_str()) > withUndo);
+    }
     // The buffers: a stored name of 63 bytes whole in each text (Toast's text_[128], playlistSaved()'s t[128]).
     const size_t whole = stored.size();
     TEST_ASSERT_TRUE(uistr::trnf(t, sizeof(t), S::playlist_added_to, 5000, 5000, stored.c_str()) < sizeof(t) - 1);
@@ -722,6 +1059,10 @@ void test_playlist_toasts_place_two_lines() {
                      sizeof(t) - 1);
     TEST_ASSERT_TRUE(strlen(t) >= whole && strcmp(t + strlen(t) - whole, stored.c_str()) == 0);
     TEST_ASSERT_TRUE(uistr::trf(t, sizeof(t), S::playlist_already_in, stored.c_str()) < sizeof(t) - 1);
+    for (S id : {S::playlist_deleted, S::playlist_renamed}) {
+      TEST_ASSERT_TRUE(uistr::trf(t, sizeof(t), id, stored.c_str()) < sizeof(t) - 1);
+      TEST_ASSERT_TRUE(strlen(t) >= whole && strcmp(t + strlen(t) - whole, stored.c_str()) == 0);
+    }
   }
   uistr::setLang(uistr::Lang::En);
   char t[128];
@@ -739,9 +1080,16 @@ void test_playlist_toasts_place_two_lines() {
   TEST_ASSERT_EQUAL_STRING("Already in: Kitchen", t);
   uistr::trnf(t, sizeof(t), S::playlist_tracks_full, 5000, 5000);
   TEST_ASSERT_EQUAL_STRING("Playlist full: 5000 tracks at most", t);
+  uistr::trf(t, sizeof(t), S::playlist_deleted, "Road trip");
+  TEST_ASSERT_EQUAL_STRING("Deleted: Road trip", t);
+  uistr::trf(t, sizeof(t), S::playlist_renamed, "Road trip");
+  TEST_ASSERT_EQUAL_STRING("Renamed to: Road trip", t);
+  TEST_ASSERT_EQUAL_STRING("Couldn't delete it from the card", uistr::tr(S::playlist_not_deleted));
   printf("the playlists' toasts: the least spare beside View %d px (%s); the widest typed name cut beside View in %d "
-         "language%s\n",
-         least, leastAt.c_str(), widestCut, widestCut == 1 ? "" : "s");
+         "language%s; beside Undo alone the least spare %d px (%s); a failed delete's note on one line, the least "
+         "spare %d px (%s)\n",
+         least, leastAt.c_str(), widestCut, widestCut == 1 ? "" : "s", leastUndo, leastUndoAt.c_str(), leastNote,
+         leastNoteAt.c_str());
 }
 
 int main(int, char**) {
@@ -750,6 +1098,10 @@ int main(int, char**) {
   RUN_TEST(test_name_pad_field_keeps_the_typed_end);
   RUN_TEST(test_name_pad_hits_on_both_panels);
   RUN_TEST(test_more_sheet_texts_fit);
+  RUN_TEST(test_edit_header_fits);
+  RUN_TEST(test_edit_bar_labels_fit);
+  RUN_TEST(test_edit_more_sheet_fits);
+  RUN_TEST(test_delete_dialog_fits);
   RUN_TEST(test_split_row_labels_fit);
   RUN_TEST(test_picker_header_fits);
   RUN_TEST(test_playlist_toasts_place_two_lines);
