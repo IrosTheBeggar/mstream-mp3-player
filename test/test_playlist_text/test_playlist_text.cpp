@@ -12,10 +12,13 @@
 // canary heap that catches a write past a block's end), lines the library
 // doesn't list (a path it lacks, a test tone's, one too long, an empty one)
 // hidden and counted; a header line longer than the line buffer read, its
-// name cut; a cut create's tmp checked whole; the line under a
-// playlist's name ("24 tracks · 92 min", the count alone where the whole
-// doesn't fit); the listing's find(); the names an add's and its Undo's
-// outcomes log.
+// name cut; each line's place and each row's line kept in the block (an
+// edit copies the file's own bytes by them: step 2c; a "\r\n", a line past
+// the line buffer and a last line without its "\n" counted whole) and the
+// block's layout (docBytes(), placeDoc()); a cut create's tmp checked
+// whole; the line under a playlist's name ("24 tracks · 92 min", the count
+// alone where the whole doesn't fit); the listing's find(); the names an
+// add's, an edit's and an Undo's outcomes log, and the Undo record's kinds.
 // Run: pio test -e native -f test_playlist_text
 #include <unity.h>
 
@@ -394,20 +397,22 @@ void test_read_doc_whole() {
     for (int i = 0; i < 5; ++i) TEST_ASSERT_EQUAL_UINT32(catalog.find(shown[i]), doc->ids[i]);
     TEST_ASSERT_EQUAL_UINT32(200 + 320 + 61, doc->knownS);
     TEST_ASSERT_EQUAL_UINT32(2, doc->untimed);  // kFiles[5] and kFiles[1]
-    // One block: the Doc, then exactly the header's 6 ids.
-    TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 6 * 4, Canary::lastBytes);
-    TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 6 * 4, doc->bytes);
+    // One block: the Doc, then room for exactly the header's 6 lines (ids, places, rows' lines).
+    TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(6), Canary::lastBytes);
+    TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(6), doc->bytes);
     TEST_ASSERT_TRUE(reinterpret_cast<uint8_t*>(doc->ids) == reinterpret_cast<uint8_t*>(doc) + sizeof(playlist::Doc));
     TEST_ASSERT_EQUAL_INT(1, Canary::live);
     Canary::release(doc);
     TEST_ASSERT_EQUAL_INT(0, Canary::live);
   }
-  // An empty playlist: its header alone, a block of the Doc alone.
+  // An empty playlist: its header alone, a block of the Doc and its header's place alone.
   playlist::Doc* doc = nullptr;
   const playlist::Read r = readText(header(0, 0, 0, 3, "Kitchen"), catalog, &doc);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
   TEST_ASSERT_EQUAL_UINT32(0, doc->lines);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc), doc->bytes);
+  TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(0), doc->bytes);
+  TEST_ASSERT_EQUAL_UINT32(header(0, 0, 0, 3, "Kitchen").size(), doc->at[0]);
+  TEST_ASSERT_EQUAL_UINT32(doc->at[0], doc->fileBytes);
   Canary::release(doc);
   TEST_ASSERT_EQUAL_INT(0, Canary::live);
   TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
@@ -488,7 +493,7 @@ void test_read_doc_more_lines_than_header() {
   TEST_ASSERT_NULL(doc);
   TEST_ASSERT_EQUAL_UINT32(3, r.lines);
   TEST_ASSERT_EQUAL_UINT32(2, r.said);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 2 * 4, Canary::lastBytes);
+  TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(2), Canary::lastBytes);  // the header's count's block
   TEST_ASSERT_EQUAL_INT(0, Canary::live);
   TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
 }
@@ -555,6 +560,135 @@ void test_read_doc_long_header_line() {
   MemorySource in(text.data(), text.size(), 5);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Check::Whole), static_cast<int>(playlist::check(in, w)));
   TEST_ASSERT_EQUAL_INT(0, Canary::live);
+}
+
+// ---- each line's place (an edit's byte copy) ----
+
+// Every line's place, the lines the library doesn't list among them: at[k] the bytes before body
+// line k (at[0] the header's, its "\r\n" in), at[lines] the file's size; each row's line.
+void test_read_doc_maps_lines() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  std::string head = header(8, 0, 0, 4, "Mapped");
+  head.insert(head.size() - 1, "\r");  // "...Mapped\r\n"
+  const std::string body[] = {
+      std::string(kFiles[0]) + "\n",                     // 0: a row
+      "tone:click120\n",                                  // 1: a test tone's
+      std::string(kGone) + "\n",                          // 2: a path the index lacks
+      "\n",                                               // 3: empty
+      std::string(kFiles[1]) + "\r\n",                    // 4: a row, its "\r\n"
+      "/music/" + std::string(289, 'y') + ".mp3\n",       // 5: 300 bytes, past the line buffer
+      std::string(kFiles[2]) + "\n",                      // 6: a row
+      std::string(kFiles[3]),                             // 7: a row, no "\n" after it
+  };
+  TEST_ASSERT_EQUAL_UINT32(301, body[5].size());  // 300 bytes and its "\n"
+  std::string text = head;
+  std::vector<uint32_t> before;
+  for (const std::string& l : body) {
+    before.push_back(static_cast<uint32_t>(text.size()));
+    text += l;
+  }
+  for (size_t chunk : {static_cast<size_t>(SIZE_MAX), static_cast<size_t>(1), static_cast<size_t>(7)}) {
+    playlist::Doc* doc = nullptr;
+    const playlist::Read r = readText(text, catalog, &doc, chunk);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+    TEST_ASSERT_EQUAL_UINT32(8, doc->lines);
+    TEST_ASSERT_EQUAL_UINT32(4, doc->shown);
+    TEST_ASSERT_EQUAL_UINT32(4, doc->hidden);
+    TEST_ASSERT_EQUAL_UINT32(head.size(), doc->at[0]);
+    for (uint32_t k = 0; k < 8; ++k) TEST_ASSERT_EQUAL_UINT32_MESSAGE(before[k], doc->at[k], std::to_string(k).c_str());
+    TEST_ASSERT_EQUAL_UINT32(text.size(), doc->at[8]);
+    TEST_ASSERT_EQUAL_UINT32(text.size(), doc->fileBytes);
+    const uint16_t rows[] = {0, 4, 6, 7};
+    const char* const paths[] = {kFiles[0], kFiles[1], kFiles[2], kFiles[3]};
+    for (int i = 0; i < 4; ++i) {
+      TEST_ASSERT_EQUAL_UINT16(rows[i], doc->line[i]);
+      TEST_ASSERT_EQUAL_UINT32(catalog.find(paths[i]), doc->ids[i]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(8), doc->bytes);
+    TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(8), Canary::lastBytes);
+    Canary::release(doc);
+    TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  }
+  // The same file ended by its "\n": the last place moves by it.
+  playlist::Doc* doc = nullptr;
+  const playlist::Read r = readText(text + "\n", catalog, &doc);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+  TEST_ASSERT_EQUAL_UINT32(before[7], doc->at[7]);
+  TEST_ASSERT_EQUAL_UINT32(text.size() + 1, doc->at[8]);
+  TEST_ASSERT_EQUAL_UINT32(text.size() + 1, doc->fileBytes);
+  Canary::release(doc);
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+// A header line past the line buffer: its place counts it whole, its "\n" in.
+void test_read_doc_long_header_offsets() {
+  LibraryIndex idx;
+  build(idx);
+  TrackCatalog catalog(&idx);
+  const std::string prefix = "mstream-playlist 1 1 0 0 1 ";
+  const std::string name(300 - prefix.size(), 'n');
+  const std::string head = prefix + name + "\n";
+  TEST_ASSERT_EQUAL_UINT32(301, head.size());
+  const std::string text = head + kFiles[0] + "\n";
+  for (size_t chunk : {static_cast<size_t>(SIZE_MAX), static_cast<size_t>(5)}) {
+    playlist::Doc* doc = nullptr;
+    const playlist::Read r = readText(text, catalog, &doc, chunk);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got));
+    TEST_ASSERT_EQUAL_UINT32(301, doc->at[0]);
+    TEST_ASSERT_EQUAL_UINT32(text.size(), doc->at[1]);
+    TEST_ASSERT_EQUAL_UINT32(text.size(), doc->fileBytes);
+    TEST_ASSERT_EQUAL_UINT16(0, doc->line[0]);
+    TEST_ASSERT_EQUAL_UINT32(63, std::strlen(doc->name));  // cut as before
+    TEST_ASSERT_EQUAL_STRING(name.substr(0, 63).c_str(), doc->name);
+    Canary::release(doc);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
+}
+
+// One block's layout: the Doc, ids[n], at[n + 1], line[n]; each array inside it and aligned.
+void test_doc_layout() {
+  TEST_ASSERT_EQUAL_UINT32(0, sizeof(playlist::Doc) % 8);
+  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 4, playlist::docBytes(0));
+  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 504, playlist::docBytes(50));
+  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 50004, playlist::docBytes(5000));
+  std::printf("sizeof(playlist::Doc) on this host: %u B\n", static_cast<unsigned>(sizeof(playlist::Doc)));
+  for (uint32_t n : {0u, 1u, 3u, 50u, 5000u}) {
+    const size_t bytes = playlist::docBytes(n);
+    void* block = Canary::alloc(bytes);
+    std::memset(block, 0xEE, bytes);
+    playlist::Doc* doc = playlist::placeDoc(block, n);
+    TEST_ASSERT_TRUE(static_cast<void*>(doc) == block);
+    TEST_ASSERT_EQUAL_UINT32(bytes, doc->bytes);
+    TEST_ASSERT_EQUAL_UINT32(0, doc->id);
+    TEST_ASSERT_EQUAL_UINT32(0, doc->lines);
+    TEST_ASSERT_EQUAL_UINT32(0, doc->shown);
+    TEST_ASSERT_EQUAL_UINT32(0, doc->fileBytes);
+    TEST_ASSERT_EQUAL_STRING("", doc->name);
+    const auto* b = static_cast<const uint8_t*>(block);
+    const auto* ids = reinterpret_cast<const uint8_t*>(doc->ids);
+    const auto* at = reinterpret_cast<const uint8_t*>(doc->at);
+    const auto* line = reinterpret_cast<const uint8_t*>(doc->line);
+    TEST_ASSERT_TRUE(ids == b + sizeof(playlist::Doc));  // right after the Doc, as before
+    TEST_ASSERT_TRUE(at == ids + 4 * n);
+    TEST_ASSERT_TRUE(line == at + 4 * (n + 1));
+    TEST_ASSERT_TRUE(line + 2 * n == b + bytes);  // the block's end, exactly
+    TEST_ASSERT_EQUAL_UINT32(0, reinterpret_cast<uintptr_t>(ids) % 4);
+    TEST_ASSERT_EQUAL_UINT32(0, reinterpret_cast<uintptr_t>(at) % 4);
+    TEST_ASSERT_EQUAL_UINT32(0, reinterpret_cast<uintptr_t>(line) % 2);
+    // Each array's last slot written: nothing past the block (the canary).
+    if (n) {
+      doc->ids[n - 1] = 0xFFFFFFFFu;
+      doc->line[n - 1] = 0xFFFF;
+    }
+    doc->at[n] = 0xFFFFFFFFu;
+    Canary::release(block);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Canary::live);
+  TEST_ASSERT_EQUAL_INT(0, Canary::overruns);
 }
 
 // ---- a cut create's tmp ----
@@ -676,7 +810,44 @@ void test_added_and_undid_names() {
   }
   TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(U::Failed) + 1, seen.size());
   TEST_ASSERT_EQUAL_STRING("already in it", playlist::addedName(W::Already));
-  TEST_ASSERT_EQUAL_STRING("changed since the add", playlist::undidName(U::Changed));
+  TEST_ASSERT_EQUAL_STRING("changed since", playlist::undidName(U::Changed));
+}
+
+// Every outcome of an edit, and every kind of change the one Undo record holds, has a name of its
+// own; an Undo that finds the file changed says "changed since" (of any change, not only an add).
+void test_edited_and_kind_names() {
+  using E = playlist::Edited::What;
+  const E edited[] = {E::Ok,      E::Nothing, E::Same,    E::Taken,      E::NoStore,
+                      E::Refused, E::NoDoc,   E::Stale,   E::Changed,    E::Missing,
+                      E::Bad,     E::NotWhole, E::CardFailed, E::NoMemory, E::Failed};
+  std::vector<std::string> seen;
+  for (E e : edited) {
+    const std::string n = playlist::editedName(e);
+    TEST_ASSERT_TRUE(!n.empty() && n != "?");
+    for (const std::string& o : seen) TEST_ASSERT_TRUE_MESSAGE(o != n, n.c_str());
+    seen.push_back(n);
+  }
+  TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(E::Failed) + 1, seen.size());
+  TEST_ASSERT_EQUAL_STRING("changed since it was read", playlist::editedName(E::Changed));
+  using K = playlist::UndoKind;
+  const K kinds[] = {K::None, K::Add, K::Made, K::Rename, K::Remove, K::Delete};
+  seen.clear();
+  for (K k : kinds) {
+    const std::string n = playlist::undoKindName(k);
+    TEST_ASSERT_TRUE(!n.empty() && n != "?");
+    for (const std::string& o : seen) TEST_ASSERT_TRUE_MESSAGE(o != n, n.c_str());
+    seen.push_back(n);
+  }
+  TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(K::Delete) + 1, seen.size());
+  TEST_ASSERT_EQUAL_STRING("a new playlist", playlist::undoKindName(K::Made));
+  TEST_ASSERT_EQUAL_STRING("?", playlist::undoKindName(static_cast<K>(99)));
+  TEST_ASSERT_EQUAL_STRING("?", playlist::editedName(static_cast<E>(99)));
+  TEST_ASSERT_EQUAL_STRING("changed since", playlist::undidName(playlist::Undid::Changed));
+  // An edit's outcome starts as a failure, nothing touched (a path that forgets to set it says so).
+  const playlist::Edited fresh;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(E::Failed), static_cast<int>(fresh.what));
+  TEST_ASSERT_FALSE(fresh.touched);
+  TEST_ASSERT_EQUAL_UINT32(0, playlist::Made().header);
 }
 
 int main(int, char**) {
@@ -692,9 +863,13 @@ int main(int, char**) {
   RUN_TEST(test_read_doc_no_memory);
   RUN_TEST(test_read_doc_tones_and_long_lines);
   RUN_TEST(test_read_doc_long_header_line);
+  RUN_TEST(test_read_doc_maps_lines);
+  RUN_TEST(test_read_doc_long_header_offsets);
+  RUN_TEST(test_doc_layout);
   RUN_TEST(test_check_whole_and_torn);
   RUN_TEST(test_sub_text);
   RUN_TEST(test_catalogue_find);
   RUN_TEST(test_added_and_undid_names);
+  RUN_TEST(test_edited_and_kind_names);
   return UNITY_END();
 }

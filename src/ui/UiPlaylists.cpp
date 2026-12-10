@@ -2,15 +2,16 @@
 // Copyright (C) 2026 IrosTheBeggar
 
 // The Ui's side of the playlists (docs/ARCHITECTURE.md "Playlists"; the
-// playlists design's steps 2a and 2b): the name pad's open, close and Save
-// (ui/NamePad: a new playlist, or from the playlist picker's New playlist
-// row, its item added), the toasts a Save or an add says and their View
-// (and, after an add, their Undo: ui/UiPlaylistPick.cpp's), the store's
-// news read under a shown Playlists view, playlist's page or picker, and
-// the console's uiY. The picker's own members (its way in, its edge, a
-// pick, the add's Undo) are ui/UiPlaylistPick.cpp's. Members of ui::Ui, in
-// a file of their own beside ui/Ui.cpp (as ui/UiConsole.cpp holds
-// Ui::command()). Every block they read is the host's
+// playlists design): the name pad's open, close and Save (ui/NamePad: a new
+// playlist, from the playlist picker's New playlist row, its item added, or
+// a playlist's rename), the toasts a Save, an add or a rename says and
+// their View (and their Undo: ui/UiPlaylistPick.cpp's), the store's news
+// read under a shown Playlists view, playlist's page or picker, and the
+// console's uiY. The picker's own members (its way in, its edge, a pick, a
+// change's Undo) are ui/UiPlaylistPick.cpp's; a playlist page's edit mode
+// is ui/UiPlaylistEdit.cpp's and ui/UiPlaylistEditMore.cpp's. Members of
+// ui::Ui, in a file of their own beside ui/Ui.cpp (as ui/UiConsole.cpp
+// holds Ui::command()). Every block they read is the host's
 // (app/PlaylistStore's, PSRAM), read anew at each act, never kept.
 #include "ui/Ui.h"
 #include <M5Unified.h>
@@ -26,6 +27,7 @@
 #include "ui/Fonts.h"
 #include "ui/Gfx.h"
 #include "ui/Overlays.h"
+#include "ui/PlaylistEditor.h"
 
 namespace ui {
 
@@ -58,10 +60,22 @@ __attribute__((noinline)) bool stashQueue(UiHost& host, const QueueModel& q, uin
   return true;
 }
 
+// A rename's name (trimmed) is the stored one's, trimmed, byte for byte
+// ("ROAD TRIP" for "Road trip" is a change). (No copy of the stored name:
+// the rename's frame stays small under its card work.)
+bool sameTrimmed(const char* stored, const char* name) {
+  while (*stored == ' ') ++stored;
+  size_t n = std::strlen(stored);
+  while (n && stored[n - 1] == ' ') --n;
+  return n == std::strlen(name) && std::memcmp(stored, name, n) == 0;
+}
+
 }  // namespace
 
 // ---- the name pad ----
 
+// (Rename's caller, openRenamePad(), prefills it, draws it and says its
+// line: here New's and FromPicker's are drawn and said.)
 bool Ui::openNamePad(NamePad::For what) {
   // (Refused, the picker keeps its item: its stash is the picker's, never
   // the pad's.)
@@ -121,6 +135,7 @@ bool Ui::openNamePad(NamePad::For what) {
   sheetOpenedMs_ = millis();  // (the settle, as a sheet's: a double tap on what opened it)
   names_->open(what, n, accent(), owns);
   applyCover();
+  if (what == NamePad::For::Rename) return true;  // (prefilled, then drawn: openRenamePad())
   names_->draw();
   char def[32];
   defaultNameOf(n, def, sizeof(def), nullptr);
@@ -130,6 +145,25 @@ bool Ui::openNamePad(NamePad::For what) {
   } else {
     Serial.printf("[ui] playlists: the name pad (a new playlist), its default \"%s\"\n", def);
   }
+  return true;
+}
+
+bool Ui::openRenamePad(uint32_t id) {
+  const playlist::Doc* const d = host_.playlistDoc();
+  if (!d || d->id != id) {
+    toast(tr(S::playlist_cant_read), false);
+    Serial.printf("[ui] playlists: rename: playlist %08lx isn't read: no pad\n", static_cast<unsigned long>(id));
+    return false;
+  }
+  // (Its name copied first: no block of the host's is kept across the pad's
+  // open, which lists the playlists, a page here holding none.)
+  char name[playlist::kNameBytes];
+  std::memcpy(name, d->name, sizeof(name));
+  if (!openNamePad(NamePad::For::Rename)) return false;  // (its refusals: the fence, no store, no memory)
+  names_->prefill(name, id);
+  names_->draw();
+  Serial.printf("[ui] playlists: the name pad (a rename of %08lx \"%s\")\n", static_cast<unsigned long>(id),
+                names_->text());
   return true;
 }
 
@@ -148,7 +182,12 @@ void Ui::closeNamePad(const char* why) {
 
 void Ui::savePlaylistName() {
   if (!names_) return;
-  // (The pad's buffer's room: 2c's rename prefills up to 63 bytes.)
+  // (A rename's Save has a frame of its own: this one stays the create's.)
+  if (names_->what() == NamePad::For::Rename) {
+    renameFromPad();
+    return;
+  }
+  // (The pad's buffer's room: a rename prefills up to 63 bytes.)
   char name[playlist::kNameBytes];
   playlistname::trimmed(names_->text(), name, sizeof(name));
   if (!name[0]) defaultNameOf(names_->defaultNumber(), name, sizeof(name), nullptr);
@@ -191,9 +230,6 @@ __attribute__((noinline)) void Ui::playlistSaved(const playlist::Made& m, const 
       } else {
         repaintUnder();
       }
-      // (Its 4 s count from now: the create and the page under's re-entry
-      // ran since nowMs_ was read.)
-      const uint32_t at = millis();
       const uint32_t of = offered > m.tracks ? offered : m.tracks;
       if (!m.tracks) {
         trf(t, sizeof(t), S::playlist_made, name);  // (nothing could go in: test tones alone)
@@ -202,8 +238,10 @@ __attribute__((noinline)) void Ui::playlistSaved(const playlist::Made& m, const 
       } else {
         trnf(t, sizeof(t), S::playlist_added_some, m.tracks, m.tracks, of, name);
       }
-      // (View only: a new playlist's Undo would be a delete, 2c's.)
-      playlistToast(t, m.id, /*view=*/true, /*undo=*/false, at);
+      // View, and Undo: it deletes the new playlist if it is as it was made
+      // (the store's Made record). (Its 4 s from millis(): the create and
+      // the page under's re-entry ran since nowMs_ was read.)
+      playlistToast(t, m.id, /*view=*/true, /*undo=*/true);
       return;
     }
     case W::Full:
@@ -238,6 +276,97 @@ __attribute__((noinline)) void Ui::playlistSaved(const playlist::Made& m, const 
   }
 }
 
+// ---- a rename ----
+
+__attribute__((noinline)) void Ui::renameFromPad() {
+  using W = playlist::Edited::What;
+  if (!names_) return;
+  if (!names_->saves()) {
+    // (uiYs's way here: a tap on Save is refused by the pad itself.)
+    input_.missBuzz();
+    Serial.println("[ui] playlists: rename: the field is empty: nothing saved");
+    return;
+  }
+  char name[playlist::kNameBytes];
+  playlistname::trimmed(names_->text(), name, sizeof(name));
+  const uint32_t id = names_->id();
+  const playlist::Doc* const d = host_.playlistDoc();
+  if (d && d->id == id && sameTrimmed(d->name, name)) {
+    closeNamePad("unchanged");
+    repaintUnder();
+    Serial.println("[ui] playlists: rename: the name unchanged: nothing written");
+    return;
+  }
+  const playlist::Edited r = host_.playlistRename(id, name);  // (its [playlist] line)
+  // The page reads what is on the card now, under the pad (nothing drawn),
+  // before any text: the answer's frame does no card work.
+  if (readsAgain(r)) {
+    playlistsNewsPass(r.what == W::Failed || r.what == W::CardFailed ? "a rename's write failed"
+                                                                      : "a rename found the file changed");
+  }
+  playlistRenamed(r, name);
+}
+
+__attribute__((noinline)) void Ui::playlistRenamed(const playlist::Edited& r, const char* name) {
+  using W = playlist::Edited::What;
+  char t[128];
+  switch (r.what) {
+    case W::Taken:
+      // The pad stays, its text kept: another name, or ‹.
+      trf(t, sizeof(t), S::playlist_name_taken, name);
+      warn(t);
+      return;
+    case W::Same:
+      closeNamePad("the same name");
+      repaintUnder();
+      return;
+    case W::Ok:
+      closeNamePad("renamed");
+      // The store swapped the renamed file's doc in place (the page's: its
+      // header reads the new name, edit mode and its ticks kept); the list
+      // it freed is the only news, taken here.
+      (void)host_.playlistsTakeNews();
+      repaintUnder();
+      trf(t, sizeof(t), S::playlist_renamed, name);
+      playlistToast(t, r.id, /*view=*/false, /*undo=*/true);  // (its 4 s from millis())
+      return;
+    case W::Refused:  // (the fence, the card held)
+    case W::Stale:
+      closeNamePad("the library is updating");
+      repaintUnder();
+      toast(tr(S::library_updating_wait), false, QueueModel::kNone, millis());
+      return;
+    case W::Changed:
+    case W::Missing:
+    case W::NotWhole: {
+      // Read again by the caller: most often the same card mounted again and
+      // nothing changed, so the pad stays for Save again; "Can't read" only
+      // when it no longer reads.
+      const playlist::Doc* const d = host_.playlistDoc();
+      if (d && d->id == r.id) {
+        input_.missBuzz();
+        Serial.println("[ui] playlists: rename: the playlist was read again (the card was mounted again, or the file "
+                       "changed): Save again");
+        return;
+      }
+      closeNamePad("its playlist can't be read");
+      repaintUnder();
+      toast(tr(S::playlist_cant_read), false, QueueModel::kNone, millis());
+      return;
+    }
+    case W::NoMemory:
+      closeNamePad("no memory");
+      repaintUnder();
+      toast(tr(S::toast_no_memory), false, QueueModel::kNone, millis());
+      return;
+    default:  // NoStore, Bad, CardFailed, Failed (a write's re-read was the caller's)
+      closeNamePad("not renamed");
+      repaintUnder();
+      warn(tr(S::playlist_not_saved), millis());
+      return;
+  }
+}
+
 // ---- the toasts and their View ----
 
 void Ui::playlistToast(const char* text, uint32_t id, bool view, bool undo, uint32_t atMs) {
@@ -248,17 +377,19 @@ void Ui::playlistToast(const char* text, uint32_t id, bool view, bool undo, uint
     return;
   }
   const int was = toast_.bottom();
-  // (4 s with a button: the canvas's 4,000. A toast with the add's Undo
-  // counts them from now: the add, about 1.1 s near 5,000 lines, and the
+  // (4 s with a button: the canvas's 4,000. A toast with a change's Undo
+  // counts them from now: the change, about 1.1 s near 5,000 lines, and the
   // page under's re-entry, a Playlists root's listing 0.4-1 s, ran since
   // nowMs_ was read; one without, from `atMs` when the caller read the
-  // clock after such work (the picker's create), else nowMs_.)
+  // clock after such work, else nowMs_.)
   const uint8_t look = static_cast<uint8_t>(Toast::kLookTwoLines | (view ? Toast::kLookPlaylist : 0) |
                                             (undo ? Toast::kLookPlaylistUndo : 0));
   toast_.show(text, undo, view, accent(), undo ? millis() : atMs ? atMs : nowMs_, view || undo ? 4000 : 0, look);
   uncover(was);
-  if (undo) {
+  if (undo && view) {
     Serial.printf("[ui] toast: %s (Undo, View: playlist %08lx)\n", text, static_cast<unsigned long>(id));
+  } else if (undo) {
+    Serial.printf("[ui] toast: %s (Undo: playlist %08lx)\n", text, static_cast<unsigned long>(id));
   } else if (view) {
     Serial.printf("[ui] toast: %s (View: playlist %08lx)\n", text, static_cast<unsigned long>(id));
   } else {
@@ -301,20 +432,23 @@ void Ui::playlistsNewsPass(const char* why) {
 // ---- the console's uiY ----
 
 // uiY: the playlists' state as it is (no wake, nothing read from the card:
-// Ui::command() sends a bare uiY here before its own checks), the picker
-// and the toast's Undo owner among it; uiYv: the Playlists view, as its
-// tile picks it (saved); uiY<8 hex>: that playlist's page over the
-// Playlists root, as the toast's View opens it (exactly 8 hex digits: else
-// a letter form, 'c' the pad's ‹); uiYn: the name pad for a new playlist,
-// as the New playlist row opens it; uiYq: the playlist picker for the
-// whole queue, as More… > Save as a playlist… with nothing ticked;
-// uiYk<keys>: the pad's keys pressed as taps press them (a-z in any case,
-// '_' the space: the console's line loses a trailing space; '<' delete),
-// each ticking or buzzing as a tap does; uiYs: its Save; uiYc: its ‹. The
-// picker's own forms (uiYp, uiYp<8 hex>, uiYpn, uiYx, uiYu, uiYt) are
-// Ui::playlistPickCommand()'s, asked first (ui/UiPlaylistPick.cpp). The
-// data's own forms (a file's check, a create or an add with no pad or
-// picker, the last add's Undo, the memory check's give-back) are the
+// Ui::command() sends a bare uiY here before its own checks), the picker,
+// edit mode, the toast's Undo owner and the store's last change among it;
+// uiYv: the Playlists view, as its tile picks it (saved); uiY<8 hex>: that
+// playlist's page over the Playlists root, as the toast's View opens it
+// (exactly 8 hex digits: else a letter form, 'c' the pad's ‹); uiYn: the
+// name pad for a new playlist, as the New playlist row opens it; uiYq: the
+// playlist picker for the whole queue, as More… > Save as a playlist… with
+// nothing ticked; uiYk<keys>: the pad's keys pressed as taps press them
+// (a-z in any case, '_' the space: the console's line loses a trailing
+// space; '<' delete; '!' delete's hold, the field emptied), each ticking or
+// buzzing as a tap does; uiYs: its Save (a rename's too); uiYc: its ‹. Edit
+// mode's forms (uiYe…) are Ui::playlistEditCommand()'s
+// (ui/UiPlaylistEditMore.cpp), then the picker's own (uiYp, uiYp<8 hex>,
+// uiYpn, uiYx, uiYu, uiYt) Ui::playlistPickCommand()'s
+// (ui/UiPlaylistPick.cpp), both asked first. The data's own forms (a
+// file's check, a create, an add, an edit, a rename or a delete with no
+// page, the last change's Undo, the memory check's give-back) are the
 // top-level Y's (main.cpp, app/PlaylistStore).
 void Ui::playlistsCommand(const char* a) {
   if (!a[0]) {
@@ -339,7 +473,11 @@ void Ui::playlistsCommand(const char* a) {
     } else {
       Serial.println("[ui] playlists: no playlist held");
     }
-    if (names_) {
+    if (names_ && names_->what() == NamePad::For::Rename) {
+      Serial.printf("[ui] playlists: the name pad up (a rename of %08lx), its text \"%s\"%s\n",
+                    static_cast<unsigned long>(names_->id()), names_->text(),
+                    names_->ownsList() ? ", the list its open read (given back at its close)" : "");
+    } else if (names_) {
       Serial.printf("[ui] playlists: the name pad up (%s), its text \"%s\", its default number %u%s\n",
                     names_->what() == NamePad::For::FromPicker ? "the picker's item" : "a new playlist",
                     names_->text(), static_cast<unsigned>(names_->defaultNumber()),
@@ -354,15 +492,31 @@ void Ui::playlistsCommand(const char* a) {
     } else {
       Serial.println("[ui] playlists: no picker up");
     }
+    if (const PlaylistEditor* const ed = plEditor_) {
+      Serial.printf("[ui] playlists: edit mode on %08lx: %lu of %lu ticked (seq %lu)\n",
+                    static_cast<unsigned long>(ed->id), static_cast<unsigned long>(ed->ticks.count()),
+                    static_cast<unsigned long>(ed->ticks.size()), static_cast<unsigned long>(ed->seq));
+    } else {
+      Serial.println("[ui] playlists: no edit mode");
+    }
     // (Whose Undo the toast offers, by offersUndo() and undoesPlaylist():
     // its undo() is the queue's alone.)
     if (!toast_.up() || !toast_.offersUndo()) {
       Serial.println("[ui] playlists: the toast's Undo: none");
     } else if (toast_.undoesPlaylist()) {
-      Serial.printf("[ui] playlists: the toast's Undo: a playlist add's (%08lx)\n",
+      Serial.printf("[ui] playlists: the toast's Undo: a playlist's last change (%08lx)\n",
                     static_cast<unsigned long>(viewKey_));
     } else {
       Serial.println("[ui] playlists: the toast's Undo: the queue's");
+    }
+    // (The store's one record: what the toast's Undo, or Yu, would put back.)
+    uint32_t of = 0;
+    const playlist::UndoKind k = host_.playlistUndoKind(&of);
+    if (k == playlist::UndoKind::None) {
+      Serial.println("[ui] playlists: no change to undo");
+    } else {
+      Serial.printf("[ui] playlists: the last change: %s (playlist %08lx)\n", playlist::undoKindName(k),
+                    static_cast<unsigned long>(of));
     }
     const NavModel::PageRef& top = nav_.top();
     const bool aPlaylist = top.kind == static_cast<uint8_t>(PageKind::Playlist);
@@ -437,13 +591,23 @@ void Ui::playlistsCommand(const char* a) {
   }
   if (a[0] == 'k') {
     for (const char* k = a + 1; *k; ++k) {
+      if (*k == '!') {
+        // Delete's hold, as its long press empties the field.
+        if (names_->hold() == NamePad::Did::Typed) {
+          tick();
+        } else {
+          input_.missBuzz();
+          Serial.println("[ui] playlists: uiYk: '!' refused (nothing to empty)");
+        }
+        continue;
+      }
       const char ch = *k >= 'A' && *k <= 'Z' ? static_cast<char>(*k - 'A' + 'a') : *k;
       const int key = ch == '<'                ? searchlayout::kDeleteKey
                       : ch == '_'              ? searchlayout::kSpaceKey
                       : ch >= 'a' && ch <= 'z' ? searchlayout::keyOf(ch)
                                                : -1;
       if (key < 0) {
-        Serial.printf("[ui] playlists: uiYk: '%c' is no key (a-z, _ the space, < delete)\n", *k);
+        Serial.printf("[ui] playlists: uiYk: '%c' is no key (a-z, _ the space, < delete, ! delete's hold)\n", *k);
         continue;
       }
       const NamePad::Did did = names_->key(key);
@@ -474,8 +638,10 @@ void Ui::playlistsCommand(const char* a) {
                  "page; uiYn the name pad for a new playlist; uiYq the playlist picker for the whole queue (as "
                  "More... > Save as a playlist...); uiYt the playing track to a playlist (as Now Playing's Add to "
                  "playlist...); uiYp the picker's rows; uiYp<8 hex> pick that one; uiYpn its New playlist (the name "
-                 "pad); uiYx its X; uiYu the toast's Undo (a playlist add's); uiYk<keys> the name pad's keys (a-z, _ "
-                 "the space, < delete); uiYs its Save; uiYc its back key (the data's own forms: Y?)");
+                 "pad); uiYx its X; uiYu the toast's Undo (a playlist change's); uiYk<keys> the name pad's keys (a-z, "
+                 "_ the space, < delete, ! empties it: delete's hold); uiYs its Save (a new playlist, or a rename); "
+                 "uiYc its back key; uiYe a playlist page's edit mode (its Edit pill; uiYe? its forms: rows, All, "
+                 "Remove, up, down, the More sheet's Rename... and Delete playlist...) (the data's own forms: Y?)");
 }
 
 }  // namespace ui

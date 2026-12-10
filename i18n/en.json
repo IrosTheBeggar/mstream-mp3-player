@@ -240,7 +240,7 @@
   },
   "toast.undone": "Undone",
   "@toast.undone": {
-    "context": "Toast after Undo worked; also a playlist add's Undo.",
+    "context": "Toast after Undo worked; also a playlist change's Undo (an add, a new playlist from the picker, a rename, a remove, a delete).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -251,7 +251,7 @@
   },
   "toast.nothing_to_undo": "Nothing to undo",
   "@toast.nothing_to_undo": {
-    "context": "Toast when Undo found nothing to take back; also a playlist add's Undo.",
+    "context": "Toast when Undo found nothing to take back; also a playlist change's Undo (an add, a new playlist from the picker, a rename, a remove, a delete).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -262,7 +262,7 @@
   },
   "toast.no_memory": "Not enough memory for that",
   "@toast.no_memory": {
-    "context": "Toast when a queue edit (play, add, remove, move) couldn't get the memory it needs; nothing changed; also a playlist's add and its picker (an add's Undo short of memory keeps its toast instead).",
+    "context": "Toast when a queue edit (play, add, remove, move) couldn't get the memory it needs; nothing changed; also a playlist's add and its picker, and a playlist's edit, rename or delete (an Undo short of memory keeps its toast instead).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -2127,16 +2127,26 @@
   },
   "playlist.no_tracks": "No tracks yet",
   "@playlist.no_tracks": {
-    "context": "A playlist with no tracks: its row's second line, and its page's header.",
-    "room": {
-      "font": "Small",
-      "px": 204,
-      "const": "uitext::kPlaylistRowW"
-    }
+    "context": "A playlist with no tracks: its row's second line, and its page's header; also the Delete dialog's body for a playlist with none.",
+    "room": [
+      {
+        "font": "Small",
+        "px": 204,
+        "const": "uitext::kPlaylistRowW"
+      },
+      {
+        "font": "Small",
+        "px": 260,
+        "lines": 3,
+        "layout": "wrap"
+      }
+    ],
+    "bytes": 256,
+    "line_bytes": 96
   },
   "playlist.empty_title": "Nothing in it yet",
   "@playlist.empty_title": {
-    "context": "A playlist with no tracks: its page's empty state's title; also a toast when a Playlists row's Play, Play next or + Queue finds a playlist with no lines (one whose lines are none of the library's tracks: library.empty_nothing).",
+    "context": "A playlist with no tracks: its page's empty state's title; also a toast when a Playlists row's Play, Play next or + Queue finds a playlist with no lines (one whose lines are none of the library's tracks: library.empty_nothing); also edit mode's list on an empty playlist.",
     "room": [
       {
         "font": "Title",
@@ -2183,7 +2193,7 @@
   },
   "playlist.cant_read": "Can't read this playlist",
   "@playlist.cant_read": {
-    "context": "A playlist's page when its file can't be read (gone, not whole, the card failed); also the toast when a Playlists row's sheet can't read one, or when a picked playlist can't be read.",
+    "context": "A playlist's page when its file can't be read (gone, not whole, the card failed); also the toast when a Playlists row's sheet can't read one, or when a picked playlist can't be read; also an edit that finds the file changed or gone.",
     "room": [
       {
         "font": "Body",
@@ -2201,7 +2211,7 @@
   },
   "playlist.name_save": "Save",
   "@playlist.name_save": {
-    "context": "The name pad's button right of the field: makes the playlist.",
+    "context": "The name pad's button right of the field: makes the playlist; also the rename (the new name saved).",
     "room": {
       "font": "Bold",
       "else": "Small",
@@ -2228,7 +2238,7 @@
   },
   "playlist.name_taken": "Name in use: {0}",
   "@playlist.name_taken": {
-    "context": "Amber note when Save finds a playlist of that name (letters case-blind).",
+    "context": "Amber note when Save (a new playlist, or a rename) finds another playlist of that name (ASCII case-blind; a rename's own excepted).",
     "room": {
       "font": "Body",
       "px": 284,
@@ -2246,7 +2256,7 @@
   },
   "playlist.made": "Made: {0}",
   "@playlist.made": {
-    "context": "Toast after a new playlist is made empty (its page shows), or from the queue with no track kept, or from the picker's New playlist when nothing could go in (test tones alone).",
+    "context": "Toast after a new playlist is made empty (its page shows), or from the queue with no track kept, or from the picker's New playlist when nothing could go in (test tones alone): then with View and Undo (Undo deletes the new one).",
     "room": {
       "font": "Body",
       "px": 158,
@@ -2267,7 +2277,7 @@
     "other": "Added {0} tracks to: {1}"
   },
   "@playlist.added_to": {
-    "context": "Toast after an add to a playlist (the picker's pick, its New playlist, the Queue's Save as a playlist… through the picker) when every track went in: the tracks, over the playlist's name (two lines), with View (opens it), and Undo after a pick (not after a new playlist).",
+    "context": "Toast after an add to a playlist (the picker's pick, its New playlist, the Queue's Save as a playlist… through the picker) when every track went in: the tracks, over the playlist's name (two lines), with View (opens it) and Undo, after a pick and after the picker's New playlist (Undo deletes the new one).",
     "room": {
       "font": "Body",
       "px": 158,
@@ -2294,7 +2304,7 @@
     "other": "Added {0} of {1} to: {2}"
   },
   "@playlist.added_some": {
-    "context": "Toast after an add to a playlist when not every track went in (some were in it already, it reached 5,000 tracks, or what was held had more than 5,000 or held test tones): how many of how many, over the playlist's name (two lines), with View (opens it), and Undo (takes the add back) after a pick (not after a new playlist).",
+    "context": "Toast after an add to a playlist when not every track went in (some were in it already, it reached 5,000 tracks, or what was held had more than 5,000 or held test tones): how many of how many, over the playlist's name (two lines), with View (opens it) and Undo (takes the add back), after a pick and after the picker's New playlist (Undo deletes the new one).",
     "room": {
       "font": "Body",
       "px": 158,
@@ -2341,7 +2351,7 @@
   },
   "playlist.not_saved": "Couldn't save it to the card",
   "@playlist.not_saved": {
-    "context": "Amber note when Save or an add couldn't write the playlist (no card, a write the card refused); also + Playlist… with no store.",
+    "context": "Amber note when Save or an add couldn't write the playlist (no card, a write the card refused); also + Playlist… with no store; also an edit (Remove, a move, a rename) or an Undo that couldn't write.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -2397,6 +2407,130 @@
       }
     },
     "count": "0",
+    "bytes": 128
+  },
+  "playlist.rename": "Rename…",
+  "@playlist.rename": {
+    "context": "Edit mode's More sheet (the … button), row 1: the name pad opens with the playlist's name in it.",
+    "room": {
+      "font": "Body",
+      "px": 288
+    },
+    "bytes": 64
+  },
+  "playlist.delete": "Delete playlist…",
+  "@playlist.delete": {
+    "context": "Edit mode's More sheet, row 2, red: asks first (playlist.delete_confirm_title); the tracks stay on the card.",
+    "room": {
+      "font": "Body",
+      "px": 288
+    },
+    "bytes": 64
+  },
+  "playlist.delete_confirm_title": "Delete {0}?",
+  "@playlist.delete_confirm_title": {
+    "context": "The Delete dialog's title: the playlist's name, cut to fit (never the words).",
+    "room": {
+      "font": "Bold",
+      "px": 260,
+      "const": "uitext::kDialogTitleW"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the playlist's name, cut to what the rest leaves (the worst: a name cut to its first letters)",
+        "type": "text",
+        "worst": "A Long…"
+      }
+    },
+    "bytes": 96
+  },
+  "playlist.delete_confirm_body": {
+    "one": "Its {0} track stays on the card; only the list goes.",
+    "other": "Its {0} tracks stay on the card; only the list goes."
+  },
+  "@playlist.delete_confirm_body": {
+    "context": "The Delete dialog's body: the tracks (files) stay on the card; only the playlist goes. With none: playlist.no_tracks.",
+    "room": {
+      "font": "Small",
+      "px": 260,
+      "lines": 3,
+      "layout": "wrap"
+    },
+    "placeholders": {
+      "0": {
+        "means": "the tracks its page shows (the library's)",
+        "type": "grouped",
+        "worst": 5000
+      }
+    },
+    "count": "0",
+    "bytes": 256,
+    "line_bytes": 96
+  },
+  "playlist.delete_confirm_button": "Delete",
+  "@playlist.delete_confirm_button": {
+    "context": "The Delete dialog's red button.",
+    "room": {
+      "font": "Bold",
+      "else": "Small",
+      "px": 123,
+      "const": "uitext::kDialogButtonTextW"
+    },
+    "bytes": 48
+  },
+  "playlist.deleted": "Deleted: {0}",
+  "@playlist.deleted": {
+    "context": "Toast after a playlist is deleted (the Playlists view shows): its name on the second line, with Undo (puts it back: its tracks and its place).",
+    "room": {
+      "font": "Body",
+      "px": 228,
+      "layout": "toast",
+      "two_line_px": 254
+    },
+    "placeholders": {
+      "0": {
+        "means": "the playlist's name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.renamed": "Renamed to: {0}",
+  "@playlist.renamed": {
+    "context": "Toast after a rename: the new name on the second line, with Undo (the old name back).",
+    "room": {
+      "font": "Body",
+      "px": 228,
+      "layout": "toast",
+      "two_line_px": 254
+    },
+    "placeholders": {
+      "0": {
+        "means": "the playlist's new name",
+        "type": "text",
+        "worst": "Sunday morning coffee"
+      }
+    },
+    "bytes": 128
+  },
+  "playlist.edit_hint": "Tap tracks to pick them",
+  "@playlist.edit_hint": {
+    "context": "Edit mode's header line while no track is ticked (then queue.selected; no line on a playlist whose page lists no tracks): Small, beside the playlist's name when it fits whole there, else under it.",
+    "room": {
+      "font": "Small",
+      "px": 187
+    }
+  },
+  "playlist.not_deleted": "Couldn't delete it from the card",
+  "@playlist.not_deleted": {
+    "context": "Amber note when a delete couldn't change the card (edit mode stays while the playlist still reads).",
+    "room": {
+      "font": "Body",
+      "px": 284,
+      "layout": "toast",
+      "two_line_px": 284
+    },
     "bytes": 128
   },
   "library.action_play": "Play",
@@ -3143,7 +3277,7 @@
   },
   "library.updating_wait": "Updating the library: a moment",
   "@library.updating_wait": {
-    "context": "Toast when a skip, seek or queue edit is tried while the library is rebuilt.",
+    "context": "Toast when a skip, seek or queue edit is tried while the library is rebuilt; also a playlist's edit refused behind the library update's fence.",
     "room": {
       "font": "Body",
       "px": 284,
@@ -4367,24 +4501,30 @@
   },
   "queue.edit": "Edit",
   "@queue.edit": {
-    "context": "The Queue header's pill: enter selection mode.",
+    "context": "The Queue header's pill: enter selection mode; also a playlist's page (one of this player's): its edit mode (tick, Remove, ▲ ▼, … : Rename, Delete).",
     "room": {
       "font": "Bold",
       "else": "Small",
       "px": 60
     },
-    "note": "A pill as wide as its label: the header's summary gets what is left."
+    "note": "A pill as wide as its label: the header's summary gets what is left. de 'Wählen', it 'Scegli' and ru 'Выбор' say 'select': they still name the mode (its ticks come first), on a playlist's page too."
   },
   "queue.selected": {
     "one": "{0} selected",
     "other": "{0} selected"
   },
   "@queue.selected": {
-    "context": "The Queue header's title in selection mode: how many entries are selected.",
-    "room": {
-      "font": "Bold",
-      "px": 200
-    },
+    "context": "The Queue header's title in selection mode: how many entries are selected; also a playlist's edit mode's header line (Small: beside its name when it fits whole there, else under it).",
+    "room": [
+      {
+        "font": "Bold",
+        "px": 200
+      },
+      {
+        "font": "Small",
+        "px": 187
+      }
+    ],
     "placeholders": {
       "0": {
         "means": "the entries selected",
@@ -4414,7 +4554,7 @@
   },
   "queue.all": "All",
   "@queue.all": {
-    "context": "Selection mode's header pill: select every entry.",
+    "context": "Selection mode's header pill: select every entry; also a playlist's edit mode.",
     "room": {
       "font": "Bold",
       "else": "Small",
@@ -4423,7 +4563,7 @@
   },
   "queue.none": "None",
   "@queue.none": {
-    "context": "Selection mode's header pill when all are selected: select none.",
+    "context": "Selection mode's header pill when all are selected: select none; also a playlist's edit mode.",
     "room": {
       "font": "Bold",
       "else": "Small",
@@ -4485,24 +4625,25 @@
   },
   "queue.remove_n": "Remove {0}",
   "@queue.remove_n": {
-    "context": "Selection mode's bottom bar, red: remove the selected entries (the count must show).",
+    "context": "Selection mode's bottom bar, red: remove the selected entries (the count must show); also a playlist's edit bar.",
     "room": {
       "font": "Bold",
+      "else": "Small",
       "px": 132
     },
     "placeholders": {
       "0": {
         "means": "the entries selected",
         "type": "digits",
-        "worst": 999
+        "worst": 5000
       }
     },
     "bytes": 48,
-    "note": "104 px beside the trash icon, which makes way for a long count (132 px then)."
+    "note": "104 px beside the trash icon, which makes way for a long count (132 px then, Small past it: German's 4 digits)."
   },
   "queue.remove": "Remove",
   "@queue.remove": {
-    "context": "Selection mode's bottom bar with nothing selected (outlined).",
+    "context": "Selection mode's bottom bar with nothing selected (outlined); also a playlist's edit bar.",
     "room": {
       "font": "Bold",
       "px": 104
@@ -4694,7 +4835,7 @@
     "other": "Removed {0} tracks"
   },
   "@queue.removed_n": {
-    "context": "Toast after removing the selected entries (with Undo).",
+    "context": "Toast after removing the selected entries (with Undo); also a playlist's edit mode (its Undo puts them back in the playlist).",
     "room": {
       "font": "Body",
       "px": 228,

@@ -17,13 +17,16 @@
 // docs/METADATA.md 2.12.6's rule, its twins counted: the card wants a disk
 // check), its playlist files counted with no file opened (the view tile's
 // count), one playlist read whole, a new one written (its tmp, synced, then
-// renamed: a cut at any step leaves no playlist or the whole one), and one
-// added to and its add taken back (each a rewrite through its tmp, synced,
-// then tagstore::replace(): the old file removed or moved to a twin,
-// 2.12.6; a cut at any step leaves the old file or the whole new one).
-// Every block from the caller's hooks (app/PlaylistStore: PSRAM), every
-// buffer in its playlist::Work; the tests run it over the host FatFs model
-// and CutFs. Portable, host-tested (test_playlist_files).
+// renamed: a cut at any step leaves no playlist or the whole one), one added
+// to and its add taken back, or edited (lib/core PlaylistRewrite), each a
+// rewrite through its tmp, synced, then tagstore::replace(): the old file
+// removed or moved to a twin, 2.12.6; a cut at any step leaves the old file
+// or the whole new one; one deleted: put aside as <id>.del (a rename) and
+// back by its Undo, every other <id>.del purged by the next listing
+// (2.12.6's retire()). The write parts these share are lib/core
+// PlaylistIo's. Every block from the caller's hooks (app/PlaylistStore:
+// PSRAM), every buffer in its playlist::Work; the tests run it over the host
+// FatFs model and CutFs. Portable, host-tested (test_playlist_files).
 namespace playlistfiles {
 
 // A folder's entries: f_opendir/f_readdir on the card (app/PlaylistStore's, over its own PSRAM
@@ -41,15 +44,19 @@ protected:
   ~Dir() = default;
 };
 
-enum class Kind : uint8_t { Txt, Tmp, Twin, Other };
-// "0000002a.txt" (any case: a computer may have upper-cased it) → 0x2a and Txt; ".tmp", ".xl1"-".xl9".
-// False: not one of the folder's (Other): not 8 hex digits, id 0, or past kIdMask.
+enum class Kind : uint8_t { Txt, Tmp, Twin, Del, Other };
+// "0000002a.txt" (any case: a computer may have upper-cased it) → 0x2a and Txt; ".tmp", ".xl1"-".xl9",
+// ".del" (a deleted playlist put aside for its Undo). False: not one of the folder's (Other): not 8 hex
+// digits, id 0, or past kIdMask.
 bool idOf(const char* fileName, uint32_t* id, Kind* kind);
 struct Paths {
   char path[40], tmp[40], stem[36];  // "/.player/playlists/0000002a.txt", ".tmp", the stem
   tagstore::Names names() const { return {path, tmp, stem}; }
 };
 bool paths(uint32_t id, Paths* out);  // lowercase hex, 8 digits (false: id 0 or past kIdMask)
+// "/.player/playlists/0000002a.del" (false: id 0, past kIdMask, or no room). Not in Paths: those are on
+// many frames, 40 B more each.
+bool trashPath(uint32_t id, char* out, size_t size);
 
 struct Listed {
   enum class Got : uint8_t { Ok, NoFolder, CardFailed, NoMemory } got = Got::Ok;
@@ -58,6 +65,9 @@ struct Listed {
   // pass 2 and kept once it has read the folder whole, so 0 in any listing not Ok (NoMemory,
   // CardFailed, a read failing mid-pass included).
   uint32_t twins = 0;
+  // <id>.del files seen (the one kept for the Undo too), and those this listing purged (removed, or
+  // moved to a twin when a cut rename left one on a playlist's chain).
+  uint32_t trash = 0, purged = 0;
 };
 // The folder's playlists, A-Z, into one block from the hooks (nullptr: malloc). Ok: *out the
 // block, `count` 0 or more (an empty folder's too); else *out nullptr (NoFolder: no
@@ -65,14 +75,21 @@ struct Listed {
 // <id>.tmp; each is settled by 2.12.6's rule (tagstore::settle() with a TmpCheck over check():
 // alone and whole, promoted; beside its <id>.txt (a cut add's or Undo's, before its swap),
 // removed unchecked: the old file stands; torn, removed; on the file's chain, moved to a twin;
-// no verdict, kept; and that id's twins that share no chain any more removed); pass 2 reads
-// each header (its first line) into an Entry, at most kMaxPlaylists listed (the rest
-// `capped`), and counts the twins a cut rename left (no other twin is collected: a disk check
-// frees them). Sorted by a heap sort (loops: a few frames on the loop task's stack, whatever
-// the names), textfold::compare(), ties by id; then the picker's order (Catalogue::recent) by
-// the same sort.
+// no verdict, kept; and that id's twins that share no chain any more removed). Pass 1 also
+// counts the <id>.del files (deleted playlists put aside for their Undo) and notes up to 4 but
+// `keep` (the store's Undo record's, when it is a delete: 0 none); after the settles each is
+// purged by tagstore::retire() (removed; on a chain its <id>.txt, its tmp or a twin still
+// uses, moved to a twin instead, so no chain in use is freed: on its <id>.txt's, a cut rename's
+// (a delete's or its Undo's), the playlist stands; on a twin's only, a trashed file that shared
+// it, the playlist is gone, its bytes left in the twins until a disk check), the rest left for
+// the next listing, so too one whose retire fails (the listing goes on). Pass 2 reads each
+// header (its first line) into an Entry, at most kMaxPlaylists listed (the rest `capped`), and
+// counts the twins (a cut rename's or a purge's; no other twin is collected: a disk check frees
+// them). Sorted by a heap sort (loops: a few frames on the loop task's stack, whatever the
+// names), textfold::compare(), ties by id; then the picker's order (Catalogue::recent) by the
+// same sort.
 Listed list(tagstore::Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, MemorySink::FreeFn release,
-            playlist::Catalogue** out);
+            playlist::Catalogue** out, uint32_t keep = 0);
 // The <id>.txt files (the view tile's count): one pass, no file opened. False: the card failed.
 // A missing folder: 0.
 bool count(Dir& dir, uint32_t* n);
@@ -84,11 +101,15 @@ playlist::Read load(tagstore::Fs& fs, uint32_t id, const TrackCatalog& catalog, 
 // nullptr: the folder is missing). The ids' built-in tracks (test tones) left out and counted
 // (`tones`), so too those with no path (`unknown`); an unlisted one (TrackCatalog::kUnlisted)
 // written by its kept path. Never Ok without the whole file on the card under its name. Taken:
-// `id` is the listed playlist's that has the name (the store's line).
+// `id` is the listed playlist's that has the name (takenBy(): the store's line). Ok: `header`
+// its header line's bytes (the picker's New's Undo checks the file is as made).
 using RandomFn = uint32_t (*)(void* ctx);
 playlist::Made create(tagstore::Fs& fs, Dir& dir, const playlist::Catalogue* listed, const char* name,
                       const uint32_t* ids, uint32_t n, const TrackCatalog& catalog, playlist::SecondsFn seconds,
                       void* sctx, RandomFn random, void* rctx, playlist::Work& w);
+// The listed playlist (other than `except`) whose name is `name` (ASCII letters case-blind, playlistname::
+// sameName(), both trimmed: a computer's " Road trip" is "Road trip"); 0: none. `listed` null: 0.
+uint32_t takenBy(const playlist::Catalogue* listed, const char* name, uint32_t except);
 
 // What puts an add back (the store keeps the last one: the toast's Undo, the console's Yu): 40 B.
 struct AddUndo {
@@ -117,7 +138,30 @@ playlist::Added add(tagstore::Fs& fs, const playlist::Catalogue* listed, uint32_
 // count), rewritten as its old header and exactly its old body's bytes, through the tmp and
 // replace() (the add's way; cut-safe the same). `bytes`: the file's size after (Ok). Changed: the
 // file left as it is (nothing written, but when the copied body's line count is what differs: a
-// tmp prepared, written and removed).
-playlist::Undid undoAdd(tagstore::Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes);
+// tmp prepared, written and removed). `name`: the name to write (a rename's Undo: valid, else
+// Failed with nothing written); nullptr: the file's (an add's).
+playlist::Undid undoAdd(tagstore::Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes,
+                        const char* name = nullptr);
+
+// Playlist `id` put aside for its Undo: any leftover <id>.tmp settled first (prepareTmp(): a whole tmp
+// left alone beside a trashed file would be promoted by the next listing: the playlist back), a stale
+// <id>.del retired, then <id>.txt renamed <id>.del (the purge's, unless the Undo record keeps it).
+// Ok; Missing (no <id>.txt); CardFailed (a question the card failed, or prepareTmp() couldn't settle
+// a leftover <id>.tmp: its remove or its move to a twin refused, or no twin name free); Failed (a
+// rename or retire refused; a rename cut half way leaves both names on one chain: the .del retired at
+// once, to a twin, so the playlist stands and no later replace() frees its chain; that retire tried
+// once: when refused, the .del stays on the chain until the next write's settleTrash() or a listing).
+// `touched` once prepareTmp() ran.
+playlist::Edited trash(tagstore::Fs& fs, uint32_t id);
+// A delete taken back: <id>.del renamed <id>.txt (its bytes, seq and so its place as they were).
+// Changed: an <id>.txt is there (nothing done); Missing: no <id>.del; CardFailed; Failed. A rename
+// cut half way (both names on one chain): the .del retired at once, Ok (the playlist is back);
+// Failed when that retire is refused (the playlist back, both names on one chain, the record kept:
+// the next write's settleTrash() retires the .del, or a listing once the record goes, as a later
+// Undo answered Changed drops it).
+playlist::Undid untrash(tagstore::Fs& fs, uint32_t id);
+// The picker's New taken back: if <id>.txt is as it was made (`made`'s new*: its size, its header's
+// length, seq and count), trash()ed (no record: the next listing purges it). Changed otherwise.
+playlist::Undid unmake(tagstore::Fs& fs, const AddUndo& made, playlist::Work& w);
 
 }  // namespace playlistfiles

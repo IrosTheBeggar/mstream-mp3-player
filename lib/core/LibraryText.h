@@ -7,6 +7,7 @@
 
 #include "LibraryIndex.h"
 #include "TextFit.h"
+#include "UiStringIds.h"
 
 // What the Library's rows and headers, Now Playing and the catalog say about
 // the index's entries (docs/METADATA.md 5.4 and 3.6; milestone N9): the
@@ -110,6 +111,10 @@ size_t folderHeaderCounts(const textfit::Font& small, int maxW, uint32_t folders
 // what the rest leaves, never the count ("Harder, Better, Faster, Str…,
 // 14 tracks"). The name as TextFit draws it (composed, folded).
 size_t holdTitle(const textfit::Font& small, int maxW, const char* name, uint32_t tracks, char* buf, size_t size);
+// A message with one name in it (`id`'s {0}: playlist.delete_confirm_title, "Delete Road trip?") in `maxW`
+// px of `font`: the name cut to what the words leave, never the words (holdTitle()'s way: the message made
+// with no name, the name fitted to the rest). The name as TextFit draws it.
+size_t nameIn(const textfit::Font& font, int maxW, uistr::S id, const char* name, char* buf, size_t size);
 
 // An album's disc dividers (5.4: "Disc 2" rows only when it has more than
 // one disc): the Album page's rows are its tracks (tracksOfAlbum()) with a

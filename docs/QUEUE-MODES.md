@@ -1749,6 +1749,21 @@ A tapped track in a list past the cap (a folder of 6,000 files) keeps
 the play waits for the headphones, "Waiting for <name>: <what>" as
 before. The Folders root's "Play all N" still counts the whole card.
 
+*Since 2026-12-09* (the playlists' step 2c; ARCHITECTURE.md,
+"Playlists"): selection mode's **Remove N** can count the whole queue,
+5,000 entries, and German's "5000 entfernen" (Bold 139 px) didn't fit
+the 132 px the button leaves without its trash icon: from four digits
+("1000 entfernen" is 139 px too) it was cut. Its label now takes the
+first that fits: Bold beside the icon (104 px), else Bold alone (132),
+else Small alone (German's four digits, 99 px), so the count always
+shows (`uitext::removeLabel()`, drawn by `ui/EditBar`'s `drawRemove()`,
+which a playlist's edit bar shares). Every other language stays Bold at
+5,000, and the bar is otherwise as it was. `queue.remove_n`'s room says
+so (Bold, else Small, its worst 5000, was 999); test_ui_library's
+`test_remove_label_rule` and test_ui_playlists'
+`test_edit_bar_labels_fit` check the rule, and every language at counts
+of one to four digits up to 5,000.
+
 Log lines:
 
 - `[ui] library: add 300 tracks (<album>): 37 of them (the queue holds

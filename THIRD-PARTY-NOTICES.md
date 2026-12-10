@@ -486,7 +486,11 @@ what it took:
   `queueEmptyDjRandom`), and the playlist picker's title and Now
   Playing's row (its `addToPlaylistTitle`: `playlist.pick_title`,
   `now_playing.add_to_playlist`, December 2026; Spanish and French keep
-  their own word for a playlist instead) at commit
+  their own word for a playlist instead), and a playlist's Rename… and
+  its delete dialog (its `rename`, with a "…", its `delete` and its
+  `eqDeletePresetConfirm`'s wording without the quotes:
+  `playlist.rename`, `playlist.delete_confirm_button`,
+  `playlist.delete_confirm_title`, December 2026) at commit
   d17c3fa561da2b7ba3f575d132c3682177b83009 (2026-11-01), which bdb174e
   predates. Licence: GPL-3.0 (its LICENSE). Its translations are machine
   translations (its README says so). Source:

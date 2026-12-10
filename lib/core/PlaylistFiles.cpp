@@ -9,6 +9,7 @@
 #include <cstring>
 #include <new>
 
+#include "PlaylistIo.h"
 #include "PlaylistName.h"
 #include "TextFold.h"
 #include "TextLines.h"
@@ -23,6 +24,11 @@ using playlist::Entry;
 using playlist::Made;
 using playlist::Undid;
 using tagstore::Fs;
+using io::FileSink;
+using io::Held;
+using io::nextSeq;
+using io::PlaylistCheck;
+using io::readHeader;
 
 void* heapAlloc(size_t n) { return std::malloc(n); }
 void heapFree(void* p) { std::free(p); }
@@ -30,6 +36,9 @@ void heapFree(void* p) { std::free(p); }
 // The leftover tmps a listing settles: a few (a cut write leaves one; the rest wait for the
 // next listing).
 constexpr int kMaxTmps = 4;
+// The deleted playlists' files a listing purges: a few (a delete leaves one; the rest wait for
+// the next listing).
+constexpr int kMaxDels = 4;
 // A file name as the folder's are read: past 12 bytes it is none of them, cut or not.
 constexpr size_t kNameRoom = 32;
 
@@ -41,123 +50,11 @@ int hexDigit(char c) {
 }
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
-// settle()'s check of a cut create's tmp: whole when its header and exactly its lines are
-// there (playlist::check()). A read the card failed, or records that are damaged, is no
-// verdict: the tmp may be the playlist's only copy.
-class PlaylistCheck final : public tagstore::TmpCheck {
-public:
-  explicit PlaylistCheck(playlist::Work& w) : w_(w) {}
-  Verdict check(Fs& fs, const char* tmp) override {
-    bool cardFailed = false;
-    tagstore::File* f = fs.openRead(tmp, &cardFailed);
-    if (!f) return cardFailed ? Verdict::Unknown : Verdict::Torn;
-    tagstore::FileIn in(*f);
-    const playlist::Check c = playlist::check(in, w_);
-    const bool damaged = f->damaged();
-    fs.close(f);
-    if (c == playlist::Check::Whole) return Verdict::Whole;
-    return c == playlist::Check::Failed || damaged ? Verdict::Unknown : Verdict::Torn;
-  }
-
-private:
-  playlist::Work& w_;
-};
-
-// A new file's bytes, gathered in the caller's buffer and written a full buffer at a time at
-// its offset: with a 4 KB buffer each write starts on a 4 KB boundary of the file and ends on
-// the next (tagstore::writePiece()'s rule), one 8-sector card write.
-class FileSink final : public ByteSink {
-public:
-  FileSink(tagstore::File& f, uint8_t* buf, size_t cap) : f_(f), buf_(buf), cap_(cap) {}
-  bool write(const void* data, size_t n) override {
-    if (failed_) return false;
-    const auto* p = static_cast<const uint8_t*>(data);
-    while (n) {
-      const size_t k = n < cap_ - used_ ? n : cap_ - used_;
-      std::memcpy(buf_ + used_, p, k);
-      used_ += k;
-      p += k;
-      n -= k;
-      if (used_ == cap_ && !flush()) return false;
-    }
-    return true;
-  }
-  // What is gathered, written.
-  bool flush() {
-    if (failed_) return false;
-    if (used_ == 0) return true;
-    if (!f_.write(at_, buf_, static_cast<uint32_t>(used_))) {
-      failed_ = true;
-      return false;
-    }
-    at_ += static_cast<uint32_t>(used_);
-    used_ = 0;
-    return true;
-  }
-  uint32_t bytes() const { return at_ + static_cast<uint32_t>(used_); }
-
-  enum class Copied : uint8_t { Ok, ReadFailed, Damaged, WriteFailed };
-  // `n` bytes of `src` from `at` into the file, read into the buffer's free part (one f_read of up to
-  // 4 KB: whole sectors direct), its "\n"s counted and its last byte noted.
-  Copied copy(tagstore::File& src, uint32_t at, uint32_t n, uint32_t* newlines, uint8_t* last) {
-    while (n) {
-      if (failed_) return Copied::WriteFailed;
-      const size_t room = cap_ - used_;
-      const uint32_t k = n < room ? n : static_cast<uint32_t>(room);
-      uint8_t* p = buf_ + used_;
-      if (!src.read(at, p, k)) return src.damaged() ? Copied::Damaged : Copied::ReadFailed;
-      const uint8_t* end = p + k;
-      for (const uint8_t* q = p; (q = static_cast<const uint8_t*>(std::memchr(q, '\n', end - q))) != nullptr; ++q) {
-        ++*newlines;
-      }
-      *last = end[-1];
-      used_ += k;
-      at += k;
-      n -= k;
-      if (used_ == cap_ && !flush()) return Copied::WriteFailed;
-    }
-    return Copied::Ok;
-  }
-
-private:
-  tagstore::File& f_;
-  uint8_t* buf_;
-  size_t cap_;
-  size_t used_ = 0;
-  uint32_t at_ = 0;
-  bool failed_ = false;
-};
-
-// A header read off a file's first line. False: none (`failed`: the card failed the read).
-bool readHeader(Fs& fs, const char* path, playlist::Work& w, playlist::Header* h, bool* failed, bool* gone) {
-  *failed = *gone = false;
-  bool cardFailed = false;
-  tagstore::File* f = fs.openRead(path, &cardFailed);
-  if (!f) {
-    *failed = cardFailed;
-    *gone = !cardFailed;
-    return false;
-  }
-  tagstore::FileIn in(*f);
-  textlines::LineReader lines(in, w.chunk, sizeof(w.chunk), w.line, sizeof(w.line));
-  char* line = nullptr;
-  bool overflow = false;
-  // (A line past the buffer: its first 257 bytes, the name cut there as playlist::readDoc()'s.)
-  const bool got = lines.next(&line, &overflow) && playlist::parseHeader(line, h);
-  *failed = !got && in.failed();
-  fs.close(f);
-  return got;
-}
-
 Made made(Made::What what) {
   Made m;
   m.what = what;
   return m;
 }
-
-// The seq a write gives a playlist: one past `top`, held at the top rather than wrapping to 0 (a
-// computer may have written 4,294,967,295; seq 0 would sort the playlist with those never added to).
-uint32_t nextSeq(uint32_t top) { return top == 0xFFFFFFFFu ? top : top + 1; }
 
 // FNV-1a 32 of a NUL-terminated path: an add finds its new tracks by an old line's text (every hit
 // confirmed against the track's path, so a collision never drops one).
@@ -181,33 +78,10 @@ bool itemBefore(const Item& l, const Item& r) { return l.hash != r.hash ? l.hash
 bool bitAt(const uint8_t* set, uint32_t i) { return (set[i >> 3] >> (i & 7)) & 1u; }
 void setBit(uint8_t* set, uint32_t i) { set[i >> 3] = static_cast<uint8_t>(set[i >> 3] | (1u << (i & 7))); }
 
-// What an add or its Undo holds while it runs: the old file open (read), the tmp open (written)
-// and the new tracks' table, each given back on every way out (a tmp given back unfinished is
-// removed: nothing of it stays).
-struct Held {
-  Fs& fs;
-  const char* tmpPath;
-  MemorySink::FreeFn release;
-  tagstore::File* old = nullptr;
-  tagstore::File* tmp = nullptr;
-  void* block = nullptr;
-  Held(Fs& f, const char* t, MemorySink::FreeFn r) : fs(f), tmpPath(t), release(r) {}
-  ~Held() {
-    if (tmp) {
-      fs.close(tmp);
-      fs.remove(tmpPath);
-    }
-    if (old) fs.close(old);
-    if (block) release(block);
-  }
-};
+}  // namespace
 
-// The tmp, written whole, made the file: flushed, synced and closed (FatFs's close reports a sync
-// that failed: trusted, as create()'s), the old file closed (never replace() with it open), then
-// swapped in by replace(); a swap that failed is settled at once by 2.12.6's rule (the tmp alone
-// and whole: promoted; on the file's chain: moved to a twin, the file the new one all the same).
-// False: the old file stays (or the whole tmp alone, for the next listing to promote). `twins`:
-// what a quarantine left.
+namespace io {
+
 bool swapIn(Fs& fs, const Paths& p, Held& held, FileSink& out, playlist::Work& w, uint32_t* bytes, uint32_t* twins) {
   const bool flushed = out.flush() && held.tmp->sync();
   *bytes = out.bytes();
@@ -229,7 +103,21 @@ bool swapIn(Fs& fs, const Paths& p, Held& held, FileSink& out, playlist::Work& w
   return s.what == tagstore::Settle::Promoted || s.what == tagstore::Settle::Quarantined;
 }
 
-}  // namespace
+// (Its own frame: the .del's path stays off its callers'.)
+__attribute__((noinline)) bool settleTrash(Fs& fs, const Paths& p, uint32_t id, bool* cardFailed) {
+  *cardFailed = false;
+  char del[40];
+  if (!trashPath(id, del, sizeof(del))) return true;
+  const Fs::Entry e = fs.entry(del);
+  if (e.cardFailed) {
+    *cardFailed = true;
+    return false;
+  }
+  if (!e.there) return true;
+  return tagstore::retire(fs, p.names(), del);
+}
+
+}  // namespace io
 
 bool idOf(const char* fileName, uint32_t* id, Kind* kind) {
   *id = 0;
@@ -250,6 +138,8 @@ bool idOf(const char* fileName, uint32_t* id, Kind* kind) {
     k = Kind::Tmp;
   } else if (e0 == 'x' && e1 == 'l' && e2 >= '1' && e2 <= '9') {
     k = Kind::Twin;
+  } else if (e0 == 'd' && e1 == 'e' && e2 == 'l') {
+    k = Kind::Del;
   } else {
     return false;
   }
@@ -268,8 +158,15 @@ bool paths(uint32_t id, Paths* out) {
          t > 0 && static_cast<size_t>(t) < sizeof(out->tmp);
 }
 
+bool trashPath(uint32_t id, char* out, size_t size) {
+  if (!out || size == 0 || id == 0 || id > playlist::kIdMask) return false;
+  const unsigned long v = id;
+  const int k = std::snprintf(out, size, "%s/%08lx.del", playlist::kFolder, v);
+  return k > 0 && static_cast<size_t>(k) < size;
+}
+
 Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, MemorySink::FreeFn release,
-            Catalogue** out) {
+            Catalogue** out, uint32_t keep) {
   Listed r;
   *out = nullptr;
   if (!alloc) alloc = heapAlloc;
@@ -278,14 +175,14 @@ Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, Memo
   uint32_t id = 0;
   Kind kind = Kind::Other;
 
-  // Pass 1: the playlists counted, the leftover tmps noted.
+  // Pass 1: the playlists counted, the leftover tmps and the deleted playlists' files noted.
   const Dir::Open opened = dir.open(playlist::kFolder);
   if (opened != Dir::Open::Ok) {
     r.got = opened == Dir::Open::Missing ? Listed::Got::NoFolder : Listed::Got::CardFailed;
     return r;
   }
-  uint32_t tmps[kMaxTmps];
-  int noted = 0;
+  uint32_t tmps[kMaxTmps], dels[kMaxDels];
+  int noted = 0, trashed = 0;
   for (;;) {
     const Dir::Next got = dir.next(name, sizeof(name));
     if (got == Dir::Next::End) break;
@@ -300,6 +197,9 @@ Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, Memo
     } else if (kind == Kind::Tmp) {
       ++r.tmps;
       if (noted < kMaxTmps) tmps[noted++] = id;
+    } else if (kind == Kind::Del) {
+      ++r.trash;
+      if (id != keep && trashed < kMaxDels) dels[trashed++] = id;
     }
   }
   dir.close();
@@ -319,6 +219,17 @@ Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, Memo
       ++r.files;
       ++r.promoted;
     }
+  }
+
+  // A deleted playlist's file, purged once no Undo can want it: removed, or moved to a twin when
+  // it shares a chain still in use (a cut rename left it on its playlist's: the playlist stands;
+  // a trashed file that shared a twin's: gone, its bytes left in the twins for a disk check). One
+  // whose retire fails waits for the next listing; this one goes on. (Its path in the Work's path
+  // buffer, idle here.)
+  for (int i = 0; i < trashed; ++i) {
+    Paths p;
+    if (!paths(dels[i], &p) || !trashPath(dels[i], w.path, sizeof(w.path))) continue;
+    if (tagstore::retire(fs, p.names(), w.path)) ++r.purged;
   }
 
   // One block: the listing's header, then room for every playlist up to the cap, then a byte
@@ -356,7 +267,7 @@ Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, Memo
       return r;
     }
     if (!idOf(name, &id, &kind)) continue;
-    if (kind == Kind::Twin) ++twins;  // (a cut rename's: a disk check frees them)
+    if (kind == Kind::Twin) ++twins;  // (a cut rename's or a purge's: a disk check frees them)
     if (kind != Kind::Txt) continue;
     if (r.listed == n) {
       ++r.capped;
@@ -395,9 +306,10 @@ Listed list(Fs& fs, Dir& dir, playlist::Work& w, MemorySink::AllocFn alloc, Memo
   std::make_heap(c->entries, c->entries + r.listed, before);
   std::sort_heap(c->entries, c->entries + r.listed, before);
   // The playlist picker's order, by the same sort: the last added to first, seq descending among
-  // the playlists holding tracks; an empty one (made empty, never added to) or one of seq 0 (a
-  // computer's) keys 0, so they come after, by place (A-Z). (An add's Undo puts its old seq and
-  // count back: a playlist it empties returns to the A-Z part.)
+  // the playlists holding tracks; an empty one (never added to, or emptied by a Remove: an edit
+  // keeps its seq) or one of seq 0 (a computer's) keys 0, so they come after, by place (A-Z).
+  // (An add's Undo puts its old seq and count back: a playlist it empties returns to the A-Z
+  // part, as does one a Remove empties.)
   for (uint32_t i = 0; i < r.listed; ++i) c->recent[i] = static_cast<uint8_t>(i);
   const auto later = [c](uint8_t a, uint8_t b) {
     const playlist::Entry& ea = c->entries[a];
@@ -473,31 +385,35 @@ Made create(Fs& fs, Dir& dir, const Catalogue* listed, const char* name, const u
             playlist::Work& w) {
   if (!playlistname::valid(name)) return made(Made::What::Bad);
   // "Name in use": the listed playlist's id noted (the store's line).
-  for (uint32_t i = 0; listed && listed->entries && i < listed->count; ++i) {
-    if (playlistname::sameName(listed->entries[i].name, name)) {
-      Made m = made(Made::What::Taken);
-      m.id = listed->entries[i].id;
-      return m;
-    }
+  const uint32_t other = takenBy(listed, name, 0);
+  if (other) {
+    Made m = made(Made::What::Taken);
+    m.id = other;
+    return m;
   }
   if (listed && listed->files >= playlist::kMaxPlaylists) return made(Made::What::Full);
   if (!dir.make(playlist::kFolder)) return made(Made::What::CardFailed);
 
   // Its id: random, never 0, a listed one's or one a file has: its <id>.txt (a header the
-  // listing couldn't read, one past its cap) or its <id>.tmp (one a listing kept: no verdict,
+  // listing couldn't read, one past its cap), its <id>.tmp (one a listing kept: no verdict,
   // a refused rename, past the 4 it settles), which may be a playlist's only copy and which
-  // prepareTmp() below would remove.
+  // prepareTmp() below would remove, or its <id>.del (a deleted playlist's file, kept for its
+  // Undo or not yet purged: its id isn't free). (The .del's path in the Work's path buffer,
+  // idle until the tracks below.)
   Paths p;
   uint32_t id = 0;
   for (int draw = 0; draw < 16 && id == 0; ++draw) {
     const uint32_t v = (random ? random(rctx) : 0) & playlist::kIdMask;
-    if (v == 0 || (listed && listed->find(v)) || !paths(v, &p)) continue;
+    if (v == 0 || (listed && listed->find(v)) || !paths(v, &p) || !trashPath(v, w.path, sizeof(w.path))) continue;
     const Fs::Entry e = fs.entry(p.path);
     if (e.cardFailed) return made(Made::What::CardFailed);
     if (e.there) continue;
     const Fs::Entry t = fs.entry(p.tmp);
     if (t.cardFailed) return made(Made::What::CardFailed);
-    if (!t.there) id = v;
+    if (t.there) continue;
+    const Fs::Entry d = fs.entry(w.path);
+    if (d.cardFailed) return made(Made::What::CardFailed);
+    if (!d.there) id = v;
   }
   if (id == 0) return made(Made::What::Failed);
 
@@ -536,6 +452,7 @@ Made create(Fs& fs, Dir& dir, const Catalogue* listed, const char* name, const u
   if (!f) return made(Made::What::Failed);
   FileSink out(*f, w.out, sizeof(w.out));
   bool ok = playlist::writeHeader(h, out);
+  const uint32_t newHeader = out.bytes();
   uint32_t written = 0;
   for (uint32_t i = 0; ok && i < n; ++i) {
     const uint32_t t = ids[i];
@@ -562,7 +479,22 @@ Made create(Fs& fs, Dir& dir, const Catalogue* listed, const char* name, const u
   m.what = Made::What::Ok;
   m.id = id;
   m.bytes = bytes;
+  m.header = newHeader;
   return m;
+}
+
+uint32_t takenBy(const Catalogue* listed, const char* name, uint32_t except) {
+  if (!listed || !listed->entries || !name) return 0;
+  char want[playlist::kNameBytes];
+  if (playlistname::trimmed(name, want, sizeof(want)) == 0) return 0;
+  char have[playlist::kNameBytes];
+  for (uint32_t i = 0; i < listed->count; ++i) {
+    const Entry& e = listed->entries[i];
+    if (e.id == except) continue;
+    playlistname::trimmed(e.name, have, sizeof(have));
+    if (playlistname::sameName(have, want)) return e.id;
+  }
+  return 0;
 }
 
 Added add(Fs& fs, const Catalogue* listed, uint32_t id, const uint32_t* ids, uint32_t n, uint32_t offered,
@@ -715,6 +647,13 @@ Added add(Fs& fs, const Catalogue* listed, uint32_t id, const uint32_t* ids, uin
   h.seq = nextSeq(listed && listed->maxSeq > oldSeq ? listed->maxSeq : oldSeq);
   std::memcpy(h.name, a.name, sizeof(h.name));
 
+  // A cut rename's <id>.del beside it, retired first (io::settleTrash()): nothing written yet.
+  cardFailed = false;
+  if (!io::settleTrash(fs, p, id, &cardFailed)) {
+    a.what = cardFailed ? Added::What::CardFailed : Added::What::Failed;
+    return a;
+  }
+
   // Pass B: the tmp, its header new, the old body byte for byte (its last line's "\n" ensured: a
   // listing calls a tmp without it torn), then the new tracks' paths in the ids' order.
   a.touched = true;
@@ -791,17 +730,22 @@ Added add(Fs& fs, const Catalogue* listed, uint32_t id, const uint32_t* ids, uin
   return a;
 }
 
-Undid undoAdd(Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes) {
+Undid undoAdd(Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes, const char* name) {
   if (bytes) *bytes = 0;
   Paths p;
   if (u.id == 0 || !paths(u.id, &p)) return Undid::Nothing;
+  if (name && !playlistname::valid(name)) return Undid::Failed;
   Held held(fs, p.tmp, nullptr);
   bool cardFailed = false;
   held.old = fs.openRead(p.path, &cardFailed);
   if (!held.old) return cardFailed ? Undid::CardFailed : Undid::Missing;
   tagstore::File& x = *held.old;
-  // As the add left it: its size, then its header's length, seq and count (every later write
-  // moves the seq; one held at its top, a later add still moves the size).
+  // As the add (or a rename) left it: its size, then its header's length, seq and count. A later
+  // add moves the seq, or the size once the seq is at its top; a remove lowers the size and the
+  // count, which this catches. A move, or a rename to a name of the same length, keeps the seq,
+  // the size, the header's length and the count, so this check can't catch them (PlaylistRewrite's
+  // test). The guard is the store's UndoSlot, which drops the record at every write
+  // (PlaylistUndo.h).
   if (x.size() != u.newBytes || static_cast<uint64_t>(u.newHeader) + u.oldBody > u.newBytes) return Undid::Changed;
   playlist::Header h;
   {
@@ -814,9 +758,12 @@ Undid undoAdd(Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes) {
     }
     if (lines.consumed() != u.newHeader || h.seq != u.newSeq || h.tracks != u.newTracks) return Undid::Changed;
   }
+  // A cut rename's <id>.del beside it, retired first (io::settleTrash()): nothing written yet.
+  cardFailed = false;
+  if (!io::settleTrash(fs, p, u.id, &cardFailed)) return cardFailed ? Undid::CardFailed : Undid::Failed;
 
-  // The tmp: the old header (its name the file's), then exactly the old body's bytes, swapped in
-  // as the add's was.
+  // The tmp: the old header (its name the file's, or `name`), then exactly the old body's bytes,
+  // swapped in as the add's was.
   if (!tagstore::prepareTmp(fs, p.names())) return Undid::CardFailed;
   held.tmp = fs.open(p.tmp, Fs::Mode::Create);
   if (!held.tmp) return Undid::Failed;
@@ -824,6 +771,7 @@ Undid undoAdd(Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes) {
   h.seconds = u.oldSeconds;
   h.untimed = u.oldUntimed;
   h.seq = u.oldSeq;
+  if (name) std::memcpy(h.name, name, std::strlen(name) + 1);  // (valid(): under kNameBytes)
   FileSink out(*held.tmp, w.out, sizeof(w.out));
   if (!playlist::writeHeader(h, out)) return Undid::Failed;
   uint32_t newlines = 0;
@@ -836,6 +784,126 @@ Undid undoAdd(Fs& fs, const AddUndo& u, playlist::Work& w, uint32_t* bytes) {
   if (!swapIn(fs, p, held, out, w, &size, &twins)) return Undid::Failed;
   if (bytes) *bytes = size;
   return Undid::Ok;
+}
+
+playlist::Edited trash(Fs& fs, uint32_t id) {
+  using What = playlist::Edited::What;
+  playlist::Edited e;
+  e.id = id;
+  Paths p;
+  if (!paths(id, &p)) {
+    e.what = What::Missing;
+    return e;
+  }
+  char del[40];
+  if (!trashPath(id, del, sizeof(del))) {
+    e.what = What::Failed;
+    return e;
+  }
+  const Fs::Entry x = fs.entry(p.path);
+  if (x.cardFailed || !x.there) {
+    e.what = x.cardFailed ? What::CardFailed : What::Missing;
+    return e;
+  }
+  // A leftover tmp first: left alone beside the trashed file, a whole one would be promoted by the
+  // next listing (the playlist back); then a stale .del (the rename refuses a name that is there).
+  e.touched = true;
+  const tagstore::Names names = p.names();
+  if (!tagstore::prepareTmp(fs, names)) {
+    e.what = What::CardFailed;
+    return e;
+  }
+  const Fs::Entry stale = fs.entry(del);
+  if (stale.cardFailed) {
+    e.what = What::CardFailed;
+    return e;
+  }
+  if (stale.there && !tagstore::retire(fs, names, del)) {
+    e.what = What::Failed;
+    return e;
+  }
+  e.what = What::Ok;
+  if (fs.rename(p.path, del)) return e;
+  // The rename refused: where did it stop? Both names (cut between its two directory writes, one
+  // chain): the .del retired at once (to a twin: the playlist stands, and no later replace() frees
+  // the chain it names). Only the .del: done after all (the Undo renames it back).
+  const Fs::Entry txt = fs.entry(p.path);
+  const Fs::Entry now = fs.entry(del);
+  if (txt.cardFailed || now.cardFailed) {
+    e.what = What::CardFailed;
+  } else if (txt.there && now.there) {
+    tagstore::retire(fs, names, del);
+    e.what = What::Failed;
+  } else if (!now.there) {
+    e.what = What::Failed;
+  }
+  return e;
+}
+
+Undid untrash(Fs& fs, uint32_t id) {
+  Paths p;
+  char del[40];
+  if (!paths(id, &p) || !trashPath(id, del, sizeof(del))) return Undid::Nothing;
+  const Fs::Entry x = fs.entry(p.path);
+  if (x.cardFailed) return Undid::CardFailed;
+  if (x.there) return Undid::Changed;
+  const Fs::Entry d = fs.entry(del);
+  if (d.cardFailed) return Undid::CardFailed;
+  if (!d.there) return Undid::Missing;
+  if (fs.rename(del, p.path)) return Undid::Ok;
+  // The rename refused: both names (cut half way, one chain): the playlist is back, its old name
+  // retired (to a twin). Only <id>.txt: done after all.
+  const Fs::Entry txt = fs.entry(p.path);
+  const Fs::Entry now = fs.entry(del);
+  if (txt.cardFailed || now.cardFailed) return Undid::CardFailed;
+  if (txt.there && now.there) return tagstore::retire(fs, p.names(), del) ? Undid::Ok : Undid::Failed;
+  return txt.there ? Undid::Ok : Undid::Failed;
+}
+
+namespace {
+
+// unmake()'s check that the file is as it was made (its size, then its header's length, seq and
+// count): Ok, or the answer. Its own frame, its header and reader gone before trash() runs.
+__attribute__((noinline)) Undid asMade(Fs& fs, const AddUndo& made, playlist::Work& w) {
+  Paths p;
+  if (made.id == 0 || !paths(made.id, &p)) return Undid::Nothing;
+  bool cardFailed = false;
+  tagstore::File* f = fs.openRead(p.path, &cardFailed);
+  if (!f) return cardFailed ? Undid::CardFailed : Undid::Missing;
+  Undid u = Undid::Ok;
+  if (f->size() != made.newBytes) {
+    u = Undid::Changed;
+  } else {
+    tagstore::FileIn in(*f);
+    textlines::LineReader lines(in, w.chunk, sizeof(w.chunk), w.line, sizeof(w.line));
+    char* line = nullptr;
+    bool overflow = false;
+    playlist::Header h;
+    if (!lines.next(&line, &overflow) || !playlist::parseHeader(line, &h)) {
+      u = in.failed() ? Undid::CardFailed : Undid::Changed;
+    } else if (lines.consumed() != made.newHeader || h.seq != made.newSeq || h.tracks != made.newTracks) {
+      u = Undid::Changed;
+    }
+  }
+  fs.close(f);
+  return u;
+}
+
+}  // namespace
+
+Undid unmake(Fs& fs, const AddUndo& made, playlist::Work& w) {
+  const Undid u = asMade(fs, made, w);
+  if (u != Undid::Ok) return u;
+  switch (trash(fs, made.id).what) {
+    case playlist::Edited::What::Ok:
+      return Undid::Ok;
+    case playlist::Edited::What::Missing:
+      return Undid::Missing;
+    case playlist::Edited::What::CardFailed:
+      return Undid::CardFailed;
+    default:
+      return Undid::Failed;
+  }
 }
 
 }  // namespace playlistfiles

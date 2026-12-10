@@ -22,7 +22,8 @@
 // `tracks` is the lines that follow, exactly (more, fewer, or a read the
 // card failed: not whole, and nothing of it used); `seconds` the lengths
 // known at its last write, added up, and `untimed` how many weren't known
-// ("92+ min"); `seq` the store-wide count at its last write (the playlist
+// ("92+ min"); `seq` the store-wide count at its last add or its create
+// (tracks or none): edits, renames and deletes keep it (the playlist
 // picker orders by it: the last added to first, among the playlists that
 // hold tracks). The name runs to the line's end: UTF-8, its control
 // characters read as spaces, at most kNameBytes - 1 bytes (a longer one
@@ -30,9 +31,10 @@
 // absolute card path as TrackCatalog::path() gives it; one the library
 // doesn't list (an empty one, one too long, a path the index lacks, a
 // built-in's "tone:") is hidden, and kept in the file. Here: the header,
-// a playlist read whole into one block (its page), a cut create's tmp
-// checked whole, and the line under a playlist's name ("24 tracks · 92
-// min"). Portable, host-tested (test_playlist_text).
+// a playlist read whole into one block (its page: each line's place kept,
+// for an edit's byte copy), a cut create's tmp checked whole, the line
+// under a playlist's name ("24 tracks · 92 min"), and the outcomes an
+// edit and an Undo log. Portable, host-tested (test_playlist_text).
 namespace playlist {
 
 inline constexpr uint32_t kMaxTracks = QueueModel::kMaxEntries;  // 5,000: what Play can queue
@@ -45,7 +47,8 @@ inline constexpr const char* kFolder = "/.player/playlists";
 // One playlist as the folder's listing has it (its header line): 80 B.
 struct Entry {
   uint32_t id = 0;
-  uint32_t seq = 0;      // the store-wide count at its last write (the playlist picker's order among
+  uint32_t seq = 0;      // the store-wide count at its last add or its create (tracks or none):
+                         // edits, renames and deletes keep it (the playlist picker's order among
                          // those holding tracks: Catalogue::recent)
   uint32_t seconds = 0;  // the lengths known at its last write, added up
   uint16_t tracks = 0;   // its lines
@@ -65,16 +68,17 @@ struct Catalogue {
   uint32_t bytes = 0;  // the block's size
   Entry* entries = nullptr;
   // The entries' places (indexes into entries), the playlist picker's order: the last added to
-  // first (seq descending among those holding tracks), then the rest A-Z (an empty playlist, or
-  // one with seq 0, was never added to: the lower place first). In the same block after the
-  // entries, a byte each (kMaxPlaylists fits one). nullptr only when the first pass counted no
-  // <id>.txt (the block has no room for entries); a list of 0 whose files were all bad or unread
-  // still has one, its bytes 0: read it by `count`.
+  // first (seq descending among those holding tracks), then the rest A-Z (one holding no tracks,
+  // never added to or emptied by a Remove or an add's Undo, or one with seq 0: the lower place
+  // first). In the same block after the entries, a byte each (kMaxPlaylists fits one). nullptr
+  // only when the first pass counted no <id>.txt (the block has no room for entries); a list of 0
+  // whose files were all bad or unread still has one, its bytes 0: read it by `count`.
   uint8_t* recent = nullptr;
   const Entry* find(uint32_t id) const;  // nullptr: not listed
 };
 
-// One playlist read whole (its page, a Playlists row's sheet): one block, ids after the header.
+// One playlist read whole (its page, a Playlists row's sheet): one block, the Doc, then its ids,
+// each line's place and each row's line.
 struct Doc {
   uint32_t id = 0, seq = 0;
   uint64_t stamp = 0;    // LibraryIndex::buildStamp() its ids are of
@@ -84,9 +88,23 @@ struct Doc {
   uint32_t knownS = 0;   // of the shown ones: the lengths known, added up
   uint32_t untimed = 0;  // ... and how many aren't known
   uint32_t bytes = 0;    // the block's size
+  uint32_t fileBytes = 0;  // the file's size as read (at[lines])
   uint32_t* ids = nullptr;
+  // Where each line is: at[k] the byte where body line k starts (at[0]: the header line's bytes, its
+  // "\r\n" in), at[lines] the file's size. An edit copies the file's own bytes by these (never an id
+  // turned back into a path); a line too long for the reader is counted whole.
+  uint32_t* at = nullptr;
+  // Row r's body line (0-based), ascending: the lines it skips are the hidden ones.
+  uint16_t* line = nullptr;
   char name[kNameBytes] = "";
 };
+static_assert(sizeof(Doc) % 8 == 0, "the ids after it stay aligned");
+static_assert(kMaxTracks <= 0xFFFF, "a row's line is a uint16_t");
+// One doc's block for `tracks` lines: the Doc, ids[tracks], at[tracks + 1], line[tracks].
+size_t docBytes(uint32_t tracks);
+// A Doc made in `block` (docBytes(tracks) bytes), its three arrays pointed into it, `bytes` set; the
+// rest zero. The read's and an edit's (lib/core PlaylistRewrite) one layout.
+Doc* placeDoc(void* block, uint32_t tracks);
 
 enum class Opened : uint8_t { Ok, NoStore, Refused, Missing, Bad, NotWhole, CardFailed, NoMemory };
 // "ok", "no store", "refused", "missing", "not a playlist's", "not whole", "the card failed", "no memory"
@@ -97,6 +115,7 @@ struct Made {
   enum class What : uint8_t { Ok, NoStore, Refused, Taken, Full, NoStash, Stale, Bad, CardFailed, NoMemory, Failed };
   What what = What::Failed;
   uint32_t id = 0, tracks = 0, tones = 0, unknown = 0, seconds = 0, untimed = 0, seq = 0, bytes = 0;
+  uint32_t header = 0;  // its header line's bytes (the picker's New's Undo checks the file is as made)
 };
 // "ok", "no store", "refused", "in use", "full", "no stash", "another index's", "not a name",
 // "the card failed", "no memory", "a write failed"
@@ -122,10 +141,34 @@ struct Added {
 // "another index's", "missing", "not a playlist's", "not whole", "the card failed", "no memory",
 // "a write failed"
 const char* addedName(Added::What w);
-// An add's Undo's outcome (UiHost::playlistUndo(): the toast's Undo, the console's Yu).
+// An edit's outcome (UiHost::playlistRemove/Move/Rename/Delete(): the edit bar, the rename pad's Save,
+// the delete dialog; the console's Yx, Ym, Yr, Yd).
+struct Edited {
+  enum class What : uint8_t { Ok, Nothing, Same, Taken, NoStore, Refused, NoDoc, Stale, Changed, Missing, Bad,
+                              NotWhole, CardFailed, NoMemory, Failed };
+  What what = What::Failed;
+  bool touched = false;  // the folder's files may have changed (a tmp prepared, a name moved): news
+  uint32_t id = 0;
+  uint32_t rows = 0;          // rows removed, or places a move changed
+  uint32_t lo = 0, hi = 0;    // a move: the first and last place it changed
+  uint32_t tracks = 0, seconds = 0, untimed = 0, seq = 0, bytes = 0;  // the file after (Ok)
+  uint32_t hidden = 0;        // lines the library doesn't list, kept
+  uint32_t twins = 0;         // a failed swap settled by a quarantine (Ok all the same)
+  uint32_t other = 0;         // Taken: the playlist that has the name
+};
+// "ok", "nothing to do", "the same name", "in use", "no store", "refused", "not the page's playlist",
+// "another index's", "changed since it was read", "missing", "not a playlist's", "not whole",
+// "the card failed", "no memory", "a write failed"
+const char* editedName(Edited::What w);
+// What the store's one Undo record puts back (lib/core PlaylistUndo).
+enum class UndoKind : uint8_t { None, Add, Made, Rename, Remove, Delete };
+// "nothing", "an add", "a new playlist", "a rename", "a remove", "a delete"
+const char* undoKindName(UndoKind k);
+// A change's Undo's outcome (UiHost::playlistUndo(): the toast's Undo, the console's Yu: an add, a new
+// playlist, a rename, a remove, a delete).
 enum class Undid : uint8_t { Ok, Nothing, Changed, Missing, NoStore, Refused, CardFailed, NoMemory, Failed };
-// "ok", "nothing to undo", "changed since the add", "missing", "no store", "refused", "the card
-// failed", "no memory", "a write failed"
+// "ok", "nothing to undo", "changed since", "missing", "no store", "refused", "the card failed", "no
+// memory", "a write failed"
 const char* undidName(Undid u);
 
 // A track's length in seconds (0: not known): the DurationBook's, else the catalog's hint.
@@ -152,11 +195,12 @@ bool parseHeader(const char* line, Header* h);
 // space, holds a control character, or is kNameBytes long or more.
 bool writeHeader(const Header& h, ByteSink& out);
 
-// The page's read (into one block from the hooks: Doc + exactly h.tracks ids; never a store
-// past them; nullptr hooks: malloc). Ok: *out the block, its name, seq, lines and counts set
-// (id and stamp are the caller's). Else nothing held. `lines`: the lines read before the read
-// stopped (the header's `said` + 1: a line past the count ended it); `said`: the header's
-// count (0 when there is no header).
+// The page's read (into one block from the hooks: docBytes(h.tracks), room for exactly the
+// header's count of lines; never a store past it; nullptr hooks: malloc). Ok: *out the block,
+// its name, seq, lines and counts set, and each line's place (at[], fileBytes) and each row's
+// line (line[]) for an edit's byte copy (id and stamp are the caller's). Else nothing held.
+// `lines`: the lines read before the read stopped (the header's `said` + 1: a line past the
+// count ended it); `said`: the header's count (0 when there is no header).
 struct Read {
   Opened got = Opened::Bad;
   uint32_t lines = 0, shown = 0, hidden = 0;

@@ -382,16 +382,42 @@ constexpr SleepLine sleepLineFit(int fullW, int baseW, int warnW, int moonTextW,
 }
 
 // ---- the Queue's selection bar (ui/QueuePage) ----
-// Remove N (Bold, after the trash icon; without it when it doesn't fit),
-// Play next and More… (Body, else Small: each label its button less its
-// pad, centred). More… is a plain button since playlists step 2a; its 4 px
-// a side are the ones Clear…'s red outline kept, so its room stays 68
-// (kQueueClear*: the names kept).
+// Remove N (ui/EditBar's, by removeLabel() below: Bold after the trash
+// icon, else Bold alone, else Small alone), Play next and More… (Body,
+// else Small: each label its button less its pad, centred). More… is a
+// plain button since playlists step 2a; its 4 px a side are the ones
+// Clear…'s red outline kept, so its room stays 68 (kQueueClear*: the names
+// kept).
 inline constexpr int kRemoveX = 6, kRemoveW = 140;
 inline constexpr int kRemoveTextX = 32;  // from the button's left, after the icon
 inline constexpr int kQueueNextX = 152, kQueueNextW = 80;
 inline constexpr int kQueueClearX = 238, kQueueClearW = 76;
 inline constexpr int kQueueNextPad = 4, kQueueClearPad = 8;
+
+// ---- a playlist's edit bar (ui/EditBar; the playlists design's PlEdit, Library.dc.html:252-268) ----
+// Remove N where the Queue's is (kRemoveX, kRemoveW: the room "Remove 5000" needs in every language),
+// then ▲, ▼ and … as three icon buttons 6 px apart, the last ending at x 314 as the Queue's More…. (The
+// canvas's 114 / 52 / 52 / 72 leaves "Remove 120" no room in English, nor two digits in German.)
+inline constexpr int kPlUpX = 152, kPlDownX = 208, kPlMoreX = 264, kPlIconW = 50;
+static_assert(kRemoveX + kRemoveW + 6 == kPlUpX && kPlUpX + kPlIconW + 6 == kPlDownX &&
+                  kPlDownX + kPlIconW + 6 == kPlMoreX && kPlMoreX + kPlIconW == 314,
+              "the bar's four buttons, 6 px apart, to x 314");
+// The button under a touch at x (each gap split at its middle; … to the screen's edge and a clamped
+// right-edge reading): 0 Remove, 1 ▲, 2 ▼, 3 ….
+constexpr int plEditBarAt(int x, bool rightEdge) {
+  return rightEdge || x >= kPlMoreX - 3 ? 3 : x >= kPlDownX - 3 ? 2 : x >= kPlUpX - 3 ? 1 : 0;
+}
+// Remove N's label (the Queue's bar and a playlist's): beside the trash in Bold within kRemoveIconTextW,
+// else alone in Bold within kRemoveAloneW, else alone in Small (German's "5000 entfernen": Bold 139,
+// Small 99): the count always shows.
+inline constexpr int kRemoveIconTextW = kRemoveW - kRemoveTextX - 4;  // 104
+inline constexpr int kRemoveAloneW = kRemoveW - 8;                      // 132
+enum class RemoveLabel : unsigned char { BesideIcon, Bold, Small };
+constexpr RemoveLabel removeLabel(int boldW) {
+  return boldW <= kRemoveIconTextW ? RemoveLabel::BesideIcon
+         : boldW <= kRemoveAloneW  ? RemoveLabel::Bold
+                                   : RemoveLabel::Small;
+}
 
 // ---- the queue's cap (QueueModel::kMaxEntries; docs/QUEUE-MODES.md 15) ----
 // Play next or + Queue with the queue full and no played track to push

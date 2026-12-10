@@ -1154,7 +1154,7 @@ struct MainUiHost : ui::UiHost {
   void statsSetWindow(uint8_t window) override { playHistory.statsSetWindow(window); }
   void statsLifetime(statsview::Lifetime& out) override;
   bool statsMadeUp(uint8_t n) override { return playHistory.statsMadeUp(n); }
-  // This player's playlists (app/PlaylistStore; its own [playlist] lines). The six that ask
+  // This player's playlists (app/PlaylistStore; its own [playlist] lines). The ten that ask
   // the card read its hold (cardHeld, declared after this, as the stats' are): defined
   // after it, beside statsAsk().
   bool playlistsAvailable() const override { return playlistStore && playlistStore->available(); }
@@ -1180,6 +1180,14 @@ struct MainUiHost : ui::UiHost {
   }
   playlist::Made playlistCreate(const char* name, bool fromStash) override;
   playlist::Added playlistAdd(uint32_t id) override;
+  playlist::Edited playlistRemove(uint32_t id, const BitSet& ticks) override;
+  playlist::Edited playlistMove(uint32_t id, BitSet& ticks, bool up) override;
+  playlist::Edited playlistRename(uint32_t id, const char* name) override;
+  playlist::Edited playlistDelete(uint32_t id) override;
+  playlist::UndoKind playlistUndoKind(uint32_t* id) const override {
+    if (playlistStore) return playlistStore->undoKind(id);
+    return UiHost::playlistUndoKind(id);
+  }
   playlist::Undid playlistUndo(uint32_t id) override;
   bool playlistsTakeNews() override { return playlistStore && playlistStore->takeNews(); }
 };
@@ -2787,10 +2795,11 @@ static size_t autoDjGiveBack(void*, size_t* psramFree, size_t* psramLargest) {
 }
 
 // The playlists' blocks (app/PlaylistStore: the list, a playlist, the
-// picker's item), given back by the memory check (updateGiveBack()) and by
-// the console's Yg, the same way. Their UI goes in the same pass
-// (Ui::dropSearchPages()): the picker left without its item closed, a page
-// or a view that showed a block read again (the Ui's news pass).
+// picker's item, the last remove's Undo record), given back by the memory
+// check (updateGiveBack()) and by the console's Yg, the same way. Their UI
+// goes in the same pass (Ui::dropSearchPages()): the picker left without
+// its item closed, a page or a view that showed a block read again (the
+// Ui's news pass).
 static size_t playlistsGiveBack(size_t* psramFree, size_t* psramLargest) {
   if (!playlistStore) return 0;
   const size_t before = *psramLargest;
@@ -2810,9 +2819,10 @@ static size_t playlistsGiveBack(size_t* psramFree, size_t* psramLargest) {
 // way in from the largest free block's low end, it splits that block
 // (188,656 B at 21,889 items), and the fence closes it a moment later
 // anyway; its pages go after the card tasks' pass (Ui::dropSearchPages()).
-// Then the playlists' (the list, a playlist, the picker's item:
-// app/PlaylistStore; their UI goes in the same pass, Ui::dropSearchPages():
-// the picker, the Ui's news pass), then Auto DJ's join, as before.
+// Then the playlists' (the list, a playlist, the picker's item, the last
+// remove's Undo record: app/PlaylistStore; their UI goes in the same pass,
+// Ui::dropSearchPages(): the picker, the Ui's news pass), then Auto DJ's
+// join, as before.
 static size_t updateGiveBack(void* ctx, size_t* psramFree, size_t* psramLargest) {
   size_t given = 0;
   if (userInterface) {
@@ -2955,6 +2965,9 @@ static bool enterFence() {
   // build's margin (3.5; the r3 review). The 2026-10-09 run's line gave
   // only the since-boot lowest, 0 B from a moment outside the fence.
   fenceLowWindow = diag::beginLowWindow();
+  // A remove's Undo record (its block: the memory check counted it in alsoFreed; after the build its
+  // ids would be another index's anyway).
+  if (playlistStore) playlistStore->fenced();
   if (userInterface) userInterface->libraryUpdating();
   char listsText[80] = "";
   if (listsFreed)
@@ -3110,8 +3123,21 @@ playlist::Added MainUiHost::playlistAdd(uint32_t id) {
   // (No store: the default's NoStore. Either made in place: no copy of the 120 B in this frame.)
   return playlistStore ? playlistStore->add(id, cardHeld) : UiHost::playlistAdd(id);
 }
+// (No store: the defaults' NoStore. Each result made in place: no copy of it in these frames.)
+playlist::Edited MainUiHost::playlistRemove(uint32_t id, const BitSet& ticks) {
+  return playlistStore ? playlistStore->remove(id, ticks, cardHeld) : UiHost::playlistRemove(id, ticks);
+}
+playlist::Edited MainUiHost::playlistMove(uint32_t id, BitSet& ticks, bool up) {
+  return playlistStore ? playlistStore->move(id, ticks, up, cardHeld) : UiHost::playlistMove(id, ticks, up);
+}
+playlist::Edited MainUiHost::playlistRename(uint32_t id, const char* name) {
+  return playlistStore ? playlistStore->rename(id, name, cardHeld) : UiHost::playlistRename(id, name);
+}
+playlist::Edited MainUiHost::playlistDelete(uint32_t id) {
+  return playlistStore ? playlistStore->erase(id, cardHeld) : UiHost::playlistDelete(id);
+}
 playlist::Undid MainUiHost::playlistUndo(uint32_t id) {
-  return playlistStore ? playlistStore->undoAdd(id, cardHeld) : playlist::Undid::NoStore;
+  return playlistStore ? playlistStore->undo(id, cardHeld) : playlist::Undid::NoStore;
 }
 
 // The console's Y (app/SerialConsole.h lists the forms). Yg, Yn and Ya are here: Yg is the
@@ -3119,7 +3145,8 @@ playlist::Undid MainUiHost::playlistUndo(uint32_t id) {
 // UI's hook of the same pass (Ui::dropSearchPages(): the shown page reads anew, the playlist
 // picker left without its item closes), so a trial runs the real path, which a plain gb of the
 // same library never reaches (the give-back runs only when the new track table alone is short);
-// Yn and Ya read the queue (the store stays queue-free). The rest is the store's (Yu among it).
+// Yn and Ya read the queue (the store stays queue-free). The rest is the store's (Yu, Yx, Ym, Yr,
+// Yd among it: Yd needs no queue).
 static void playlistsCommand(const char* a) {
   if (!playlistStore) {
     Serial.println("[playlist] no store (no PSRAM at boot)");
@@ -3253,7 +3280,8 @@ static void stepCard(uint32_t now, bool input) {
                   (userInterface ? userInterface->search().bytes() : 0) +
                   // (The playlists' blocks: the fence's resetLibraryTab() gives the view's and a
                   // page's back, its closeModal() the name pad's list, and the picker it pops
-                  // its item.)
+                  // its item; and the last remove's Undo record, dropped at the fence
+                  // (PlaylistStore::fenced()).)
                   (playlistStore ? playlistStore->heldBytes() : 0);
   // (An S2 ask's block isn't in it: the step waits for it, statsWait below.
   // The stats pages' snapshot's heap bytes are, which are none: it sits in
@@ -3664,9 +3692,9 @@ void setup() {
   // (The memory check's give-back: the search's block, the playlists'
   // blocks, then Auto DJ's join when there is one.)
   if (library.update()) library.update()->setGiveBack(updateGiveBack, nullptr);
-  // This player's playlists: the store (PSRAM, a couple of hundred bytes: the picker's line, the
-  // last add's Undo); its blocks are made at the listener's acts, on the card's FatFs (none on the
-  // flash fallback: available()).
+  // This player's playlists: the store (PSRAM, about 500 B: the picker's line, the last change's
+  // Undo record and a remove's pending one); its blocks (and a remove's Undo rows) are made at the
+  // listener's acts, on the card's FatFs (none on the flash fallback: available()).
   playlistStore = psramNew<PlaylistStore>(library, durations);
   if (!playlistStore) Serial.println("[playlist] no PSRAM for the playlists' store: none this boot");
   // The play log: NVS's ids, the cut-rename rule, the root's ACKS; the

@@ -291,7 +291,9 @@ private:
 //     when it shares a twin's chain; then X.tmp is renamed X;
 //   - collectTwins(): a twin is removed once no other entry (X, X.tmp,
 //     another twin) shares its first cluster (a disk check copied the chains
-//     apart), never before.
+//     apart), never before;
+//   - retire(): a name given up the same way (a playlist's trash): removed,
+//     or renamed to a twin when X, X.tmp or a twin shares its chain.
 // 2.12.6 names two twins, .xl1 and .xl2; repeated cuts without a disk check
 // take the next free name up to .xl9, after which the file can't be replaced
 // (replace() and prepareTmp() fail) until a disk check frees them.
@@ -338,6 +340,11 @@ struct Settled {
 Settled settle(Fs& fs, const Names& n, TmpCheck* check);
 bool prepareTmp(Fs& fs, const Names& n);
 bool replace(Fs& fs, const Names& n);
+// A name of the family given up (`victim`: a playlist's "<stem>.del", or n.path, n.tmp): removed, unless its
+// first cluster is shared by n.path or n.tmp (whichever isn't the victim) or a twin, when it is renamed to
+// a free twin instead (a rename frees nothing: 2.12.6). True: done, or the victim isn't there. False: a
+// question the card failed (nothing done), no twin name free, or the remove or rename failed.
+bool retire(Fs& fs, const Names& n, const char* victim);
 // The twins left. `unread` (optional): a question the card failed stopped it, so some may be
 // left uncounted.
 uint32_t collectTwins(Fs& fs, const Names& n, bool* unread = nullptr);

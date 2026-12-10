@@ -282,10 +282,11 @@ struct ToastButtons {
 // View's), and the queue's undoable edit: what the note keeps.
 ToastButtons keptByRefusal(bool up, bool undo, bool view, uint32_t viewKey, QueueModel::Edit undoable);
 
-// Whose Undo a toast offers (ui/Overlays' Toast): one toast for the queue's Undo and a playlist
-// add's, told apart by a bit of its look byte (`playlistBit`). `queue`: the queue's (the sites
-// that drop or watch QueueModel's undo read it); `any`: either (Auto DJ's news waits for
-// both); `playlist`: a playlist add's. The look's other bits change nothing.
+// Whose Undo a toast offers (ui/Overlays' Toast): one toast for the queue's Undo and a playlist's
+// last change's (Ui::undoPlaylistAdd()), told apart by a bit of its look byte (`playlistBit`).
+// `queue`: the queue's (the sites that drop or watch QueueModel's undo read it); `any`: either
+// (Auto DJ's news waits for both); `playlist`: a playlist's last change's. The look's other bits
+// change nothing.
 struct ToastUndo {
   bool queue, any, playlist;
 };

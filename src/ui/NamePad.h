@@ -21,9 +21,11 @@
 // trip"), 24 bytes at most, a space only after a character that isn't one
 // (playlistname::type(): a key refused is the Ui's double buzz); delete's
 // hold empties it. While nothing is typed the default name ("Playlist 5",
-// the UI's language) shows dim after the caret, and Save gives it. Save is
-// where the search's count pill is, as wide as its word (Bold within
-// uitext::kNameSaveTextW, else Small), the field what it leaves.
+// the UI's language) shows dim after the caret, and Save gives it; in
+// rename mode (a playlist's More sheet's Rename…) the field starts with the
+// playlist's name, no default shows, and an empty field's Save is refused.
+// Save is where the search's count pill is, as wide as its word (Bold
+// within uitext::kNameSaveTextW, else Small), the field what it leaves.
 //
 // An overlay over the content area (y 36-239), the tab bar live, not a
 // page: any tab tap, push, dialog, sheet, language, the library update's
@@ -44,9 +46,12 @@ public:
   // What its Save makes. New: the Playlists view's New playlist row (and
   // uiYn): an empty playlist. FromPicker: the playlist picker's New
   // playlist row: its Save makes the playlist with the picker's item (the
-  // picker keeps its stash; ‹ goes back to it). (2c: Rename, prefilled, no
-  // hint.)
-  enum class For : uint8_t { New, FromPicker };
+  // picker keeps its stash; ‹ goes back to it). Rename: a playlist's More
+  // sheet's Rename… (Ui::openRenamePad()): prefilled with its name
+  // (trimmed; a computer's may be up to 63 bytes: typing then waits for
+  // deletes to bring it under 24), no hint; an empty field's Save is
+  // refused (the buzz); its Save renames playlist id().
+  enum class For : uint8_t { New, FromPicker, Rename };
   // What a touch did: nothing; ‹ (cancel); Save tapped; a key typed (the
   // field drawn again); a key refused (nothing changed: the double buzz).
   enum class Did : uint8_t { Nothing, Cancel, Save, Typed, Refused };
@@ -59,8 +64,16 @@ public:
   // the open made the store's list (none was held): the close gives it
   // back (Ui::closeNamePad()). Nothing drawn: draw() after.
   void open(For what, uint16_t defaultN, uint16_t accent, bool ownsList);
+  // Rename mode's field: `name` trimmed (cut at a character boundary), the
+  // playlist `playlistId`'s. Nothing drawn (the caller draws).
+  void prefill(const char* name, uint32_t playlistId);
   For what() const { return for_; }
   const char* text() const { return text_; }
+  // The playlist a rename's Save renames (0 but in rename mode).
+  uint32_t id() const { return id_; }
+  // Its Save says something: the text has a character besides spaces (a
+  // rename's empty field doesn't: the default name is only New's).
+  bool saves() const;
   uint16_t defaultNumber() const { return defaultN_; }
   bool ownsList() const { return ownsList_; }
   // The list is the Playlists root's now (the Ui's news pass re-entered the
@@ -79,6 +92,9 @@ public:
   // The console's uiYk: a key (searchlayout's id: letters 0-25, the space
   // 26, delete 27) as its tap types it (the field drawn again).
   Did key(int k);
+  // The console's uiYk!: delete's hold as its long press does, the field
+  // emptied and drawn again (Typed); nothing to empty: Refused.
+  Did hold();
 
 private:
   // The panel as it is: the header, then the keys.
@@ -92,7 +108,7 @@ private:
   // A press look gone: the key's or Save's drawn again.
   void unpress();
 
-  // A stored name's room (63 bytes and its NUL), not the typed 24: 2c's
+  // A stored name's room (63 bytes and its NUL), not the typed 24: a
   // rename prefills a name a computer may have made longer, and nothing
   // here changes then. playlistname::type() still stops letters at 24
   // bytes; deletes step code points.
@@ -102,6 +118,7 @@ private:
   int8_t down_ = kDownNone;  // a key 0-27, kDownBack, kDownSave
   For for_ = For::New;
   bool ownsList_ = false;
+  uint32_t id_ = 0;  // rename mode's playlist
 };
 static_assert(sizeof(NamePad) <= 80, "the name pad's state is small (PSRAM, made at its open; 0 B of ui::Ui)");
 

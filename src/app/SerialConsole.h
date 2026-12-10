@@ -73,12 +73,15 @@
 //        (Q, not "eq": e is the font probe, and its q closes it)
 //   Y... the playlists (docs/ARCHITECTURE.md "Playlists"; app/PlaylistStore): Y the list read
 //        now from the card (each: id, name, tracks, seconds, untimed, seq; the picker's order;
-//        the bad, unread, tmp and twin files; what is held, the last add), Y<8 hex> one: its
-//        header and first 10 lines, whole or not, Yn<name> a new playlist of the whole queue's
-//        tracks, Ye<name> a new empty one, Ya<8 hex> the whole queue (its first 5,000) added to
-//        that playlist (deduped, the 5,000 cap; its Undo kept), Yu the last add's Undo, Yg the
-//        library update's memory check's give-back of the playlists' blocks (as when the new
-//        track table is short), Y? the list
+//        the bad, unread, tmp, twin and deleted files; what is held, the last change), Y<8 hex>
+//        one: its header and first 10 lines, whole or not, Yn<name> a new playlist of the whole
+//        queue's tracks, Ye<name> a new empty one, Ya<8 hex> the whole queue (its first 5,000)
+//        added to that playlist (deduped, the 5,000 cap; its Undo kept), Yx<8 hex> <rows> remove
+//        rows (1-based: 3, 3-7, 1,4,9), Ym<8 hex> <rows> u|d move them one place, Yr<8 hex>
+//        <name> rename, Yd<8 hex> delete (put aside: Yu puts it back), Yu the last change's Undo
+//        (an add, a new playlist, a rename, a remove, a delete), Yg the library update's memory
+//        check's give-back of the playlists' blocks (as when the new track table is short), Y?
+//        the list
 // '@' lines are a computer's, not commands (docs/USB-VISUALIZER.md: the USB
 // visualizer's protocol; HostLine): every byte from an '@' to the end of
 // its line goes to hostLine, never to the keys above, and is never echoed.

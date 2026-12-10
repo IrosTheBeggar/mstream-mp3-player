@@ -40,10 +40,12 @@
 //           header's ‹ (x < 56), and its pill when the toast has no
 //           buttons, still work under it (Ui::route). A playlist's toast
 //           (Ui::playlistToast(), its look byte) is "what: name" on two
-//           lines always ("Added 3 tracks to" over "Road trip"), and its
-//           View, the playlist glyph, opens the playlist; after an add, its
-//           Undo puts the playlist back (a bit of its look byte says the
-//           Undo is the playlist's, not the queue's).
+//           lines whenever its text has ": " ("Added 3 tracks to" over
+//           "Road trip"; a Remove's "Removed 3 tracks" stays on one), and
+//           its View, the playlist glyph, opens the playlist; its Undo
+//           takes back the playlist's last change (an add, the picker's
+//           New, a rename, a remove, a delete: a bit of its look byte says
+//           the Undo is the playlist's, not the queue's).
 //   Hud     over the tab bar (y 0-35) for 1.5 s after the last step: the
 //           volume as 20 blocks and a value (A/C holds, the headphones'
 //           volume keys), or where a B hold moved the output. The content
@@ -129,9 +131,11 @@ public:
   static constexpr int kHitExtend = 4, kHitTurnOff = 5, kHitKeepOn = 6;
   // show()'s `look` (the playlists' toasts, Ui::playlistToast()): View
   // opens a playlist (its icon the playlist glyph, not the Queue tab's), and
-  // "what: name" on two lines whatever its width. 0: the queue's toast.
-  // kLookPlaylistUndo: its Undo puts a playlist back as it was before an add
-  // (Ui::undoPlaylistAdd()), not the queue's.
+  // "what: name" on two lines whatever its width, when its text has ": ".
+  // 0: the queue's toast.
+  // kLookPlaylistUndo: its Undo puts a playlist back as it was before its
+  // last change (an add, the picker's New, a rename, a remove, a delete:
+  // Ui::undoPlaylistAdd()), not the queue's.
   static constexpr uint8_t kLookPlaylist = 1, kLookTwoLines = 2, kLookPlaylistUndo = 4;
   // `holdMs`: how long it stays (0: 1.8 s, 4 s with Undo).
   void show(const char* text, bool undo, bool view, uint16_t accent, uint32_t nowMs, uint32_t holdMs = 0,
@@ -157,11 +161,11 @@ public:
   // ‹ zone, and its pill's zone when the toast has no buttons there.
   bool passesThrough(const InputEvent& e) const;
   // Its Undo is the queue's (QueueModel's one level): the sites that drop or watch the queue's
-  // undo read this one. False for a playlist add's Undo (kLookPlaylistUndo).
+  // undo read this one. False for a playlist's Undo (kLookPlaylistUndo).
   bool undo() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).queue; }
-  // Any Undo on it, the queue's or a playlist add's (Auto DJ's news waits for either: Ui::djUp()).
+  // Any Undo on it, the queue's or a playlist's (Auto DJ's news waits for either: Ui::djUp()).
   bool offersUndo() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).any; }
-  // Its Undo is a playlist add's (Ui::undoPlaylistAdd()).
+  // Its Undo is a playlist's (Ui::undoPlaylistAdd()).
   bool undoesPlaylist() const { return queueview::toastUndo(undo_, look_, kLookPlaylistUndo).playlist; }
   bool view() const { return view_; }
   // Its View opens a playlist (Ui::viewPlaylist()), not the Queue.

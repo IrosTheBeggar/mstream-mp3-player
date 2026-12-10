@@ -50,6 +50,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  EqCurve  EqStage  EqView (the equalizer: docs/EQ.md)         |
               |  ViewTiles (the Library's view tiles)                         |
               |  TextLines  PlaylistText  PlaylistFiles  PlaylistName         |
+              |  PlaylistEdit  PlaylistRewrite  PlaylistUndo  PlaylistIo      |
               |  (this player's playlists: /.player/playlists)                |
               +------------------------------+--------------------------------+
                                              |
@@ -76,7 +77,9 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |         SearchPage (the Library's search: its four keys)      |
               |         LibraryTiles (the view tiles), NamePad (the name pad; |
               |         UiPlaylists, UiPlaylistPick: the Ui's side of the     |
-              |         playlists, the playlist picker's)                     |
+              |         playlists, the playlist picker's; UiPlaylistEdit,     |
+              |         UiPlaylistEditMore, PlaylistEditor, EditBar: a        |
+              |         playlist page's edit mode)                            |
               |  ui/BootScreen (the mStream logo and the version)             |
               |  app/Version (the version from git, the app description)      |
               |  app/UsbViz (the USB visualizer: a computer drives the dancer)|
@@ -599,11 +602,17 @@ The rules that keep it deadlock- and glitch-free:
   main.cpp's `playlistsGiveBack()`, `app/PlaylistStore::giveBack()`; the
   list, the playlist a page holds, the playlist picker's item (the
   queue's tracks the name pad was saving, until step 2b), each PSRAM and
-  each in `alsoFreed`, the list held for the name pad's life too), at the
+  each in `alsoFreed`, the list held for the name pad's life too; since
+  step 2c, 2026-12-09, the last Remove's Undo record too, its block of 10
+  B a removed row, the one kept past its page), at the
   same check and only then: on a plain `gb` of the same library the check
   passes, and the fence gives them back instead (`resetLibraryTab()`'s
   `leave()` the view's list and a page's playlist, its `closeModal()` the
-  name pad's list; a picker it pops, on any tab, its item at the edge).
+  name pad's list; a picker it pops, on any tab, its item at the edge;
+  and `PlaylistStore::fenced()`, from main.cpp's `enterFence()`, drops
+  the Remove's record, `[playlist] the fence: the last remove's Undo
+  (0000002a, 30 B) given back`: after the build its ids would be another
+  index's anyway).
   Their UI goes in the same pass, `Ui::dropSearchPages()`: since step 2b
   (2026-12-09) it first pops a picker left without its item
   (`dropPlaylistPick()`: a pad over it closed by `back()`, the news
@@ -617,7 +626,7 @@ The rules that keep it deadlock- and glitch-free:
   `dropNamePadStash()`: the pad holds no stash since 2b, the picker
   does.) Logged after the store's own line (`[playlist] the library
   update's memory check: N B given back (the list, a playlist, the
-  picker's item)`): `[lib] the library update's memory check: the
+  picker's item, the last remove's Undo)`): `[lib] the library update's memory check: the
   playlists' blocks given back (N B): PSRAM's largest free block A B ->
   B B`. The console's `Yg` runs the same function, then the UI's hook,
   so a trial reaches the path a plain `gb` never does.
@@ -694,7 +703,21 @@ playing (ESTIMATED: about 0.07-0.14 s into a playlist of 50 lines,
 twice and written once; an Undo near the cap about 0.8 s); a single-pass
 add is the lever if one is heard. The toasts that follow them count
 their time from after the card work (`Ui::playlistToast()`, the add's
-Undo's answer), so a slow add never shortens its Undo's 4 s.
+Undo's answer), so a slow add never shortens its Undo's 4 s. *Since
+2026-12-09* (the playlists' step 2c) every edit is written there too, at
+its tap, that step's decision D1: a page's Remove and each
+▲ / ▼, a rename at the name pad's Save, a delete at its dialog's Delete,
+and the Undo of any change (the toast's, `Yu`), each synchronous and
+outside the gate (ESTIMATED: an edit about 0.06-0.12 s at 50 lines,
+mostly `tagstore::replace()`'s fixed part, 0.12-0.2 s at 500, about
+0.85-1.0 s near 5,000, its file read once and written once; a delete
+and its Undo a rename and a few card questions). Nothing is ever held
+unsaved, so the fence, `g0` and the orderly end have nothing of the
+playlists to flush. Moves held in RAM and written once the taps rest
+are the lever if the trial hears the stall near the cap (designed, not
+built: a dirty state, six places that would flush it, and up to 0.6 s
+of moves a power cut could lose). Their toasts count from after the
+card work too.
 
 ### The loop task's stack
 
@@ -807,92 +830,149 @@ hundred bytes in PSRAM (app/TagConsole's `Work`).
   (round 1's run K). The rotation's save read 3,708 B at every stop of
   the plan's K (two rotation saves, 2026-11-19); DO low is not read yet.
 - **The playlists read and write on the loop** (2026-12-08, the
-  playlists' step 2a, and 2026-12-09, step 2b's add, its Undo and the
-  playlist picker; "Playlists" in Library and queue), mostly under
+  playlists' step 2a; 2026-12-09, step 2b's add, its Undo and the
+  playlist picker, and step 2c's edits, rename, delete and the Undo of
+  every change; "Playlists" in Library and queue), mostly under
   `Ui::route` from a tap, under no console command (the console's `Y`,
-  `Yn`, `Ye`, `Ya`, `Yu` and `uiY...` print their own `[console]` stack
-  line). Every line, chunk and path of a read or a write, and a write's
-  4 KB gather buffer, are a PSRAM `playlist::Work` (4,866 B) made for
-  each call, the folder's `FF_DIR` and `FILINFO` too (the store's
-  `FatDir`); an add's table of the new tracks (8 B a track, filled for
-  those with a path, and a bit a track: 40,625 B at 5,000) is a PSRAM
-  block of the add's own; the listing sorts its entries, and the
-  picker's order, by a heap sort
+  `Yn`, `Ye`, `Ya`, `Yx`, `Ym`, `Yr`, `Yd`, `Yu` and `uiY...` print
+  their own `[console]` stack line). Every line, chunk and path of a read
+  or a write, and a write's 4 KB gather buffer, are a PSRAM
+  `playlist::Work` (4,866 B) made for each call, the folder's `FF_DIR`
+  and `FILINFO` too (the store's `FatDir`); an add's table of the new
+  tracks (8 B a track, filled for those with a path, and a bit a track:
+  40,625 B at 5,000) is a PSRAM block of the add's own, and so are an
+  edit's new order (2 B a row), the new file's doc and a Remove's Undo
+  rows (a rewrite trims the name into the `Work`'s idle path buffer);
+  the listing sorts its entries, and the picker's order, by a heap sort
   (`std::make_heap`, `std::sort_heap`: loops, never `std::sort`'s
   introsort, as the stats' records), and so does an add its table. The
   texts are formatted in `noinline` frames of their own, never under the
   card work they report (the page under or opened then reads the card
-  under the Save's and the pick's frames: the table's rows below): a
-  Save's toast after the create has returned
+  under the Save's, the pick's and the delete's frames: the table's rows
+  below): a Save's toast after the create has returned
   (`Ui::playlistSaved()`, 304 B with its `char t[128]`, 272 B in 2a:
   "Added n of m to"'s three arguments; the name's in
   `Ui::savePlaylistName()`, 144 B, the default's in `defaultNameOf()`),
   an add's after the add has returned and the picker gone
   (`Ui::playlistAdded()`, 304 B; `Ui::playlistPicked()`, 160 B, holds
-  the add's 120 B `playlist::Added`, which `PlaylistStore::add()`, 192
-  B, builds in place and `MainUiHost::playlistAdd()`, 32 B, passes on
-  without a copy), the picker's line (128 B) in `Ui::pickPlaylist()`
-  (192 B), Now Playing's `addToPlaylist()` (160 B, the title) and
-  `QueuePage::onSheet()` (176 B, 32 in 2a), each run in the sheet's
-  answer, before `Ui::route()` pushes the picker (`pickDue_`): the
-  listing never runs under them. `playlistfiles::add()` (432 B) and
-  `undoAdd()` (352 B) keep one `playlist::Header`, its old numbers in
-  locals. The console's `Y` prints its lines from frames of their own
-  after the listing (`logListing()` 224 B, `PlaylistStore::logHeld()`
-  336 B), so the store's `command()` is 128 B (256 B in 2a; 464 B while
-  2b's lines sat in it). What can't move: FatFs's own frames
-  (`FatFs::rename`'s two 300 B paths, `FatFile::openRead`'s one,
-  `f_open`'s long-name buffer) and the SD driver's. `-fstack-usage`'s
-  sums from the loop task's top (MEASURED-HOST: each frame from the
-  core2 build's `.su` files, 2b's tree after its review, 2026-12-09;
-  ESTIMATED: FatFs's and the SD driver's at the figures above, `f_open`
-  624 B, the sector cache and the SD driver 800 B, `f_rename` 704 B as
-  `f_open`'s with a second `DIR` and its 32 B entry buffer; `loop()` 656
-  B with `handleInput()` inlined, main's too; the console's two
-  `std::function` thunks, which the `.su` files can't tell apart, from
-  the ELF's `entry`: 224 B for `Y`, 48 B for `ui`):
+  the add's 120 B `playlist::Added`, which `PlaylistStore::add()`, 128
+  B (192 in 2b), builds in place and `MainUiHost::playlistAdd()`, 32 B,
+  passes on without a copy), the picker's line (128 B) in
+  `Ui::pickPlaylist()` (192 B), Now Playing's `addToPlaylist()` (160 B,
+  the title) and `QueuePage::onSheet()` (176 B, 32 in 2a), each run in
+  the sheet's answer, before `Ui::route()` pushes the picker
+  (`pickDue_`): the listing never runs under them. Step 2c's the same
+  way: an edit's answer and its toast in `Ui::editAnswered()` (224 B,
+  "Removed 3 tracks" in its `char t[128]`), once `Ui::editRemove()` or
+  `editMove()` (96 B each) has the store's answer and, when the file
+  changed or a write may have, has had the page read it again (the news
+  pass); a rename's in `Ui::playlistRenamed()` (192 B), after
+  `renameFromPad()` (160 B, the typed name); a delete's in
+  `playlistDeletedToast()` (208 B), after `deletePlaylist()` (96 B) has
+  had the delete and the Playlists view's listing; the delete dialog's
+  title and body (96 and 256 B) in `Ui::askDeletePlaylist()` (512 B),
+  which asks the card nothing; the Undo's helpers (`undoKindOf()`,
+  `madeOf()`, `deleteKept()`, `dropGonePages()`, 48 B each) beside the
+  store's call, never under it (`Ui::undoPlaylistAdd()` 64 B, 48 in 2b);
+  the store's lines (`logRemoved()` 352 B, `logMoved()` 272,
+  `logRenamed()` 224, `logNotEdited()` and `logUndone()` 160) and the
+  record it keeps (`PlaylistStore::setUndo()`, 208 B) after the write.
+  `playlistfiles::add()` (432 B), `undoAdd()` (352 B) and `rewrite()`
+  (464 B) keep one `playlist::Header`, its old numbers in locals;
+  `undoRemove()` is 368 B, `trash()` and `untrash()` 256 B,
+  `io::settleTrash()` 112 B (the `.del`'s path off its callers' frames).
+  The console's `Y` prints its lines from frames of their own after the
+  listing (`logListing()` 224 B, `PlaylistStore::logHeld()` 320 B, 336
+  in 2b), so the store's `command()` is 128 B (256 B in 2a; 464 B while
+  2b's lines sat in it), its edit forms parsed in `editCommand()` (144
+  B). What can't move: FatFs's own frames (`FatFs::rename`'s two 300 B
+  paths, `FatFile::openRead`'s one, `f_open`'s long-name buffer) and the
+  SD driver's. `-fstack-usage`'s sums from the loop task's top
+  (MEASURED-HOST: each frame from the core2 build's `.su` files, 2c's
+  tree at its gate, 2026-12-09, matching the ELF's `entry` wherever the
+  disassembly shows one; the review's later code changed none of these
+  frames, and its new helpers, `dropGonePages()`, `madeOf()`,
+  `playlistedit::revealAfterMove()` 64 B and `tickedMoved()` 32 B, sit
+  beside the card work, not under it; ESTIMATED: FatFs's and the SD
+  driver's at the figures above, `f_open` 624 B (`f_unlink` as it), the
+  sector cache and the SD driver 800 B, `f_rename` 704 B as `f_open`'s
+  with a second `DIR` and its 32 B entry buffer; `loop()` 656 B with
+  `handleInput()` inlined, main's too; the console's two `std::function`
+  thunks, which the `.su` files can't tell apart, from the ELF's
+  `entry`: 224 B for `Y`, 48 B for `ui`). A listing's deepest tail is
+  now its purge's (`playlistfiles::list` 528 B → `tagstore::retire` →
+  `toTwin` → `FatFs::rename` → `f_rename`; Library and queue's "Playlists",
+  the listing), 16 B deeper than `settle()`'s, so every row that lists
+  ends in `f_rename`, not `f_open` (1,504 B of it ESTIMATED, 1,424 in
+  2b):
 
   | Chain | Used | Of it ESTIMATED | Left of 6,656 |
   |---|---|---|---|
-  | The name pad's Save from the playlist picker, then the Playlists view under it listing again: `Ui::savePlaylistName` (144 B) → `playlistSaved` (304 B) → `back` → `showTop` (144 B) → `LibraryPage::enter` → `listPlaylists` → `PlaylistStore::list` → `listNow` → `playlistfiles::list` (512 B) → `tagstore::settle` → `collectTwinsOf` → `twinShares` → `FatFs::entry` → `FatFile::openRead` (336 B) → `f_open` | **4,864 B** (the deepest) | 1,424 | 1,792 |
-  | A pick, then the Playlists view under the picker listing again: `Ui::playlistPicked` (160 B) → `back` → `showTop` → ... the same | 4,576 B | 1,424 | 2,080 |
-  | The Playlists tile: `Ui::onTile` (224 B, its faces) → `pickView` → `switchSegment` → `listPlaylists` → ... the same | 4,496 B (2a's deepest: 4,432 at 12e940e) | 1,424 | 2,160 |
-  | The picker's ✕, the view under it listing again | 4,480 B | 1,424 | 2,176 |
-  | The picker's way in, a sheet's answer: `Ui::route` → `openPlaylistPick` (48 B) → `push` → `showTop` → `LibraryPage::enter` → ... the same | 4,464 B | 1,424 | 2,192 |
-  | A pick with no list held, the add's own listing: `playlistPicked` → `MainUiHost::playlistAdd` → `PlaylistStore::add` (192 B) → `listNow` → ... the same | 4,432 B | 1,424 | 2,224 |
-  | A Save with no list held: `Ui::savePlaylistName` → `MainUiHost::playlistCreate` → `PlaylistStore::create` → `listNow` → ... the same | 4,400 B (4,336) | 1,424 | 2,256 |
-  | An add's Undo, its news over a Playlists view or the picker: `Ui::undoPlaylistAdd` (48 B) → `playlistsNewsPass` → `enter` → ... the same | 4,320 B | 1,424 | 2,336 |
-  | A pick's swap: `playlistPicked` → `MainUiHost::playlistAdd` → `PlaylistStore::add` → `playlistfiles::add` (432 B) → `swapIn` (80 B) → `tagstore::replace` → `toTwin` (144 B) → `FatFs::rename` (640 B) → `f_rename`; the same with a swap that failed and was settled at once (`settle` → `collectTwinsOf` → ... → `f_open`, or → `toTwin` → `rename`) | 4,304 B | 1,504 | 2,352 |
-  | An add's Undo, its swap: `undoPlaylistAdd` → `MainUiHost::playlistUndo` → `PlaylistStore::undoAdd` (80 B) → `playlistfiles::undoAdd` (352 B) → `swapIn` → `replace` → `toTwin` → `rename` → `f_rename` | 4,000 B | 1,504 | 2,656 |
-  | A Save's rename: ... `playlistfiles::create` (368 B) → `tagstore::replace` → `FatFs::rename` (640 B) → `f_rename` | 3,984 B (3,968; 4,128 through `toTwin`, which a new file never takes; an add's or an Undo's swap takes it whenever the old file shares a twin's chain: the rows above) | 1,504 | 2,672 |
-  | New playlist's Save, then its page: `savePlaylistName` → `playlistSaved` → `showLibrary` → `showTop` → `LibraryPage::enter` → `openPlaylist` → `PlaylistStore::open` → `playlistfiles::load` (224 B) → `FatFile::openRead` → `f_open` | 3,984 B (3,952) | 1,424 | 2,672 |
-  | A playlist's page from its row: `LibraryPage::onEvent` → ... → `onTap` → `Ui::push` → `showTop` (144 B) → `enter` → ... → `load` → `f_open` (its lines' reads, `readDoc` 192 B: 3,152 B) | 3,824 B | 1,424 | 2,832 |
+  | The name pad's Save from the playlist picker, then the Playlists view under it listing again: `Ui::savePlaylistName` (144 B) → `playlistSaved` (304 B) → `back` → `showTop` (144 B) → `LibraryPage::enter` → `listPlaylists` → `PlaylistStore::list` → `listNow` → `playlistfiles::list` (528 B) → its purge: `tagstore::retire` → `toTwin` (144 B) → `FatFs::rename` (640 B) → `f_rename` | **4,896 B** (the deepest; 4,864) | 1,504 | 1,760 |
+  | The delete dialog's Delete, then `back()` and the Playlists view listing (and purging): `Ui::route` → `answerDialog` → `LibraryPage::onDialog` → `Ui::editDialogAnswer` (112 B) → `deletePlaylist` (96 B) → `back` → `showTop` → ... the same | 4,720 B (step 2c's deepest by touch) | 1,504 | 1,936 |
+  | The rename pad's Save with no list held (the memory check took the pad's back): `savePlaylistName` → `renameFromPad` (160 B) → `MainUiHost::playlistRename` → `PlaylistStore::rename` (224 B) → `listNow` → ... the same | 4,640 B | 1,504 | 2,016 |
+  | A pick, then the Playlists view under the picker listing again: `Ui::playlistPicked` (160 B) → `back` → `showTop` → ... the same | 4,608 B (4,576) | 1,504 | 2,048 |
+  | The rename pad's Save: `renameFromPad` → `PlaylistStore::rename` → `playlistfiles::rewrite` (464 B) → `io::settleTrash` (112 B: a cut rename's `.del` beside the file) → `retire` → `toTwin` → `rename` → `f_rename`; through its swap (`swapIn` → `tagstore::replace` → `toTwin` → `rename`), 4,512 B | 4,560 B | 1,504 | 2,096 |
+  | The Playlists tile: `Ui::onTile` (224 B, its faces) → `pickView` → `switchSegment` → `listPlaylists` → ... the same | 4,528 B (4,496; 2a's deepest: 4,432 at 12e940e) | 1,504 | 2,128 |
+  | The picker's ✕, the view under it listing again; the same depth, the Undo of the picker's New with that playlist's page shown: `Ui::undoPlaylistAdd` (64 B) → `back` → `showTop` → ... the same | 4,512 B (the ✕: 4,480) | 1,504 | 2,144 |
+  | The picker's way in, a sheet's answer: `Ui::route` → `openPlaylistPick` (48 B) → `push` → `showTop` → `LibraryPage::enter` → ... the same | 4,496 B (4,464) | 1,504 | 2,160 |
+  | Rename…, the pad listing at its open: `LibraryPage::onSheet` → `Ui::editSheetAnswer` → `openRenamePad` (112 B) → `openNamePad` (96 B) → `playlistsList` → ... the same | 4,464 B | 1,504 | 2,192 |
+  | A Save with no list held: `Ui::savePlaylistName` → `MainUiHost::playlistCreate` → `PlaylistStore::create` → `listNow` → ... the same | 4,432 B (4,400; 4,336 in 2a) | 1,504 | 2,224 |
+  | A pick with no list held, the add's own listing: `playlistPicked` → `MainUiHost::playlistAdd` → `PlaylistStore::add` (128 B) → `listNow` → ... the same | 4,400 B (4,432) | 1,504 | 2,256 |
+  | Remove at the bar: `LibraryPage::onEvent` → `Ui::editBarEvent` (32 B) → `editRemove` (96 B) → `MainUiHost::playlistRemove` → `PlaylistStore::remove` (144 B) → `playlistfiles::rewrite` (464 B) → `io::settleTrash` → `retire` → `toTwin` → `rename` → `f_rename`; through its swap, or its swap settled at once, 4,320 B | 4,368 B | 1,504 | 2,288 |
+  | An Undo's news over a Playlists view or the picker: `Ui::undoPlaylistAdd` (64 B) → `playlistsNewsPass` → `enter` → ... the same | 4,368 B (4,320) | 1,504 | 2,288 |
+  | ▲ or ▼ at the bar: `editBarEvent` → `editMove` (96 B) → `PlaylistStore::move` (112 B) → `rewrite` → ... as Remove's; through its swap, 4,288 B | 4,336 B | 1,504 | 2,320 |
+  | A pick's write: `playlistPicked` → `MainUiHost::playlistAdd` → `PlaylistStore::add` → `playlistfiles::add` (432 B) → `io::settleTrash` → `retire` → `toTwin` → `rename` → `f_rename`; its swap (`swapIn` (80 B) → `tagstore::replace` → `toTwin` → `FatFs::rename` → `f_rename`; or a swap that failed, settled at once: `settle` → `collectTwinsOf` → ... → `f_open`, or → `toTwin` → `rename`), 4,240 B | 4,288 B (2b's swap: 4,304) | 1,504 | 2,368 |
+  | A change's Undo, its write: `undoPlaylistAdd` → `MainUiHost::playlistUndo` → `PlaylistStore::undo` (64 B) → `playlistfiles::undoChange` (32 B) → a Remove's `undoRemove` (368 B) → `io::settleTrash` → `retire` → `toTwin` → `rename` → `f_rename` (through its swap, 4,048 B); an add's or a rename's `undoAdd` (352 B), 4,080 B (through its swap 4,032; 2b's 4,000 went through `PlaylistStore::undoAdd`, 80 B, now gone) | 4,096 B | 1,504 | 2,560 |
+  | The delete itself: `Ui::deletePlaylist` → `MainUiHost::playlistDelete` → `PlaylistStore::erase` (48 B) → `playlistfiles::trash` (256 B) → `tagstore::retire` (a stale `.del`, or a rename cut half way; a leftover tmp's `prepareTmp`, 64 B, the same way, 4,016 B) → `toTwin` → `rename` → `f_rename`; the rename aside alone, 3,808 B | 4,032 B | 1,504 | 2,624 |
+  | A Save's rename: ... `playlistfiles::create` (384 B) → `tagstore::replace` → `FatFs::rename` (640 B) → `f_rename` | 4,000 B (3,984; 4,144 through `toTwin`, 4,128, which a new file never takes; an add's, an edit's or an Undo's swap takes it whenever the old file shares a twin's chain: the rows above) | 1,504 | 2,656 |
+  | New playlist's Save, then its page: `savePlaylistName` → `playlistSaved` → `showLibrary` → `showTop` → `LibraryPage::enter` → `openPlaylist` → `PlaylistStore::open` → `playlistfiles::load` (224 B) → `FatFile::openRead` → `f_open` | 3,984 B | 1,424 | 2,672 |
+  | The Undo of the picker's New: `undoChange` → `unmake` (96 B; its check, `asMade` 288 B, beside it: 3,472 B) → `trash` → `retire` → `toTwin` → `rename` → `f_rename`; of a delete, `untrash` (256 B) → `retire` (its rename back cut half way) → ..., 3,872 B (the plain rename back 3,648) | 3,968 B | 1,504 | 2,688 |
+  | A playlist's page from its row: `LibraryPage::onEvent` → ... → `onTap` → `Ui::push` → `showTop` (144 B) → `enter` → ... → `load` → `f_open` (its lines' reads, `readDoc` 208 B: 3,168 B, 3,152 in 2b) | 3,824 B | 1,424 | 2,832 |
+  | An edit that found the file changed, or whose write failed: the page reads it again before the answer, `editRemove` → `playlistsNewsPass` → `LibraryPage::enter` → `openPlaylist` → `PlaylistStore::open` → `load` → `f_open` (under the rename pad, from `renameFromPad`, 3,680 B; a failed delete's, 3,648) | 3,568 B | 1,424 | 3,088 |
+  | An Undo's news over a playlist's page: `undoPlaylistAdd` → `playlistsNewsPass` → `enter` → `openPlaylist` → ... → `f_open` | 3,440 B | 1,424 | 3,216 |
   | A Playlists row's + Playlist…, its file read for the act: `LibraryTabPage::onSheet` → `LibraryPage::onRowAction` → `actPlaylist` → `PlaylistStore::open` → `load` → `f_open` (then, beside it, `LibraryTabPage::act` 704 B → `Ui::pickPlaylist` → the stash: 2,416 B, no card under it) | 3,424 B | 1,424 | 3,232 |
+  | The delete dialog's open, no card under it: `LibraryPage::onSheet` → `Ui::editSheetAnswer` → `askDeletePlaylist` (512 B) → `openDialog` → `Dialog::render` (368 B) → `Fonts::draw` → `drawOn` (304 B) → `drawFast` (752 B; lgfx's frames under it not counted) | 3,280 B | 0 | 3,376 |
+  | A rename's answer and toast, no card under it: `renameFromPad` → `playlistRenamed` (192 B) → `playlistToast` → `Toast::show` → the text's draw, as above (Remove's, from `editAnswered`, 2,768 B; Deleted's 2,832; the Edit pill's bar, `beginPlaylistEdit` → `drawEditBar` → `editbar::drawRemove` (144 B), 2,512; the More sheet's open 2,640) | 2,848 B | 0 | 3,808 |
 
-  (In brackets, 2a's figure at 12e940e: the listing's frames grew,
-  `playlistfiles::list` 480 B to 512 with the picker's order and the
-  twins' count, and `listNow`, `PlaylistStore::list` and `create` 16 B
-  each, to 128, 80 and 128 B. 2a's row for the Queue's More... > Save as
-  a playlist..., the name pad's listing under `QueuePage::onSheet`,
-  4,224 B, is gone: that answer stashes and returns, and the picker's
-  way in above lists.) The
-  console's: `Y` 4,176 B (its listing), `Y<8 hex>` 3,568, `Ye` 4,032,
-  `Ya<8 hex>` 4,112 B (4,240 with no list held: the add's listing),
-  `Yu` 4,048, `Yg` with a picker up 4,480 (the picker popped, the view
-  under listing; in the memory check's own pass, `loop()` →
-  `Ui::dropSearchPages()` → `dropPlaylistPick()` → ..., 4,112),
-  `uiYp<8 hex>` 4,256, `uiYq` 4,448 (4,432 over an open picker when
-  its stash fails: the picker popped, the page under listing), `uiYt`
-  4,416 (4,752 the same way: the console's deepest), `uiYu` 3,952. Now
-  Playing's Add to playlist… stashes with no card under it (1,696 B), the
-  picker's listing after the answer as above. The five biggest frames of
-  the deepest: the SD driver 800 B, `loop()` 656, `f_open` 624,
-  `playlistfiles::list` 512, `FatFile::openRead` 336. With the SD
-  driver's log line on top (about 1.6 KB) it comes to about 6.5 KB, 1.7
-  KB of the 8 KB left (2a's deepest: about 6.0 KB, 2.2 KB left). Not yet
-  read on the device: the by-hand Saves, page opens and the view's way
-  in (2a), the picks, Undos and the picker's ways in (2b) show in `ui`'s
-  lowest since the boot, read after them.
+  (In brackets, 2b's figure where it moved, its tree after its review:
+  `playlistfiles::list` 512 B to 528, `create` 368 to 384, `readDoc`
+  192 to 208 and `PlaylistStore::add` 192 to 128, and the purge's tail
+  16 B deeper than `settle()`'s. 2a's figures at 12e940e, where
+  given: the listing's frames grew in 2b, `playlistfiles::list` 480 B to
+  512 with the picker's order and the twins' count, and `listNow`,
+  `PlaylistStore::list` and `create` 16 B each, to 128, 80 and 128 B;
+  2a's row for the Queue's More... > Save as a playlist..., the name
+  pad's listing under `QueuePage::onSheet`, 4,224 B, went in 2b: that
+  answer stashes and returns, and the picker's way in above lists.) The
+  console's: `Y` 4,208 B (its listing; 4,176), `Y<8 hex>` 3,568, `Ye`
+  4,048 (4,032), `Ya<8 hex>` 4,096 B (its `.del` guard; its swap 4,048,
+  4,112 in 2b; 4,208 with no list held, the add's listing, 4,240), `Yx`
+  4,416 (its `.del` guard; its swap 4,368; 3,504 reading a playlist no
+  page holds), `Ym` 4,384 (its `.del` guard; its swap 4,336), `Yr` 4,576 (its listing; its `.del`
+  guard 4,496; 3,616 reading the playlist), `Yd` 4,000, `Yu` 4,128 (a
+  Remove's Undo, its `.del` guard; 4,064 an add's through its swap,
+  4,048 in 2b; 4,000 the picker's New's), `Yg` with a picker up 4,512
+  (4,480: the picker popped, the view under listing; in the memory
+  check's own pass, `loop()` → `Ui::dropSearchPages()` →
+  `dropPlaylistPick()` → ..., 4,144, 4,112), `uiYp<8 hex>` 4,192
+  (4,256), `uiYq` 4,480 (4,448; 4,464 over an open picker when its stash
+  fails: the picker popped, the page under listing, 4,432), `uiYt` 4,448
+  (4,416; 4,784 the same way, 4,752: the console's deepest), `uiYu`
+  4,464 (the Undo of the picker's New over its page, `back()` and the
+  listing; a Remove's Undo 4,048; an add's through its swap 3,984,
+  3,952 in 2b), `uiYer` 4,240 (its `.del` guard), `uiYemd1` 4,688 (the
+  delete, then the view listing), `uiYemr` 4,400, `uiYs` over the rename
+  pad 4,544. Now Playing's Add to playlist… stashes with no card under it
+  (1,696 B), the picker's listing after the answer as above. The five
+  biggest frames of the deepest: the SD driver 800 B, `f_rename` 704,
+  `loop()` 656, `FatFs::rename` 640, `playlistfiles::list` 528. With the
+  SD driver's log line on top (about 1.6 KB) it comes to about 6.5 KB,
+  1.7 KB of the 8 KB left (2a's deepest: about 6.0 KB, 2.2 KB left). Not
+  yet read on the device: the by-hand Saves, page opens and the view's
+  way in (2a), the picks, Undos and the picker's ways in (2b), the
+  edits, renames, deletes and their Undos (2c) show in `ui`'s lowest
+  since the boot, read after them.
 - **ESTIMATED worst cases**, bytes used from the stack's top (from the
   image: each function's `entry` frame, its calls and long calls, the
   VFS's, FatFs's disk and the console's function pointers by hand, the
@@ -3220,18 +3300,33 @@ strings.
   Overlays; built and host-tested, not yet on a device. 2026-12-09, step
   2b: an add from anywhere, through the playlist picker, and its Undo;
   the picker and the hold sheets' split row in the UI section's Library
-  and Overlays; built and host-tested, not yet on a device).
+  and Overlays; built and host-tested, not yet on a device. 2026-12-09,
+  step 2c, with the owner's decisions D1-D4 of that day: a page's edits
+  (Remove, ▲ / ▼), a rename, a delete, and one Undo for the last change
+  of any kind, the picker's New included: lib/core's `PlaylistEdit` (an
+  edit's rules), `PlaylistRewrite` (the rewrite and the Undo's writes),
+  `PlaylistUndo` (the record) and `PlaylistIo` (the write parts
+  `PlaylistFiles` and `PlaylistRewrite` share), host-tested in
+  test_playlist_edit and test_playlist_rewrite, the folder's new rules in
+  test_playlist_files and test_tag_store; the store's side in
+  `app/PlaylistStoreEdits.cpp`; edit mode, the More sheet, the rename pad
+  and the delete dialog in the UI section's Library and Overlays; built
+  and host-tested, not yet on a device).
   - **The folder** `/.player/playlists/` (METADATA.md 2.2, 2.11, 2.12.6),
     made at the first Save (`/.player` first, as the device's other
     files): one file a playlist, `<id>.txt`, its id 8 lowercase hex digits
     (a computer's upper-cased name reads the same), random 31-bit and not
     0, drawn up to 16 times against the listing and two card questions
     (`Fs::entry()`: its `<id>.txt`, and its `<id>.tmp`, which a listing
-    may have kept and which may be a playlist's only copy; an id with
-    either on the card is drawn again, a question the card failed ends
+    may have kept and which may be a playlist's only copy; since step 2c
+    a third, its `<id>.del`, a deleted playlist's file the Undo may still
+    want or a listing hasn't purged yet; an id with
+    any of them on the card is drawn again, a question the card failed ends
     the Save as the card failed; each question an `f_open` and its close,
     about 2-5 ms by the house's figure, ESTIMATED, not measured), kept for
-    life: the page's `PageRef` id. The high bit
+    life: the page's `PageRef` id. Beside them: a cut write's `<id>.tmp`,
+    a cut rename's twins (`<id>.xl1`-`.xl9`) and, since step 2c, a deleted
+    playlist's `<id>.del` (below). The high bit
     is kept for mStream's copies (the playlists' step 3, "From
     mStream"). At most 200
     (`playlist::kMaxPlaylists`), each of up to 5,000 tracks
@@ -3254,12 +3349,26 @@ strings.
     listing read (an add's: than that and the file's own), held at
     4,294,967,295 rather than wrapping to 0 (a computer may have written
     the top; seq 0 would sort the playlist among those never added to):
-    the playlist picker's order, below. Another magic, version 2 or later, a field missing or
+    the playlist picker's order, below. Since step 2c an edit, a rename
+    and a delete keep it (none is an add: the picker's order stays; a
+    Remove of every track, with no line the library doesn't list left,
+    sends the playlist to its A-Z part, as an empty one: such a line
+    stays counted in `tracks`). Another magic, version 2 or later, a field missing or
     signed, `tracks` over 5,000 or `untimed` over `tracks`, a name of
     spaces: not a playlist's, counted and not listed. The writer never
     writes a header the reader would refuse.
   - **A page's read** (`playlist::readDoc()`, `playlistfiles::load()`):
-    one block, a 112 B `Doc` and 4 B a line of the header's count, the
+    one block, a 120 B `Doc` and 10 B a line of the header's count, and 4
+    B more (`playlist::docBytes()`, laid out by `placeDoc()`, the edits'
+    layout too: 624 B at 50 lines, 5,124 B at 500, 50,124 B at 5,000; in
+    2a and 2b a 112 B `Doc` and 4 B a line, about 20 KB at 5,000): each
+    shown row's id (4 B), and since step 2c the doc's **line map**, filled
+    in the same one pass from the reader's `LineReader::consumed()`: where
+    each line starts in the file (`Doc::at`, 4 B a line: `at[0]` the
+    header line's bytes, its `\r\n` in, `at[lines]` the file's size,
+    `Doc::fileBytes`; a line too long for the reader counted whole) and
+    each shown row's line (`Doc::line`, 2 B: the lines it skips are the
+    hidden ones), so an edit copies the file's own bytes by offset; the
     count checked before each id is stored (a header that undercounts its
     lines never writes past its block). More lines than it says, fewer,
     or a read the card failed is **not whole**: nothing of it shows, and
@@ -3293,7 +3402,19 @@ strings.
     before its swap), removed unchecked: the old file stands; on the
     file's chain (a rename cut half way), moved to a twin; torn, removed;
     no verdict (the card failed the read, its records damaged), kept;
-    and that id's twins that share no chain any more are removed. A
+    and that id's twins that share no chain any more are removed. **The
+    purge** (since step 2c): the first pass counts the deleted
+    playlists' files too (`<id>.del`, `Listed::trash`) and notes up to 4
+    of them but the one the store's Undo record keeps (`list(..., keep)`:
+    a delete's, while it lasts); once the tmps are settled each is
+    retired by `tagstore::retire()` (2.12.6): removed, or, on a chain its
+    `<id>.txt`, its tmp or a twin still uses, moved to a twin instead, so
+    no chain in use is freed (on its `<id>.txt`'s, a delete's or its
+    Undo's rename cut half way, the playlist stands; on a twin's alone,
+    a deleted file that shared one, the playlist is gone and its bytes
+    wait in the twins for a disk check); the rest wait for the next
+    listing, past 4 or a retire the card refused (the listing goes on),
+    `Listed::purged` counting what went. A
     second pass reads each header, its first line (a longer one its
     first 257 bytes, as above), into an 80 B
     `Entry`, 200 at most (the rest counted past the cap), sorted A-Z
@@ -3308,17 +3429,22 @@ strings.
     byte of the picker's order; 28 B and 80 B in 2a; the bad and the
     unread ones too, up to the cap), 16 KB at 200. **The view tile's count** is one
     pass over the names, no file opened (`playlistfiles::count()`),
-    cached for the index until a listing or a Save; a pass that failed is
-    not made again on that mount, nor asked while no card answers
+    cached for the index until a listing or a Save sets it anew, or,
+    since step 2c, a delete or the Undo of a delete or of a new playlist
+    makes it unknown (the next ask passes over the names again); a
+    pass that failed is not made again on that mount until one of those,
+    nor asked while no card answers
     (`sectordisk::cardOut()` with the guard's `foreign` unset: each FatFs
     call would try the card's init again, about 0.6 s), since the tiles
     ask at every touch while up.
   - **The picker's order** (2026-12-09, step 2b: `Catalogue::recent`,
     the listing's last part): a byte a playlist after the entries, each
     an index into them, the last added to first, then the rest A-Z. A
-    playlist that holds tracks ranks by its `seq` (every write, a Save
-    or an add, moves it past every other), descending; one with no tracks (made
-    empty by the view's New row, or emptied again by an Undo) and one
+    playlist that holds tracks ranks by its `seq` (a Save or an add
+    moves it past every other; since step 2c an edit, a rename or a
+    delete keeps it), descending; one with no tracks (made empty by the
+    view's New row, emptied again by an add's Undo, or since 2c by a
+    Remove of every track that leaves no line) and one
     of seq 0 (a computer's) key 0, so they come after, by place: A-Z.
     Pure seq would put a playlist just made empty above every one added
     to, and the A-Z part would never show (the owner's call 20). A heap
@@ -3376,7 +3502,9 @@ strings.
     22) plus the added tracks' known lengths, `untimed` the same, `seq`
     one past the listing's highest and the file's own, the name trimmed
     (a computer's header with spaces at its name's ends, or numbers
-    written otherwise, comes back canonical: call 28). **Pass B**:
+    written otherwise, comes back canonical: call 28). Since step 2c an
+    `<id>.del` beside the file is retired then, before anything is
+    written (`io::settleTrash()`: "A delete", below). **Pass B**:
     `<id>.tmp` prepared and created (`touched` from here: the folder may
     have changed), the header, the old body byte for byte from the end of
     the old header line (`LineReader::consumed()`), 4 KB at a time (one
@@ -3398,32 +3526,41 @@ strings.
     starting files). Nothing is written on any outcome but Ok, or
     `Failed`, `CardFailed` and `Bad` once the tmp was prepared (`Bad`: a
     tmp written and removed, the file as it was). On Ok the store keeps
-    the Undo's record, consumes the stash and closes a held page of that
+    the Undo's record (since step 2c its one record becomes the add's,
+    and a `touched` failure drops it: "The Undo record", below), consumes
+    the stash and closes a held page of that
     playlist; on Ok, a `touched` failure or `Missing` it frees the held
     list, news (the shown page reads anew: the UI's Library, "The store's
     news"). Its line: `[playlist] added to ...` or `not added to ...`.
-  - **Its Undo** (`playlistfiles::undoAdd()`, `PlaylistStore::undoAdd()`:
-    the toast's Undo, the console's `Yu`): the store keeps the last add's
-    record, a 40 B `playlistfiles::AddUndo` in its object (no block: the
+  - **Its Undo** (`playlistfiles::undoAdd()`; the toast's Undo, the
+    console's `Yu`; `PlaylistStore::undoAdd()` in 2b, `undo()` since step
+    2c): the store keeps the last add's record, a 40 B
+    `playlistfiles::AddUndo` (no block: the
     old header's four numbers, the old body's bytes as the add copied
     them, the new header line's bytes, the new file's size, seq and
     count) and the card's mount it was made on (sectordisk's
     `remounts`: another mount may be another card, or this one written
-    by a computer). The Undo takes the add back only if `<id>.txt` is
+    by a computer); since step 2c it is one kind of the store's one
+    record ("The Undo record", below). The Undo takes the add back only if `<id>.txt` is
     still as the add left it, its size, its header line's length, its
-    seq and its count (every later write moves the seq; one held at the
-    top still moves the size), else `Changed`, nothing written; then the
+    seq and its count (a later add moves the seq, or the size once the
+    seq is at its top, and a Remove the size and the count; since step
+    2c a move, or a rename to a name of the same length, keeps all four,
+    which this check can't see: the record goes at every later write
+    instead, below), else `Changed`, nothing written; then the
     old header (its name the file's) and exactly the old body's bytes,
     copied from after the new header line, through the tmp and
     `replace()` as the add's (cut-safe the same; a copied body whose line
     count isn't the old one is `Changed` too, its tmp written and
-    removed). The file is then as before the add, byte for byte for one
+    removed; since step 2c an `<id>.del` beside it retired first, as the
+    add's). The file is then as before the add, byte for byte for one
     the player wrote (a computer's keeps the canonical form the add gave
     its header, the old numbers in it, and the `\n` the add gave a last
     line), and its old seq is back: the picker's
     order is as before (the owner's call 7). The record goes once
     `undoAdd()` has run, whatever it answered, or with another mount's
-    `Changed`, and an Ok add replaces it; any other answer before a card
+    `Changed`, and an Ok add replaces it (since step 2c any change that
+    reached the card replaces or drops it); any other answer before a card
     call keeps it: the fence or the card held (`Refused`) and no memory
     keep the toast's Undo (the UI's Overlays), which, or `Yu`, takes the
     add back once the fence lifts or memory comes back; no card
@@ -3431,31 +3568,238 @@ strings.
     in the toast's place, and the card's return is a remount, which the
     record then answers `Changed`; the toast's Undo of another playlist
     than the record's says "Nothing to undo", the record kept for its
-    own. Its line: `[playlist] undone: ...` or `not undone: ...`.
+    own. Its line: `[playlist] undone: ...` or `not undone ...`.
+  - **An edit** (since step 2c; `playlistfiles::rewrite()`, lib/core
+    PlaylistRewrite; `PlaylistStore::remove()`, `move()` and `rename()`
+    in `app/PlaylistStoreEdits.cpp`: a page's Remove and ▲ / ▼, the
+    rename pad's Save, the console's `Yx`, `Ym`, `Yr`) is one rewrite for
+    the three, against the doc the page read (the console's forms, and a
+    rename of a playlist no page holds, read one for the call), written
+    at the tap (step 2c's
+    decision D1). Its plan is lib/core PlaylistEdit's (pure, host-tested
+    in test_playlist_edit): a Remove's order is the unticked rows,
+    ascending (`playlistedit::planRemove()`); a move is the canvas's
+    `move()` (`planMove()`: each ticked block not at the edge goes one
+    place up or down as a whole, the row it passes to its other side; a
+    block at the edge stays), `canMove()` says whether a move that way
+    changes anything, `moveTicks()` moves the ticks with their rows.
+    **The new body** is runs of the old file's own lines, copied by
+    offset through the doc's line map (`playlistedit::runs()`): each kept
+    row, in its new place, brings its segment, the lines between the
+    previous kept row's line and its own (the hidden ones: a `tone:`
+    line, a gone path, an empty line), its own last; the lines after the
+    last kept row stay last. So a line the library doesn't list travels
+    with the row it preceded and, when that row is removed, stays where
+    it was (it joins the next kept row's segment: step 2c's call 28);
+    a removed row's line is never written; no id is turned back into a
+    path (a computer's `\r\n` or `a//b` line is copied as it is).
+    **Before any write** the inputs are checked (the counts, the map
+    and a dry run of the runs before any card call, a move's order a
+    permutation before its tmp: a caller's mistake is `Failed` with
+    nothing written). The old file is
+    opened then (before any `prepareTmp()`, as an add's) and must be as
+    the page read it, its size (`Doc::fileBytes`), its header line's
+    bytes, count, seq and name, else `Changed`, nothing written. **The
+    header** is new in the same `playlist::Header`: the count less the
+    removed rows, their lengths taken off the time (looked up now, the
+    DurationBook's, else the catalog's hint; one not known takes one off
+    `untimed`; never below 0), the seq kept (no add: step 2c's call 8),
+    the name the new one or the file's trimmed (a computer's header
+    comes back canonical). An `<id>.del` beside the file is retired
+    (`io::settleTrash()`, "A delete" below), then the tmp: the header,
+    then each run 4 KB at a time through the gather buffer
+    (`io::FileSink::copy()`: one `f_read` of up to 4 KB into its free
+    part, whole sectors direct), its `\n`s counted and its last byte
+    checked: every line ends in `\n`, the file's last too (one missing
+    there is written: a tmp without it is torn); a run that isn't so
+    (the file changed under the same size and header) is `Changed`, the
+    tmp removed. The swap is the add's (`io::swapIn()`: 2.12.6; a cut at
+    any step leaves the old file or the whole new one, test_playlist_rewrite's
+    cut tests). **The new doc** is built as the file is written, a PSRAM
+    block of its own (never the write's: `swapIn()` frees that before
+    its `replace()`): the ids in their new order, each line's new place,
+    each row's line, the counts, the name; on Ok the store swaps it in
+    for the doc the page holds and frees the old one (no news for the
+    page: only a list it held and freed is news; the tests' property:
+    the new doc equals a read of the new file). Anything else leaves the
+    old doc and the ticks as they were; a write that may have changed
+    the file (`touched`) or a file not as read closes the doc, so the
+    page reads its file again (the UI's "The store's news"). `Nothing`:
+    nothing ticked, or a move that changes nothing; `Same`: a rename to
+    the name it has (nothing written). **A Remove** keeps its Undo: the
+    store reserves the record's block (10 B a removed row:
+    `UndoSlot::reserve()`) beside the call's order (2 B a row) and
+    `Work` before any card call, and with no memory for any of them
+    nothing is written (`NoMemory`: a Remove has its Undo or isn't made,
+    step 2c's call 13); on Ok the record is filled from the old doc and
+    the new one (`playlistfiles::fillRemoveUndo()`: each removed row's
+    line, its id, and the byte its line goes back before in the file as
+    the Remove left it). **A move** has no Undo of its own and drops the
+    last change's (it would take the moves back too: step 2c's call
+    10); its ticks follow their rows (`moveTicks()`), and its line
+    counts the ticked rows that moved (`playlistedit::tickedMoved()`: a
+    block left at the edge isn't one). **A rename**: the name trimmed
+    and checked (`playlistname::valid()`, else `Bad`), "in use" against
+    the held list (the rename pad's: only this store writes the folder
+    while the card is in) else a listing made for the call, by
+    `playlistfiles::takenBy()` (ASCII letters case-blind, both names
+    trimmed, its own id excepted: `Taken`, the other's id in
+    `Edited::other`; a create asks it too since step 2c, so a computer's
+    " Road trip" is in use for "Road trip": step 2c's call 19); then
+    the rewrite with every row as it is and the new name (its header's
+    new length moves every offset, which the new doc already has). Its
+    lines: `[playlist] removed ...`, `moved ...`, `renamed ...`, or `not
+    removed from ...`, `not moved in ...`, `not renamed ...`, "(read
+    again)" after them when the doc was closed.
+  - **A delete** (since step 2c; `playlistfiles::trash()`,
+    `PlaylistStore::erase()`: the delete dialog's Delete, the console's
+    `Yd`) rewrites nothing: `<id>.txt` is renamed `<id>.del`, put aside
+    for its Undo, which renames it back (`untrash()`: its id, its bytes,
+    its seq and so its place in both orders, as they were: step 2c's
+    call 14). Before the rename a leftover `<id>.tmp` is settled
+    (`prepareTmp()`: a whole one left beside a trashed file would be
+    promoted by the next listing, the playlist back) and a stale
+    `<id>.del` retired. A rename FatFs refuses is followed by a look at
+    both names: both there (cut between its two directory writes, one
+    chain) and the `.del` is retired at once, to a twin (the playlist
+    stands, and no later `replace()` frees the chain the `.del` names),
+    `Failed`; only the `.del`, done after all. **The purge**: the next
+    listing retires the `<id>.del` files, up to 4 a listing, but the one
+    the store's record keeps ("The listing", above), so a power cut or
+    a restart with the toast up leaves the delete standing, purged at
+    the next listing; a new id is
+    never one a `.del` holds (create()'s third question). **Every write
+    to a live `<id>.txt`** (an add, an edit, the Undo of an add, a rename
+    or a Remove) first retires an `<id>.del` beside it
+    (`io::settleTrash()`, after the file's identity check, before
+    `prepareTmp()`): `replace()`'s remove of the old file asks only the
+    tmp and the twins, and would free a chain a `.del` still names (a
+    rename cut half way; or a `.del` on a chain of its own a computer's
+    copy or a disk check left); one it can't retire is `Failed` (its own
+    question the card failed: `CardFailed`), nothing of the playlist
+    written. The cut cases are test_playlist_files' (a delete and its
+    Undo cut at every step, over starts with a stale `.del` and a half
+    rename's) and `retire()`'s test_tag_store's. On Ok the store sets
+    the record to the delete's, closes a held doc of it, frees the list
+    (news) and forgets the view tile's count. Its lines: `[playlist]
+    deleted 0000002a "Road trip": put aside as 0000002a.del (its Undo
+    kept), in 18 ms`, `not deleted 0000002a: ...`.
+  - **The Undo record** (since step 2c; lib/core
+    `playlistfiles::UndoSlot`, host-tested in test_playlist_rewrite;
+    `PlaylistStore::undo()`): one, the last change's, of five kinds
+    (`playlist::UndoKind`): an add's (the `AddUndo` above), the picker's
+    New's (`Made`: the file as made, its size, header line's bytes, seq
+    and count), a rename's (the file as it left it and the old name), a
+    Remove's (the file as it left it, the header before it, the index's
+    `buildStamp()`, and a block: each removed row's place, id and line,
+    10 B a row, up to 50 KB) and a delete's (its id): a 144 B
+    `playlistfiles::Undo` (152 B on a 64-bit host), with the card's mount
+    it was made on. **Every store write that reached the card replaces or
+    drops it**: an add, a rename, a delete, a Remove and the picker's New
+    (or `Yn`) set their own, the one before dropped; a move, the
+    Playlists view's New and `Ye` (an empty playlist) drop it; an add,
+    an edit or a delete that failed once the folder may have changed
+    (`touched`) drops it; a refusal, `NoMemory`, a failure before any card write, `Taken`
+    and `Same` keep it. Why every write: a move keeps the seq, the size,
+    the header's length and the count, so an add's or a Remove's
+    identity check would pass over a file a later move reordered
+    (test_playlist_rewrite's case), and its Undo would take the moves
+    back too; with one record, "the last change's", no Undo reaches past
+    a later write (the queue's one level; step 2c's call 9: `Yu` after
+    the Playlists view's New finds nothing to undo, `[playlist] not
+    undone: nothing to undo (no change's record)`, where 2b's undid the
+    last add). **Its Undo** (`playlistfiles::undoChange()`, by kind): an
+    add's `undoAdd()`, as above; a rename's the same with the old name
+    (`undoAdd(..., name)`: the file as the rename left it, then the old
+    header and the body byte for byte); the picker's New's `unmake()`
+    (the file as made, then `trash()`, no record: the next listing purges
+    it); a delete's `untrash()` (`Changed`, nothing done, when an
+    `<id>.txt` is there; `Missing` with no `.del`; a rename back cut half
+    way, the `.del` retired at once and `Ok`, the playlist back, or
+    `Failed` if that retire is refused); a
+    Remove's `undoRemove()`: the file as the Remove left it (its size,
+    header line's bytes, seq and count, and the record holding
+    together), then one pass, the header before (its name the file's,
+    trimmed) and the file's own lines copied by offset, each removed
+    row's path put back before the byte it held as `catalog.path()`
+    gives it (byte for byte for a file the player wrote; a computer's
+    `\r\n` or `a//b` line comes back as the player writes it, the same
+    track: step 2c's call 12), through the tmp and the swap. **Asked**
+    (the toast's Undo with its playlist's id, `Yu` with none:
+    `UndoSlot::ask()`): no record, or another playlist's than the
+    toast's, `Nothing` (the record kept for its own); made on another
+    mount (but a delete's: a rename back is safe whatever happened since)
+    or a Remove's made over another index (its ids name other tracks
+    now), `Changed`, the record dropped; refused before any card call
+    (the fence, the card held, no card answering, no memory), kept, as
+    2b's. **Once the card was asked** the record goes
+    (`UndoSlot::answered()`), but a delete's is kept on `CardFailed` and
+    `Failed`: its `.del` may be the only copy, which the listings keep
+    while the record names it (or, a rename back cut half way whose
+    retire was refused, the playlist is back with its `.del` on the same
+    chain), so `Yu` tries again once the card answers
+    (`untrash()` answers `Changed`, nothing done, if a try's rename did
+    land; step 2c's call 33). **The fence** drops a Remove's record
+    (`PlaylistStore::fenced()`, from main.cpp's `enterFence()`: its block
+    is in the memory check's `alsoFreed`, which counts only what the
+    fence gives back, and after the build its ids are another index's
+    anyway: step 2c's call 34), and so does the memory check's
+    give-back; the others have no block and stay. Its toast's end, `g0`
+    (but a Remove's, once the update it starts reaches the fence),
+    another screen and the dark keep it (`Yu` works after the toast, as
+    2b's: step 2c's call 11); a restart loses it (RAM; a `.del` left
+    is purged by the first listing). After an Undo that asked the card
+    and answered `Ok`, `CardFailed` or `Failed`, the store frees the held
+    list and closes a held page of that playlist (news), and a delete's
+    or a new playlist's makes the view tile's count unknown. Its lines:
+    `[playlist] undone: a remove of 0000002a, 24 lines again, 2,214 B, in
+    55 ms` (an add's "an add to 0000002a, 24 lines again", a rename's
+    "its name back", the picker's New's "put aside (the next listing
+    purges it)", a delete's "back as it was"), `not undone (a delete of
+    0000002a): the fence (the Undo kept)`, `not undone: 0000001f nothing
+    to undo (the last change was a remove of 0000002a: its Undo kept)`.
   - **What is held, and when** (each block PSRAM, the store's, given
     back at the end of what made it; the UI reads them anew at each draw
     and act, never keeps one): the list while the Playlists view or the
     playlist picker shows (read at its `enter()` and the view's switch,
     given back at its `leave()` and the switch away; an add, its Undo or
-    a Save frees it, news, and the page shown reads it again), or for the
+    a Save frees it, and since step 2c an edit, a rename, a delete and
+    any Undo, news, and the page shown reads it again), or for the
     name pad's life when the pad's open read it (the pad owns it then,
-    and its Save checks against it: one listing a Save); one playlist
-    while its page shows (read at `enter()`, given back at `leave()`), or
+    and its Save checks against it: one listing a Save; a rename's
+    too); one playlist
+    while its page shows (read at `enter()`, given back at `leave()`;
+    since step 2c with its line map, 10 B a line, about 50 KB at 5,000,
+    and replaced by the new file's at each edit), or
     for a Playlists row's sheet's act; the picker's item (above; the
     queue's ids for 2a's "Save as a playlist...") from the tap that asks
     for the picker until an add's or the pad's Save's Ok consumes it or
     the picker closes (the UI's edge: no tab keeps a picker, nor its
-    item), at most 20 KB. For each call and never across a pass: a
+    item), at most 20 KB; and, the one block kept past its page, a
+    Remove's Undo rows (since step 2c: 10 B a removed row, at most 50
+    KB) until the next change that reaches the card, its Undo, an Undo
+    asked on another mount or index, the memory check's give-back or the
+    fence. For each call and never across a pass: a
     `playlist::Work` (4,866 B: a chunk, a line, a path, the write's 4 KB
     gather buffer), the folder's `FF_DIR` and `FILINFO`, and FatFs's own
-    `FatFile` (about 4.1 KB; an add or an Undo holds two, the old file
-    read and the tmp written), and an add's table (40,625 B at 5,000): at
+    `FatFile` (about 4.1 KB; an add, an edit or an Undo holds two, the
+    old file read and the tmp written), an add's table (40,625 B at
+    5,000), and an edit's new order (2 B a row) and new doc (10 B a
+    line, kept on Ok in place of the old): at
     most about 54 KB for one add at 5,000, beside the 20 KB item and the
-    list. The store's object is 232 B of PSRAM (56 B in 2a; the picker's
-    line, 128 B, the item's whole count and the last add's 40 B record
-    with its mount), made in `setup()`; all it holds is in the library
-    update's memory check (`alsoFreed`, the give-back: "The loop's
-    pass").
+    list; about 125 KB for a Remove at 5,000 lines with the doc it
+    replaces and its record (ESTIMATED from the blocks' sizes: the doc
+    50 KB, the new doc and the record 10 B a line between them, the
+    order 10 KB, the call's I/O about 13 KB), and up to 50 KB more
+    while the last change is an earlier Remove, whose record the slot
+    keeps until the new one is set. The store's object is 504
+    B of PSRAM (232 B in 2b, 56 B in 2a): the picker's line, 128 B, the
+    item's whole count, and since step 2c the mount the held doc was
+    read on and the Undo's slot (`UndoSlot`, 312 B: the record and a
+    Remove's pending one, 144 B each, and their blocks' fields; 2b's
+    last add's 40 B record with its mount before it), made in `setup()`;
+    all it holds is in the library update's memory check (`alsoFreed`,
+    the give-back: "The loop's pass").
   - **Refused**, the same everywhere (`PlaylistStore::refusal()`): no
     card FatFs (the flash fallback) or no store (no PSRAM at boot): no
     New playlist row, "Nothing here", a Save "Couldn't save it to the
@@ -3492,16 +3836,18 @@ strings.
     the card"). While no card answers (`sectordisk::cardOut()` with the
     guard's `foreign` unset, the tile's count's rule) the list (the
     view's, the picker's, the name pad's), a playlist (its page, a row's
-    sheet's act), a Save, an add and an Undo make no FatFs call at all
+    sheet's act), a Save, an add, an edit, a rename, a delete and an
+    Undo make no FatFs call at all
     and answer as a card question that failed (the view
     "Nothing here" under its New playlist row, which still shows; "Can't
     read this playlist"; "Couldn't save it to the card"; a list or a
     playlist already held still shows), logged `[playlist] not listed:
     no card answers (the Playlists view)`, `[playlist] 0000002a not read:
     no card answers`, `[playlist] not made: no card answers ("Road
-    trip")`, `[playlist] not added to 0000002a: no card answers` and
-    `[playlist] not undone: 0000002a the card failed (no card answers:
-    the Undo kept)`: once FatFs's mount has found the card gone, no act of the
+    trip")`, `[playlist] not added to 0000002a: no card answers`,
+    `[playlist] not removed from 0000002a: no card answers` and
+    `[playlist] not undone (an add to 0000002a): the card failed (no card
+    answers: the Undo kept)`: once FatFs's mount has found the card gone, no act of the
     playlists tries its init again (each FatFs call would, about 0.6 s on
     the loop). A card put back is not seen by the
     playlists until another reader's remount (a track's start, the
@@ -3514,14 +3860,37 @@ strings.
     and a row's sheet read, the tile's count is taken, and a Save asks
     the card and fails at its write ("Couldn't save it to the card", its
     `[playlist] not made: ...` line saying what failed), as
-    `PlayHistory`'s flush tells the two apart.
+    `PlayHistory`'s flush tells the two apart. **Since step 2c** an edit,
+    a rename, a delete and an Undo are refused the same ways (no store:
+    `NoStore`; the fence or the card held: `Refused`; no card answering:
+    `CardFailed`, no FatFs call), and besides: an edit of a
+    playlist whose doc the store doesn't hold (`NoDoc`), of another
+    index's doc or with ticks not over its rows (`Stale`), of a doc read
+    on another mount (`Changed`: the doc closed and read again, the tap
+    to be made again, since the ticks are places in the doc as it was
+    read: step 2c's call 35), with nothing ticked or nothing to move
+    (`Nothing`), with no memory for its order, its `Work`, its new doc or
+    a Remove's record (`NoMemory`, nothing written); a file not as read
+    (`Changed`, its header no longer a playlist's too), gone (`Missing`),
+    its records damaged under the copy (`Bad`; a rename's doc read for the
+    call: not a playlist's, `Bad`, or not whole, `NotWhole`); a write, a
+    sync or the swap that failed (`Failed`), the tmp's preparation or a
+    read the card failed (`CardFailed`), `touched` from the tmp's
+    preparation on. A rename: not a name (`Bad`), the name in
+    use (`Taken`), the name it has (`Same`), a listing that failed. A
+    delete: no file (`Missing`), a rename or a retire refused (`Failed`).
+    An Undo: none to undo, or another playlist's (`Nothing`), made on
+    another mount or index (`Changed`), then what its write answers. What
+    the UI says to each: the UI section's Library, "A playlist's edit
+    mode", and Overlays' toast.
   - **Costs** (ESTIMATED from the house's figures, none measured for
     playlists yet; each read and write logs its ms): a 500-line page about
     60-70 ms; at the caps, a 5,000-line page about 0.5 s (a read and a
     `findTrack` a line, as the full queue's restore: METADATA.md 3.2.5),
     a 5,000-track Save about 0.4 s of writes (4 KB pieces at about 1
     MB/s: SWAP-MODE.md 7.2) with its sync and rename (and before them
-    its id's two card questions a draw, 2-5 ms each), a listing of 200
+    its id's three card questions a draw since step 2c, two in 2a and
+    2b, 2-5 ms each), a listing of 200
     about 0.4-1 s (each file's open, 2-5 ms, and its first sector), at the
     view's way in and at a name pad's open when no list is held. Since
     step 2b (ESTIMATED as 2b's plan has them, its call 18): an add about
@@ -3532,19 +3901,39 @@ strings.
     one the page under makes after the pick; an Undo near the cap about
     0.8 s (read once, written once); a Playlists row's + Playlist…
     reads the folder three times (the view, the picker, the view again
-    after it: 0.4-1 s each at 200 playlists, call 13). All on
+    after it: 0.4-1 s each at 200 playlists, call 13). Since step 2c
+    (ESTIMATED as its plan has them, step 2c's call 7; nothing of it
+    measured yet): an edit (a Remove, a ▲ or ▼, a rename) about
+    0.06-0.12 s a tap at 50 lines (mostly `replace()`'s fixed part,
+    about 0.05-0.11 s), 0.12-0.2 s at 500, about 0.85-1.0 s near 5,000
+    (its file read once, about 0.33 s, and written once, about 0.45 s),
+    and a Remove's Undo the same; touch is read once a loop pass, so near
+    the cap a second ▲ that lands and lifts inside a write isn't seen; a
+    delete and a delete's Undo a few card questions and a rename; the
+    rename pad's listing at its open as New's (0.4-1 s at 200); a page's
+    read fills its line map in the same pass (no second pass, 30 KB more
+    at 5,000). All on
     the loop, at the listener's acts, outside the write gate ("The loop's
     pass"): the steps' owner's call, the device's trial to measure them
-    with music playing (a single-pass add the lever if one is heard).
+    with music playing (a single-pass add the lever if one is heard;
+    moves held in RAM and written once the taps rest, designed and not
+    built, if the moves' stall is).
   - **The console** `Y...` (README's table; app/SerialConsole.h): `Y` a
     listing into a block of its own (each playlist's id, name, tracks,
     seconds, untimed and seq; the picker's order, its first 10; the
-    files, the bad, the unread, past the cap, the tmps, the twins),
+    files, the bad, the unread, past the cap, the tmps, the twins; since
+    step 2c the deleted playlists' files, in the listing's line),
     behind the fence too, then what is held (the picker's item with its
-    whole count and its line) and the last add's record ("the last add:
-    0000002a, 24 -> 33 lines, seq 12 (Yu undoes it)", "(made on an
-    earlier mount: Yu finds it changed)" after a remount, or "no add to
-    undo"); `Y<8 hex>`
+    whole count and its line; since step 2c the last Remove's Undo
+    rows) and the last change's record ("the last change: an add to
+    0000002a, 24 -> 33 lines, seq 12 (Yu undoes it)", 2b's "the last
+    add: 0000002a, ..."; since step 2c also "a
+    remove of 0000002a, 3 rows (30 B) (Yu undoes it)", "a rename of
+    0000002a ("Road trip" before) (Yu undoes it)", "a new playlist
+    0000002a, 26 lines (Yu deletes it)", "a delete of 0000002a (its .del
+    kept; Yu puts it back)"; "(made on an earlier mount: Yu finds it
+    changed)" after a remount, but for a delete's; or "no change to
+    undo", 2b's "no add to undo"); `Y<8 hex>`
     one file's header, its first 10 lines and the whole-file check (a
     header line past 257 B is read as the list, a page and `check()` read
     it: `[playlist] /.player/playlists/0000002a.txt: "<the name, cut>", 24
@@ -3558,9 +3947,24 @@ strings.
     adds (its stash "the console's Ya", refused as `Yn` is and with the
     queue empty, dropped after; exactly 9 characters with the `a`, so `Y`
     and 8 hex digits that begin with `a` is still a file's dump), its
-    Undo's record kept; `Yu` the last add's Undo, whichever playlist it
-    was (the store's, asked before its card-held check: its own line
-    says why it can't); `Yg` the give-back as the
+    Undo's record kept; since step 2c the edits (`editCommand()`, its
+    parse off `command()`'s frame): `Yx<8 hex> <rows>` those rows
+    removed (1-based, as the page numbers them: `3`, `3-7`, `1,4,9`,
+    `1-3,7`), `Ym<8 hex> <rows> u|d` those rows moved one place up or
+    down, `Yr<8 hex> <name>` renamed, `Yd<8 hex>` deleted, put aside
+    (exactly 9 characters with the `d`: `d` is a hex digit, so `Y` and 8
+    hex digits that begin with it is still a file's dump); `Yx` and `Ym`
+    act on the held doc if it is that playlist's, else read one for the
+    call (a held doc of another given back first), and every form closes
+    the doc after (`changed()`: whenever it wrote or may have, or read
+    the doc for the call), so a
+    shown page of it reads again and its edit mode is reconciled (a
+    rename keeps its ticks, its header's new name drawn; a move clears
+    them: the rows' order changed; a delete ends it: "Can't read this
+    playlist"); `[playlist] Yx: row 30 past 0000002a's 24`, else the
+    form's help; `Yu` the last change's Undo, whichever kind and
+    playlist it was (an add's only, in 2b; the store's, asked before its
+    card-held check: its own line says why it can't); `Yg` the give-back as the
     memory check runs it (main.cpp's `playlistsGiveBack()`, then
     `Ui::dropSearchPages()`: a picker left without its item closed, a
     page shown read again there, logged `[ui] playlists: read again
@@ -3571,13 +3975,14 @@ strings.
 
     ```
     [playlist] listed 12 playlists (14 files: 1 not a playlist's, 1 unread) in 38 ms, 1,166 B held (the Playlists view)
+    [playlist] listed 11 playlists (1 deleted playlist's file purged, 1 kept for its Undo) in 36 ms, 923 B held (the Playlists view)
     [playlist] no playlists yet (no /.player/playlists): 32 B held (the Playlists view)
     [playlist] the list given back (1,166 B): the Playlists view left
     [playlist] not listed: no card answers (the Playlists view)
-    [playlist] 0000002a "Road trip": 24 lines, 22 shown, 2 not in the library, read in 12 ms, 208 B held
+    [playlist] 0000002a "Road trip": 24 lines, 22 shown, 2 not in the library, read in 12 ms, 364 B held
     [playlist] 0000002a not read: not whole (24 lines said, 23 there) in 9 ms
     [playlist] 0000002a not read: no card answers
-    [playlist] 0000002a given back (208 B): its page left
+    [playlist] 0000002a given back (364 B): its page left
     [playlist] 26 tracks stashed (104 B) for the picker: "Queue, 26 tracks"
     [playlist] the stash given back (26 tracks, 104 B): the picker closed
     [playlist] made 0000002a "Road trip": 24 tracks (of 26: 2 test tones left out), 92 min, seq 7, 3,112 B, in 41 ms
@@ -3588,12 +3993,21 @@ strings.
     [playlist] not added to 0000002a "Road trip": full (5,000 lines)
     [playlist] not added to 0000002a: the fence
     [playlist] the list given back (1,166 B): an add changed the folder
-    [playlist] undone: 0000002a back to 24 lines (seq 7), 3,112 B, in 52 ms
-    [playlist] not undone: 0000002a changed since the add
-    [playlist] not undone: 0000002a the fence (the Undo kept)
-    [playlist] not undone: 0000001f nothing to undo (the last add was to 0000002a: its Undo kept)
+    [playlist] removed 3 from 0000002a "Road trip": 24 -> 21 lines (2 not in the library kept), seq 7 kept, 1,872 B, its Undo kept (30 B), in 63 ms
+    [playlist] moved 2 rows up in 0000002a "Road trip" (places 4-6), 24 lines, seq 7 kept, 2,104 B, in 58 ms
+    [playlist] not moved in 0000002a: changed since it was read (read again)
+    [playlist] renamed 0000002a "Road trip" -> "Kitchen": 24 lines, seq 7 kept, 3,112 B, in 41 ms
+    [playlist] not renamed 0000002a: "Kitchen" is in use (0000001f)
+    [playlist] deleted 0000002a "Road trip": put aside as 0000002a.del (its Undo kept), in 18 ms
+    [playlist] undone: an add to 0000002a, 24 lines again, 3,112 B, in 52 ms
+    [playlist] undone: a remove of 0000002a, 24 lines again, 2,214 B, in 55 ms
+    [playlist] undone: a delete of 0000002a, back as it was, in 9 ms
+    [playlist] not undone (an add to 0000002a): changed since
+    [playlist] not undone (a rename of 0000002a): the fence (the Undo kept)
+    [playlist] not undone: 0000001f nothing to undo (the last change was an add to 0000002a: its Undo kept)
+    [playlist] the fence: the last remove's Undo (0000002a, 30 B) given back
     [playlist] 14 files in /.player/playlists (the view tile's count) in 3 ms
-    [playlist] the library update's memory check: 1,478 B given back (the list, a playlist, the picker's item)
+    [playlist] the library update's memory check: 1,664 B given back (the list, a playlist, the picker's item, the last remove's Undo)
     ```
 
     A listing that met a cut write's tmps says how many, and how many it
@@ -3604,9 +4018,9 @@ strings.
     finds twins, `[playlist] 1 twin (.xl1-.xl9) in the folder: a cut
     rename's names on a shared chain (cross-linked with a playlist's file
     or another twin); the card wants a disk check (not collected)`. An
-    add whose swap failed and was settled by moving the tmp to a twin
-    ends its line `(the swap failed, the tmp settled: quarantined, 1
-    twin: the card wants a disk check)`; a stash of an item past 5,000
+    add, an edit or a rename whose swap failed and was settled by moving
+    the tmp to a twin ends its line `(the swap failed, the tmp settled:
+    quarantined, 1 twin: the card wants a disk check)`; a stash of an item past 5,000
     ends its line `(of 19,443: the first 5,000)`. The times above are
     examples, not measures (none is measured yet).
 - **SD access while playing**: the index cache and the queue file are
@@ -4664,7 +5078,9 @@ Queue, Dance and Output (with its Pair and About pages).
   row's name, the jump grid's title; `alphabetical()` is gone,
   a rail with rows says it) and `Selection` (the Queue's selection mode).
   The Library tab's list pages have the first two, the Queue the third,
-  the Output tab's none. Five hooks one page alone answers are left in the
+  the Output tab's none (since 2026-12-09 a playlist's page has the
+  third too while it is in edit mode: `LibraryPage::selection()`, the
+  Library section's "A playlist's edit mode"). Five hooks one page alone answers are left in the
   core, each a list's own matter with a default: a tap with its place on
   the row (the Output card's buttons), and the stats pages' rows that are
   no control but say why, rows still to come, and a body drawn in the
@@ -4734,7 +5150,7 @@ Queue, Dance and Output (with its Pair and About pages).
   longer, paid by `topRight_`, an `int16_t` now in the 2 B after
   `albumsTop_`) and the New playlist row's ask in the padding after
   `filter_`. The Ui's holes at 9516, 4412 and 8788 and the sheet's at
-  its 765 are left free (2b's and 2c's; 2b took the sheet's, below). `.bss` is 16 B over main's: the
+  its 765 are left free (2b's and 2c's; 2b took the sheet's, 2c the Ui's 9516, below). `.bss` is 16 B over main's: the
   console's `Y` action (a `std::function`, `SerialConsole` 944 B); the
   store's pointer (after the queue's object) took the 4 B of alignment
   padding that sat before the library's. The
@@ -4760,7 +5176,8 @@ Queue, Dance and Output (with its Pair and About pages).
   (`LibraryPage::pickAsk_`) `LibraryPage`'s 574, after
   `newPlaylistAsk_` (`LibraryPage` 616 B); whose Undo the toast offers,
   a bit of its look byte (`Toast::kLookPlaylistUndo`, 4; `Toast` 156 B).
-  The Ui's holes at 4412, 8788 and 9516 are still free (2c's), and
+  The Ui's holes at 4412, 8788 and 9516 are still free (2c's: it took
+  9516, below), and
   `ListView` 408 B, `NamePad` 72 B, `NavModel` 652 B as they were. The
   store's object grew in PSRAM (56 B to 232: the picker's line, the
   item's count, the last add's Undo). IRAM, `.data` and `.bss` are
@@ -4773,6 +5190,37 @@ Queue, Dance and Output (with its Pair and About pages).
   that tab its oldest page above the root, as any deeper push already
   does, and closing the picker doesn't bring it back (a saved `PageRef`
   would have cost 16 B: 9,656 B and the pin moved).
+  **The playlists' step 2c** (2026-12-09; the edits, the rename, the
+  delete and the Undo record in Library and queue's "Playlists"; a
+  playlist's edit mode, the More sheet, the rename pad and the delete
+  dialog below) adds no page kind, no page object and no byte: `ui::Ui`
+  stays **9,640 B** (gdb). A playlist page's edit mode is a PSRAM
+  object, `ui::PlaylistEditor` (44 B: its ticks, a `BitSet` over the
+  page's shown rows whose bits are PSRAM too, 4 B a 32 rows; the seq,
+  lines and rows' order of the doc they are over; what its More sheet
+  or delete dialog asks; the bar's press and whether the touch went
+  down on the bar), made at the Edit pill's tap and given back when
+  edit mode ends; the Ui's pointer to it, `plEditor_`, is the 4 B after
+  `fps_`, offset 9516, the hole 2a and 2b left (4412 and 8788 are still
+  free). It is the list's `Selection` (`LibraryPage::selection()`), as
+  the Queue's mode is, so `ListView` (408 B), `LibraryPage` (616 B),
+  `LibraryTabPage` (68 B), `Toast` (156 B) and `QueuePage` (376 B) are
+  as they were. Its Ui side is two files of its own,
+  `src/ui/UiPlaylistEdit.cpp` (the editor's life, the bar, an edit's
+  answer) and `src/ui/UiPlaylistEditMore.cpp` (the More sheet's
+  answers, the delete, the console's `uiYe`), beside `UiPlaylists.cpp`
+  and `UiPlaylistPick.cpp`; the bar's drawing is `src/ui/EditBar.cpp`'s,
+  whose Remove N the Queue's selection bar now shares. The name pad grew
+  4 B in PSRAM (`NamePad` 72 to 76 B: rename mode's playlist), the store
+  272 B (232 to 504 B: the Undo's slot, `playlistfiles::UndoSlot` 312 B,
+  in place of 2b's 40 B record and its mount, and the mount the held
+  doc was read on; all of it gdb's) and a playlist's doc 8 B
+  (`playlist::Doc` 112 to 120 B: the line map's two pointers and the
+  file's size). RAM (`.data` and `.bss`) is 89f573f's to the byte,
+  63,112 B; the image is 31,328 B larger on `core2` (4,748,503 B
+  against 2b's 4,717,175 B; `core2-dio` 4,748,535 B against
+  4,717,207 B): the edits, the record, edit mode and the nine strings
+  in ten languages, all of it flash.
   **The console's commands have files of their own** (2026-11-29, the
   round's housekeeping; they are in every build still, the release's
   checks drive the device through them). The UI's (`ui...`:
@@ -5058,7 +5506,8 @@ Queue, Dance and Output (with its Pair and About pages).
   cancelled (its text gone; until 2b a stash of the queue's tracks with
   it, which since 2b is the picker's and stays) by
   a tab, a push, a dialog, a sheet, the language, the fence or a screen of
-  its own (`closeModal()`); a PSRAM object, 72 B, made at its open and
+  its own (`closeModal()`); a PSRAM object, 72 B (76 since step 2c:
+  rename mode's playlist), made at its open and
   given back at its close (the Ui's pointer in its padding). It opens from
   the Playlists view's New playlist row (`For::New`: its Save makes an
   empty playlist and shows its page) and, since step 2b (2026-12-09),
@@ -5067,7 +5516,9 @@ Queue, Dance and Output (with its Pair and About pages).
   picker, its item kept; in the picker's violet on any tab, `Ui::accent()`;
   until 2b, `For::FromQueue` from the Queue's More… > Save as a
   playlist…, the queue's ids stashed first, which now goes through the
-  picker); refused behind the fence and with no store (their toasts),
+  picker); since step 2c (2026-12-09), from a playlist's edit mode's
+  More sheet, **Rename…** (`For::Rename`, `Ui::openRenamePad()`: below);
+  refused behind the fence and with no store (their toasts),
   the picker keeping its item. Its header is the search keys' (`searchlayout::name`):
   ‹, the field (Bold, its end after "…" when long:
   `playlistname::tailFrom()` steps whole code points; the caret; while
@@ -5104,7 +5555,10 @@ Queue, Dance and Output (with its Pair and About pages).
   of the item's whole count, read before the create consumes the stash;
   "Made" when nothing could go in, test tones alone) over the name and
   View only (an Undo there would delete the new file, 2c's delete: the
-  owner's call 4), its 4 s counted from after the create and the page
+  owner's call 4; since step 2c View **and Undo**, that step's decision
+  D4, 2026-12-09: its Undo deletes the new playlist while it is as it
+  was made, the store's `Made` record; Overlays' toast below), its 4 s
+  counted from after the create and the page
   under's listing (until 2b, From the Queue on the Queue, selection mode
   ended, with "Added 3 tracks to" and View). Full ("Playlists full: 200
   at most"), the fence, no memory or a card that refused the write close
@@ -5119,13 +5573,47 @@ Queue, Dance and Output (with its Pair and About pages).
   "cancelled: its back key", "cancelled: a tab, a push, another overlay
   or the fence", "full", "not saved", ...; 2a's "the library update's
   memory check took its tracks back" went with its stash: the memory
-  check now pops the picker, and the pad over it with it).
+  check now pops the picker, and the pad over it with it). **Rename
+  mode** (step 2c; `For::Rename`, `Ui::openRenamePad()`): over the
+  playlist's page, edit mode and its ticks kept under it; refused as
+  New's (the fence, no store, no memory) and, its playlist not read,
+  with "Can't read this playlist"; the list read at its open as New's
+  (a page holds none) and its Save checked against it. The field starts
+  with the playlist's name (trimmed: a computer's name of 25-63 bytes
+  is put in whole, and typing waits until deletes bring it under 24
+  bytes, step 2c's call 23), the caret after it, no default name
+  after the caret. Save (`Ui::renameFromPad()`, a frame of its own:
+  `savePlaylistName()` stays the create's): an empty field is refused,
+  the double buzz (a rename has no default: step 2c's call 18); the
+  name unchanged (its trimmed bytes the stored name's, trimmed: a case
+  change is a change) closes the pad with nothing written, no toast
+  (`[ui] playlists: rename: the name unchanged: nothing written`; step
+  2c's call 17); else `UiHost::playlistRename()`, the page read again
+  first under the pad if the file changed or a write may have, then the
+  answer's text in `Ui::playlistRenamed()`: "Name in use: Kitchen" keeps
+  the pad and its text, as New's (another playlist of that name, ASCII
+  case-blind, its own excepted); Ok closes it, the page under repainted
+  with its new name and edit mode and its ticks as they were, "Renamed
+  to" over the new name with Undo (the old name back while the file is
+  as the rename left it); the fence or the card held, "Updating
+  the library: a moment"; the file changed, gone or not whole, or the
+  card mounted again (the page has read it again), and the playlist
+  still read, the double buzz and the pad kept for Save again (`[ui]
+  playlists: rename: the playlist was read again (...): Save again`),
+  else "Can't read this playlist"; no memory, its toast; no store, no
+  card answering or a write that failed, the amber "Couldn't save it to
+  the card". ‹ closes it with nothing written, edit mode kept. Its
+  log: `[ui] playlists: the name pad (a rename of 0000002a "Road
+  trip")`, `[ui] playlists: the name pad closed (renamed)` (or
+  "unchanged", "the same name", "not renamed", ...).
   **A playlist's toast** (`Ui::playlistToast()`; the toast's look byte,
   `Toast::kLookPlaylist | kLookTwoLines`, in the padding after its
-  `idle_`) is "what: name" on two lines always ("Added 3 tracks to" in
+  `idle_`) is "what: name" on two lines whenever its text has ": ", as
+  each of 2a's and 2b's has ("Added 3 tracks to" in
   Small over "Road trip", the name whole in Body, else Small; host-tested
-  at 1 to 5,000 tracks in every language), with no Undo (a playlist made
-  is no edit of the queue); its View, 4 s, is the playlist glyph and
+  at 1 to 5,000 tracks in every language; since step 2c a Remove's
+  "Removed 3 tracks" is one line), with no Undo after the
+  Playlists view's New (a playlist made is no edit of the queue); its View, 4 s, is the playlist glyph and
   opens the playlist's page over the Playlists view
   (`Ui::viewPlaylist()`), and a refusal's toast never keeps it as it
   keeps the Queue's View. **After an add** (2026-12-09, step 2b: the
@@ -5134,8 +5622,19 @@ Queue, Dance and Output (with its Pair and About pages).
   the name, its 4 s counted from `millis()` once the add and the page
   under's listing are done (`nowMs_` was read before them: a slow add
   near 5,000 lines would have shortened its Undo; the owner's call 36),
-  and the playlist's id kept for both. **The toast's Undo owner**: one
-  toast offers the queue's Undo or a playlist add's, told apart by a bit
+  and the playlist's id kept for both. **Since step 2c** (2026-12-09)
+  every change of a playlist that has an Undo offers it on its toast,
+  4 s from `millis()` after the card work: the picker's New ("Added 3
+  tracks to" over the name, View and Undo: step 2c's decision D4), a
+  Remove ("Removed 3 tracks", Undo alone), a rename ("Renamed to" over
+  the new name, Undo alone) and a delete ("Deleted" over the name, Undo
+  alone, over the Playlists view); a ▲ / ▼ hides one that is up (its
+  record went with the move: `[ui] playlists: the toast's Undo went
+  with the move (its record did)`), and a Remove's toast over the page's
+  header covers its All / None pill for those 4 s, a tap there the
+  toast's (step 2c's call 30). **The toast's Undo owner**: one
+  toast offers the queue's Undo or a playlist change's (an add's in
+  2b), told apart by a bit
   of its look byte (`Toast::kLookPlaylistUndo`, 4; every other `show()`
   resets the byte, so the bit goes with the toast) and one rule,
   `queueview::toastUndo()` (lib/core QueueView, host-tested in
@@ -5143,20 +5642,33 @@ Queue, Dance and Output (with its Pair and About pages).
   that drop or watch QueueModel's undo read it unchanged (a refusal's
   note keeps the queue's Undo and View, never a playlist toast's;
   `qu` or a shuffle toggle takes the queue's Undo toast away, a playlist
-  add's stays); `offersUndo()` is either (Auto DJ's news waits for both:
-  `Ui::djUp()`); `undoesPlaylist()` is the add's, which `Ui::route()`
-  sends to `Ui::undoPlaylistAdd()` before the queue's branch. Its tap
+  change's stays); `offersUndo()` is either (Auto DJ's news waits for both:
+  `Ui::djUp()`); `undoesPlaylist()` is the playlist's, which `Ui::route()`
+  sends to `Ui::undoPlaylistAdd()` (its 2b name kept: it takes back the
+  store's one record, whatever its kind) before the queue's branch. Its tap
   asks the store (`UiHost::playlistUndo()`, the toast's playlist): the
   fence, the card held or no memory, refused before any card call, keep
   the toast (drawn unpressed, the miss buzz alone, its Undo still
-  offered for the rest of its 4 s, `[ui] undo: playlist 0000002a:
-  refused (the library is updating): the toast stays, its Undo still
-  offered`; the store keeps the record: the owner's call 35); any other
+  offered for the rest of its 4 s, `[ui] undo: playlist 0000002a (a
+  rename): refused (the library is updating): the toast stays, its Undo
+  still offered`, 2b's without the kind; the store keeps the record: the
+  owner's call 35 of 2b; but a Remove's, which the fence drops: tapped
+  after it lifts, "Nothing to undo"); any other
   answer ticks (after the card work), takes the store's news at once (a
   Playlists view, a playlist's page or a picker shown reads anew) and
   shows its answer for 1.8 s from `millis()`: "Undone", "Nothing to
   undo" (another playlist's, changed since, gone) or the amber "Couldn't
-  save it to the card" (a failed write, no card answering); then Auto
+  save it to the card" (a failed write, no card answering; a delete's
+  record is kept then, `[ui] undo: playlist 0000002a (a delete): the
+  card failed (its record kept: Yu tries again once the card answers)`,
+  and only `Yu` puts it back: step 2c's call 33). An Ok Undo of the
+  picker's New closes that playlist's page if it shows, as a delete does
+  (`back()`: the Playlists view under it lists anew, `[ui] undo:
+  playlist 0000002a: its page closed (the playlist is gone)`), and
+  takes it off the Library tab's stack wherever else it is (a tab left
+  on it, a picker over it: `dropGonePages()`, `... its page taken off
+  the Library tab's stack (the playlist is gone)`), so the tab never
+  comes back to "Can't read this playlist" (step 2c's call 37); then Auto
   DJ's news that waited under the toast shows once that answer goes,
   all of it (`NewsWait::afterToast()`: the queue didn't change, so not
   `undone()`'s drop; host-tested in test_ui_autodj; a filter's change
@@ -5191,7 +5703,8 @@ Queue, Dance and Output (with its Pair and About pages).
   container's Play / Play next / + Queue) and **inline action rows** (a tap on
   a track opens its bar under it; `ListLayout` keeps the tapped row where it
   was and scrolls just enough to show the bar), and **selection mode**
-  (checkboxes; `BitSet` in PSRAM). The right edge is an **A-Z rail** on long
+  (checkboxes; `BitSet` in PSRAM: the Queue's, and since 2026-12-09 a
+  playlist's edit mode). The right edge is an **A-Z rail** on long
   alphabetical lists (over 30 rows) or a thin scrollbar: both sit in the
   scrolled band, which moved them on every frame (the user saw the scroll
   bar jitter), so they are **hidden while the list moves** (their column
@@ -5951,7 +6464,8 @@ Queue, Dance and Output (with its Pair and About pages).
   (`ListScroller::invalidate()`). The scroll mode ends, the band cleared
   first, only when a screen of its own takes the display
   (`Ui::endScroller()`). The band can
-  be **shorter** (`Ui::setListBand()`: the Queue's selection mode, 72-197;
+  be **shorter** (`Ui::setListBand()`: the Queue's selection mode, and
+  since 2026-12-09 a playlist's edit mode, 72-197;
   the Library's status line, 72-219, set in `Ui::showTop()` before the
   page's first frame since 0.12.0: it came a pass later, a second full
   band draw and a flash at every Library open while the card worker had
@@ -6599,10 +7113,17 @@ Queue, Dance and Output (with its Pair and About pages).
   held, failed or answering none: Library and queue's "Playlists",
   Refused) "Nothing here" under the New playlist row. The list is read at
   the view's `enter()` and at the switch to it, and given back at its
-  `leave()` and the switch away.
-  **A playlist's page** (`PageKind::Playlist`, its id the playlist's), read
-  only: ‹, its name, "24 tracks · 92 min" (the library's tracks of it: a
-  line the library doesn't list is hidden, and kept in the file); the top
+  `leave()` and the switch away. Since step 2c a playlist's delete (its
+  edit mode, below) comes back to this view with "Deleted" over the name
+  and Undo, its listing having purged the other deleted playlists' files
+  (up to 4 a listing, the rest at the next: Library and queue's
+  "Playlists", the listing); that Undo puts the playlist back in its row, the view listing
+  again (step 2c's call 15: the page isn't reopened).
+  **A playlist's page** (`PageKind::Playlist`, its id the playlist's;
+  read only until step 2c): ‹, its name, "24 tracks · 92 min" (the
+  library's tracks of it: a
+  line the library doesn't list is hidden, and kept in the file) and,
+  since step 2c, the **Edit pill** at the header's right (below); the top
   bar **Play**, **Shuffle**, **+ Queue** (Play from the first, or a random
   one while shuffled; Shuffle as `Ui::shuffleAll()`: the playlist
   shuffled, shuffle on, Undo on its toast; + Queue with View to the
@@ -6614,8 +7135,8 @@ Queue, Dance and Output (with its Pair and About pages).
   "Hold an album, artist, folder or track, then tap + Playlist.", whose
   button is the hold sheets' right half since step 2b, and **Go to Albums**: the Albums view, not
   saved as the view, a jump as Now Playing's Go to). Not whole, gone or
-  the card failed: "Can't read this playlist". No crumb (step 2c's Edit
-  pill is to be the header's one pill), no rail, no status line
+  the card failed: "Can't read this playlist". No crumb (the Edit pill,
+  since step 2c, is the header's one pill), no rail, no status line
   (`Ui::statusLineFor()`; the Playlists view keeps it). The playlist is
   read at the page's `enter()`, before anything reads `index()` (the doc
   carries its index's `buildStamp()`, so a rebuilt index shows none and
@@ -6624,6 +7145,157 @@ Queue, Dance and Output (with its Pair and About pages).
   pass there. Plays from it are queue plays, their source the queue's as
   for any other: shuffle while the queue is shuffled (its Shuffle turns
   that on), else manual (METADATA.md 2.20.3: no playlist source).
+  **A playlist's edit mode** (2026-12-09, the playlists design's step 2c
+  and its canvas's PlEdit frame, with the owner's decisions D1-D4 of that
+  day; `ui::PlaylistEditor`, its Ui side `src/ui/UiPlaylistEdit.cpp` and
+  `UiPlaylistEditMore.cpp`, its bar `src/ui/EditBar.cpp`, its rules
+  lib/core `PlaylistEdit`'s, host-tested in test_playlist_edit and, with
+  the firmware's fonts in every language, test_ui_playlists; the edits
+  themselves in Library and queue's "Playlists"; built and host-tested,
+  not yet on a device). **The Edit pill**: the Queue's ("Edit",
+  `queue.edit`, Small past 60 px as there: German's "Wählen", Italian's
+  "Scegli" and Russian's "Выбор" say "select", which still names the
+  mode; step 2c's call 5) at the header's right, on every playlist of
+  this player read on the card's library, an empty one too, which can
+  be renamed or deleted only through it (step 2c's decision D2); none
+  behind the fence, on `uil<n>`'s library, with no store, or while the
+  playlist isn't read (`LibraryPage::editPill()`). It takes 62-87 px
+  from the name and the line under it (the line's room 282 px without
+  it; beside it `uitext::headerRight()` of the pill less 28, 195-220 px,
+  219 in English), so a long name is cut sooner and the time gives way sooner;
+  "No tracks yet" fits beside it in every language (test_ui_playlists).
+  Its tap (`Ui::beginPlaylistEdit()`): refused behind the fence
+  ("Updating the library: a moment"), with no store (the amber
+  "Couldn't save it to the card"), with its playlist not read (the
+  double buzz), with no memory for the editor or its ticks
+  (`toast.no_memory`); else the editor is made, the list loses its top
+  bar with the same rows kept on screen (an inline bar folded first,
+  then the offset one row's pitch less: step 2c's call 31), the band
+  126 px (`QueuePage::kEditBand`, the Queue's mode's), the bar drawn
+  under it and the header again: `[ui] playlists: edit mode on
+  (0000002a, 24 rows)`. **What it shows**: the header ✕ at the left (no
+  ‹), the name, and beside it when it fits whole there, else under it,
+  "3 selected" (`queue.selected`, Small) or, with none ticked, "Tap
+  tracks to pick them" (`playlist.edit_hint`: under the name it has 187
+  px from x 36 to the pill in the narrowest language, which every
+  language fits, so it is never cut), and the pill **All**, or **None**
+  once every row is ticked (none with no rows); the canvas's header,
+  not the Queue's "3 selected of 24" (step 2c's call 4). The rows, in the
+  126 px band (three of them), are the page's with ListView's
+  checkboxes (an empty ring, or the accent's disc with a check: the
+  Queue's selection mode's); a tap ticks a row or unticks it, and so
+  does a long press (`LibraryPage::holds()` is false in edit mode: no
+  hold sheet, so the picker and + Playlist… are out of reach; Now
+  Playing's Add to playlist… is another tab, which ends edit mode
+  first). On an empty playlist the band says "Nothing in it yet" (its
+  empty state's Go to Albums would sit under the bar). **The bar** (y
+  198-239, `editbar::drawPlaylistBar()`): **Remove N** where the
+  Queue's is (x 6, 140 px: red with rows ticked, else "Remove" outlined
+  in FAINT; its label beside the trash in Bold within 104 px, else alone
+  in Bold within 132 px, else in Small, so a 4-digit count shows whole
+  in every language: `uitext::removeLabel()`, `editbar::drawRemove()`,
+  the Queue's bar's too since this step, step 2c's call 25), then **▲**,
+  **▼** and **…** as three 50 px icon buttons at x 152, 208 and 264, 6 px
+  apart to x 314 (the canvas's 114 / 52 / 52 / 72 left "Remove 120" no
+  room in English, nor two digits in German: step 2c's call 2); ▲ and ▼
+  in TXT when a move that way changes something
+  (`playlistedit::canMove()`), else FAINT and pressing nothing (a block
+  already at the edge too: step 2c's call 26), … always live. Every
+  event of a touch that goes down on the bar is the bar's
+  (`LibraryPage::onEvent()` → `Ui::editBarEvent()`: a drag scrolls
+  nothing; a swipe up from the strip still scrolls the list, the
+  Queue's rules); only what would act presses
+  (`uitext::plEditBarAt()`: each gap split at its middle, … to the
+  edge), and its tap acts where it went down, its press drawn away
+  first (a Remove or a move writes the card before the next draw).
+  **Remove** (`Ui::editRemove()`): the ticked rows out of the file at
+  the tap (`UiHost::playlistRemove()`), edit mode kept with nothing
+  ticked over the rows left (the canvas; step 2c's decision D3: the
+  Queue's Remove ends its mode), the list loaded again, "Removed 3
+  tracks" with Undo, which puts them back where they were. **▲ / ▼**
+  (`Ui::editMove()`): the ticked rows one place, their ticks following,
+  written at the tap, no toast (step 2c's call 27); the list keeps the
+  block the listener watches in view (`playlistedit::revealAfterMove()`:
+  of the moved, ticked blocks on screen, the topmost's top for ▲, the
+  bottom one's bottom for ▼; none on screen, that edge of the moved
+  block nearest to it; a block left at the edge is never the one: step
+  2c's call 36), and a playlist's Undo toast up goes (its record went
+  with the write: step 2c's call 10). Every edit is written at its tap
+  (step 2c's decision D1), so no way off the page has anything to save;
+  near 5,000 lines a tap holds the loop about 0.85-1.0 s (ESTIMATED),
+  and a second ▲ that lands and lifts inside it isn't seen. **The
+  answers** (`Ui::editAnswered()`, its text in a frame with no card
+  under it: when the file changed or a write may have, the caller has
+  had the page read it again first): nothing ticked, nothing that moves,
+  or a playlist the store doesn't hold, the double buzz; the fence, the
+  card held or another index's doc, "Updating the library: a moment";
+  no memory, its toast (nothing removed: a Remove has its Undo or isn't
+  made); the file changed, gone or not whole: the page has read it again,
+  and if it still reads, the double buzz and `[ui] playlists: edit: read
+  again (the card was mounted again, or the file changed): tap again`
+  (most often the same card mounted again; the next tap acts on the
+  file as read now: step 2c's call 35), else "Can't read this playlist";
+  no store, no card answering or a write that failed, the amber
+  "Couldn't save it to the card". **…** opens the **More sheet**
+  (`Ui::openEditMore()`, its owner the page, titled with the name):
+  **Rename…** and **Delete playlist…** (red). Rename… is no leaving row:
+  its pad opens over the page (Overlays above: the name pad's rename
+  mode), which a leaving row would draw again whole. **Delete
+  playlist…** asks first, in a dialog (`Ui::askDeletePlaylist()`, its
+  owner the page): its title "Delete Road trip?", the name cut to what
+  the words leave and never the words (`librarytext::nameIn()`, Bold
+  within 260 px: a long name ends in "…" before the "?"; a draw's own
+  cut would take Japanese's verb), its body "Its 24 tracks stay on the card; only the
+  list goes." (the tracks the page shows, the library's; with none, "No
+  tracks yet": step 2c's call 24), **Cancel** and a red **Delete**.
+  Delete lies under the sheet's row, so the dialog takes the sheet's
+  settle: a touch within 300 ms of its opening goes nowhere (`[ui]
+  dialog: a touch right after it opened, ignored`; step 2c's call 38;
+  the Queue's Clear queue and Output's Forget and Remove calibration,
+  opened from a sheet row the same way, don't stamp it: an open
+  question). Delete (`Ui::deletePlaylist()`,
+  `UiHost::playlistDelete()`): the page goes back to the Playlists view
+  (`back()`, whose `showTop()` ends edit mode; the view's listing
+  purges the other deleted playlists' files, up to 4 a listing),
+  "Deleted" over the name
+  with Undo (step 2c's call 15); the file gone, the view and "Can't read
+  this playlist"; the fence or the card held, "Updating the library: a
+  moment"; a delete that failed, the page read again when it may have
+  changed and the amber "Couldn't delete it from the card", edit mode
+  kept while the playlist still reads (step 2c's call 29). Cancel, or
+  the dialog closed by a tab, deletes nothing (`[ui] playlists: delete
+  0000002a: Cancel: kept`). **Its life**: from the pill's tap to its ✕
+  (`Ui::endPlaylistEdit()`: the band whole again, the top bar back
+  above the same rows), or the next way off the page: every
+  `showTop()` (a tab, a push, back, `toRoot()`, `showLibrary()`, a
+  language change, and the fence's, `g0`'s and `uil<n>`'s
+  `resetLibraryTab()`) runs its edge (`Ui::playlistEditEdge()`, after
+  the picker's), and so does `suspend()` (another screen) after the
+  page's `leave()`: the editor is freed before the next page enters,
+  and the page's entry still on the Library tab's stack gets the top
+  bar's row back in its saved scroll, so it comes back plain with the
+  same rows where they were (step 2c's call 31). The dark, a modal (the
+  More sheet, the dialog, the rename pad, a toast) and the store's news
+  keep it (step 2c's call 6): the news pass's `enter()` asks
+  `Ui::playlistEditEntered()`, which keeps the ticks while the same rows
+  stand in the same order (the doc's seq, lines and shown count, and
+  its rows' digest, `playlistedit::rowsDigest()`: a move keeps the first
+  three), clears them when they don't (`[ui] playlists: edit: ticks
+  cleared (the playlist changed: ...)`), and ends edit mode when its
+  playlist no longer reads (a console `Yd` or `Yu`, a re-read that
+  failed); under a modal the band is left as it is and the page's
+  `repaint()` makes it whole once the modal goes (the scroller's
+  registers aren't behind the dark gate). A sheet or dialog answered
+  after its editor ended under it does nothing: the dialog's answer
+  goes nowhere (`LibraryPage::onDialog()`), and the sheet's owner, the
+  page, falls through to a held row, of which none is held (the pill's tap and
+  `uiYe` forget one, `LibraryTabPage::forgetHeld()`, and every sheet
+  answer does, a dismissal too). Its lines: `[ui] playlists: edit mode
+  off (0000002a): its X` (or "its page left (a navigation)", "another
+  screen took the display", "its playlist isn't read"), `[ui]
+  playlists: edit: Remove 3`, `edit: up`, `edit: all ticked (24 rows)`,
+  `edit: the More sheet (Rename..., Delete playlist...)`, `delete
+  0000002a "Road trip": asked`.
   **The playlist picker** (2026-12-09, the playlists design's step 2b
   and the owner's decisions D1-D3 of that day; `PageKind::PlaylistPick`,
   `LibraryPage`'s; its Ui side in `src/ui/UiPlaylistPick.cpp`; built and
@@ -6710,7 +7382,9 @@ Queue, Dance and Output (with its Pair and About pages).
   root (call 39: The pages' objects above).
   **The store's news**: a block can go while its page shows (the memory
   check's give-back, the console's `Yg`, `Yn`, `Ye`, `Ya` and `Yu`, an
-  add or its Undo, a listing that promoted a cut write's tmp), and
+  add or its Undo, a listing that promoted a cut write's tmp; since step
+  2c an edit, a rename, a delete, the Undo of any change and the
+  console's `Yx`, `Ym`, `Yr` and `Yd`), and
   `ListView` keeps the row count of its
   last `attach()`; no page's `update()` runs while dark or under a modal,
   yet the wake after a glance and a sheet's row that opens a modal draw
@@ -6733,8 +7407,21 @@ Queue, Dance and Output (with its Pair and About pages).
   Save over the picker, a pick and the picker's give-back take the news
   themselves (the page they open or uncover reads anew, and the next
   pass's news pass would only read it again); an add's Undo reads it at
-  once (`playlistsNewsPass("the add's Undo")`), before its answer's
-  time starts.
+  once (`playlistsNewsPass("the add's Undo")` in 2b), before its answer's
+  time starts. Since step 2c: an edit, a rename and a delete take theirs
+  in their own acts (the store swaps the new file's doc in for the
+  page's: no news for the page, only a list it freed is), and when the
+  file changed or a write may have, the store closes the doc and the
+  act runs the news pass itself, the page reading its file again under
+  any modal before the answer's text (`[ui] playlists: read again under
+  the page (an edit found the file changed)`, `(an edit's write
+  failed)`, a rename's the same, `(a delete that failed)`); a change's
+  Undo reads its news at once (`playlistsNewsPass("the Undo")`), but
+  the picker's New's with that playlist's page shown, which takes it
+  and goes `back()` (Overlays' toast above); the console's `Yx`, `Ym`
+  and `Yr` close the doc instead of swapping it, so a shown page of it
+  reads again at the Ui's next news pass and its edit mode is
+  reconciled (A playlist's edit mode, above).
 - **The Library's search** (the search canvas's letter grid, the owner's
   pick of its five keyboards, 2026-11-27, then on 2026-11-29 three more of
   them, the setting Output > Search keys choosing: below; built and
@@ -6925,7 +7612,9 @@ Queue, Dance and Output (with its Pair and About pages).
   mode** (Edit, or a long press: that row selected): ✕, "2 selected of
   16", **All**/None, and a bar under a shorter list band: **Remove N**
   (red, wide enough for "Remove 16"; a bigger count drops the icon, never
-  the number), **Play next** (the selection after the playing entry, in queue
+  the number; since the playlists' step 2c, 2026-12-09, one past 132 px
+  in Bold is drawn in Small, so German's "5000 entfernen" shows whole:
+  `editbar::drawRemove()`, which a playlist's edit bar shares), **Play next** (the selection after the playing entry, in queue
   order), **More…** (Clear... until the playlists' step 2a, 2026-12-08;
   a plain button now, BTN and TXT, its sheet's danger its last row): a
   sheet titled "3 of 16 selected" ("Queue, 16 tracks" with none ticked)
@@ -6941,7 +7630,8 @@ Queue, Dance and Output (with its Pair and About pages).
   step 2b (2026-12-09) it opens the **playlist picker** instead (the
   Library section above; `Ui::pickStashed()`, pushed once the sheet's
   answer is done: the row is a leaving one, `Ui::sheetLeaves(0)`): its
-  New playlist row names a new playlist of them (View only), a playlist
+  New playlist row names a new playlist of them (View only; View and
+  Undo since step 2c), a playlist
   takes them at its end (View and Undo). The picker's push leaves the
   Queue, which ends selection mode, so its ✕ comes back to the Queue
   without the ticks (the owner's call 9); its log `[ui] queue: Save as a
@@ -6949,8 +7639,10 @@ Queue, Dance and Output (with its Pair and About pages).
   nothing (selection mode ends, the double buzz; with none ticked the
   queue as it is now is saved); behind the fence, the fence's note; no
   store, the amber "Couldn't save it to the card". Every edit has Undo on its
-  toast (a playlist made or added to is no edit of the queue: a new one
-  has no Undo, an add's is the playlist's). A track that
+  toast (a playlist made or added to is no edit of the queue: an add's
+  Undo is the playlist's, and since step 2c the picker's New has the
+  playlist's too, which deletes it while it is as made; in 2b a new one
+  had no Undo). A track that
   failed keeps an amber "!" (`KeyRing`, the last 16 entries by key). Empty: "Your queue is
   empty", Open Library, Shuffle all (the whole library from a random
   track, shuffle on, one edit whose Undo puts the mode back too:
@@ -7484,8 +8176,8 @@ Queue, Dance and Output (with its Pair and About pages).
   playlists yet)"); `uiYp<8 hex>` that row picked, as its tap (refused
   unless the picker's list holds it); `uiYpn` its New playlist row, the
   name pad over it; `uiYx` its ✕; `uiYu` the toast's Undo as its tap,
-  only when it is a playlist add's ("no playlist add's Undo on the
-  toast" otherwise). `uiYp...` and `uiYx` need a picker up (`[ui]
+  only when it is a playlist's (an add's in 2b; since step 2c any
+  change's: "no playlist change's Undo on the toast" otherwise). `uiYp...` and `uiYx` need a picker up (`[ui]
   playlists: uiYx: no picker up (uiYq, uiYt, or + Playlist... first)`);
   `uiYt` and `uiYu` don't. A pad opening over the coach cards closes them,
   not marked seen (`ui`/`coach` not written: they share the overlays'
@@ -7495,12 +8187,36 @@ Queue, Dance and Output (with its Pair and About pages).
   UI not up, the fence, no store) leaves them up, and with no memory for
   the pad the page is drawn in their place before its toast;
   `uiYk<keys>` the name pad's keys as taps press them (a-z,
-  `_` the space, `<` delete: a tick, or the double buzz), `uiYs` its
-  Save, `uiYc` its ‹ (with no pad up: "uiYn, or uiYpn over the picker,
+  `_` the space, `<` delete: a tick, or the double buzz; since step 2c
+  `!` delete's hold, the field emptied), `uiYs` its
+  Save (a rename's too), `uiYc` its ‹ (with no pad up: "uiYn, or uiYpn over the picker,
   first"). `ui`'s overlays line names the pad ("name pad open (the
-  picker's item)", 2a's "(the queue's tracks)"), and its page line the
+  picker's item)", "(a rename)", 2a's "(the queue's tracks)"), and its page line the
   picker (`, the picker for "Discovery, 14 tracks" (14 tracks stashed of
-  14), 12 playlists held (1,166 B)`).
+  14), 12 playlists held (1,166 B)`) or a playlist page's edit mode
+  (`, editing: 3 of 24 ticked (seq 7)`, and `, the bar's 0 pressed`
+  under a finger). Since step 2c a playlist page's **edit mode's
+  forms** (`Ui::playlistEditCommand()`, `src/ui/UiPlaylistEditMore.cpp`,
+  asked before the picker's: exactly 8 hex digits stay `uiY<8 hex>`'s,
+  since an id may begin with an `e`): `uiYe` the Edit pill's tap (a row
+  a sheet left held forgotten, as by the tap), or edit mode's ✕;
+  `uiYe<a>[-<b>]` rows a to b (1-based, as the page numbers
+  them) ticked or unticked as their taps; `uiYea` All / None; `uiYer`
+  Remove; `uiYeu` / `uiYed` ▲ / ▼; `uiYem` the More sheet; `uiYemr` its
+  Rename… (the pad: `uiYk`, `uiYk!`, `uiYs`, `uiYc`); `uiYemd` its
+  Delete playlist… (the dialog); `uiYemd1` / `uiYemd0` the dialog's
+  Delete / Cancel as their taps; anything else after `uiYe`, their
+  help. Each needs a playlist's page shown (`[ui] playlists: uiYer: no
+  playlist's page shown (uiY<8 hex> first)`) and, but `uiYe`, edit
+  mode; a sheet, a dialog or the pad over the page is closed first, its
+  owner told as by a tap outside it, but for the dialog's buttons, and
+  in the dark each acts and is drawn at the wake. `uiY` says edit mode
+  too (`[ui] playlists: edit mode on 0000002a: 3 of 24 ticked (seq 7)`
+  or `no edit mode`), whose Undo the toast offers (`the toast's Undo: a
+  playlist's last change (0000002a)`, 2b's "a playlist add's") and the
+  store's record (`the last change: a remove (playlist 0000002a)` or
+  `no change to undo`), and a rename's pad (`the name pad up (a rename
+  of 0000002a), its text "Road trip"`).
   A stats page logs a `[ui] stats` line for each item it stages
   in place and for each act or tap it refuses, and `[ui] slow pass`'s
   snapshot part counts the stats' news pass. The screenshot (`X`) reads the list band back through the scroll

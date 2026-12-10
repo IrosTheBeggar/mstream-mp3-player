@@ -243,8 +243,9 @@ void LibraryTabPage::home() { ui_.list().scrollTo(0); }
 // Two levels down (the root > an artist > an album), the root crumb; never
 // on the search's results, whose ‹ goes back to the keys (the pill there
 // was the count's: a double tap would have left the search), nor on a
-// playlist's page (the header's one pill is its edit mode's, 2c's), nor on
-// the playlist picker (its header's only control is its ✕).
+// playlist's page (its header's one pill is the Edit pill, or edit mode's
+// All / None), nor on the playlist picker (its header's only control is
+// its ✕).
 bool LibraryTabPage::crumb() const {
   return kind_ != PageKind::SearchResults && kind_ != PageKind::Playlist && kind_ != PageKind::PlaylistPick &&
          ui_.nav().depth() > 2;
@@ -545,13 +546,17 @@ void LibraryTabPage::onHold(uint32_t row) {
 
 // The 4-row sheet's first row is Auto DJ from here: the rest shift by one,
 // so the split row's right half (answering n) is action 3, kToPlaylist, on
-// both sheet sizes.
+// both sheet sizes. The held row is forgotten at every answer, a dismissal
+// (-1) included, before anything else: this page object shows every page
+// of its kind in turn, and a row held on one must never be what a later
+// sheet's answer acts on (a playlist's edit mode's More sheet answered
+// after its editor ended under it falls through to here: nothing happens).
 void LibraryTabPage::onSheet(int choice) {
-  if (choice < 0 || held_.kind == RowKind::None) return;
   const RowRef r = held_;
   const bool dj = heldDj_;
   held_ = RowRef{};
   heldDj_ = false;
+  if (choice < 0 || r.kind == RowKind::None) return;
   if (dj && choice == 0) {
     autoDjFromHere(r.id);
     return;

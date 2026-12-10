@@ -30,6 +30,10 @@
 // queue, the dancer and the output as the framework's first pages.
 namespace ui {
 
+// A playlist page's edit mode (ui/PlaylistEditor.h, which Ui.h includes
+// after this file): the Library page returns the Ui's.
+class PlaylistEditor;
+
 // A page header (y 36-71): "‹" (back, x 0-55), a title and a dim summary,
 // and an optional pill button at the right (its hit area x 240 to the
 // screen's edge, or from its round end and chevron when it starts further
@@ -458,16 +462,41 @@ private:
 // page). Nothing
 // behind the fence (its line), with no card FatFs (no New playlist row,
 // "Nothing here") or on uil's synthetic library.
-// A playlist's page (PageKind::Playlist, id the playlist's): read only;
-// ‹, its name, "24 tracks · 92 min" (the tracks the library lists: a line
-// it doesn't is hidden, and kept in the file); the top bar Play / Shuffle
+// A playlist's page (PageKind::Playlist, id the playlist's): ‹, its name,
+// "24 tracks · 92 min" (the tracks the library lists: a line it doesn't is
+// hidden, and kept in the file), the Edit pill; the top bar Play / Shuffle
 // / + Queue; its tracks numbered by their place, "Artist · Album" under
 // each, with the bar and the hold sheet every list has (Play plays the
 // playlist from it). Empty: its empty state, Go to Albums. The playlist
 // is the host's too (UiHost::playlistOpen() at enter(), playlistClose()
 // at leave()): its ids are the index's of its stamp, so a rebuilt index
-// shows none (index()). No crumb (2c's Edit pill is the header's one
-// pill), no rail, no status line (Ui::statusLineFor()).
+// shows none (index()). No crumb (the Edit pill is the header's one pill),
+// no rail, no status line (Ui::statusLineFor()).
+// The Edit pill (the Queue's, queue.edit) is on every playlist of this
+// player read on the card's library, an empty one too (it can be renamed
+// or deleted); not behind the fence, on uil's library or with no store. It
+// takes the line under the name 62-87 px (about 219 px left in English:
+// the time gives way sooner). Its tap: edit mode (the playlists design's
+// PlEdit; its state the Ui's PlaylistEditor, in PSRAM, ui/UiPlaylistEdit):
+//   36-71    [✕]  "Road trip" and beside it, or under it when it doesn't
+//            fit, "3 selected" (none ticked: "Tap tracks to pick
+//            them")                                                 [All]
+//   72-197   its tracks, three rows, checkboxes; no top bar (the same
+//            rows stay on screen as it goes, and as it comes back)
+//   198-239  [Remove 3]            [▲]  [▼]  […]
+// A tap (or a long press: no sheet) ticks a row or unticks it; All, or
+// None once all are ticked. Remove takes the ticked rows out of the file
+// at the tap ("Removed 3 tracks" with Undo) and edit mode stays, nothing
+// ticked; ▲ / ▼ move them one place, written at the tap, their ticks
+// following (faint where nothing moves that way); … opens the More sheet
+// titled with the name: Rename… (the name pad, prefilled) and Delete
+// playlist… (red: a dialog, then the Playlists view, "Deleted" with Undo).
+// The ✕ ends it, and so does every way off the page (a tab, a push, back,
+// the fence, a language change, another screen: Ui::playlistEditEdge());
+// the dark, a modal and the store's news keep it (the rows changed under
+// it: its ticks cleared; its playlist no longer read, as after a console
+// Yd/Yu or a failed re-read: it ends). The sheet and the dialog are the
+// page's (onSheet(), onDialog() hand them to the Ui while its editor asks).
 // The playlist picker (PageKind::PlaylistPick, the playlists design's
 // step 2b): pushed on whichever tab asked (a hold sheet's "+ Playlist…",
 // Now Playing's "Add to playlist…", the Queue's Save as a playlist…) and
@@ -534,6 +563,15 @@ public:
   void home() override;
   void thumbReady(uint32_t album) override;
   bool showsCover(uint32_t album) const override;
+  // A row a sheet left held (its sheet closed unanswered as another screen
+  // took the display: suspend()'s closeModal(false)) forgotten, so no later
+  // sheet's answer acts on it: as a playlist's edit mode begins (Ui::beginPlaylistEdit(): the
+  // Edit pill and the console's uiYe), whose More sheet falls through to
+  // the held row once its editor has ended under it.
+  void forgetHeld() {
+    held_ = RowRef{};
+    heldDj_ = false;
+  }
 
   // ListView::Source, with the two parts a list of this tab has: rows of
   // its own above its data rows (the Albums list's filters and the Artists
@@ -640,7 +678,9 @@ protected:
   // What plays now, in this index's ids (kNone: none of it).
   uint32_t drawnTrack_ = 0xFFFFFFFFu;
   uint32_t playTrack_ = LibraryIndex::kNone, playAlbum_ = LibraryIndex::kNone, playArtist_ = LibraryIndex::kNone;
-  // A long press's row, for its sheet.
+  // A long press's row, for its sheet (forgotten at the sheet's answer, a
+  // dismissal too: onSheet(); and as a playlist's edit mode begins:
+  // forgetHeld()).
   RowRef held_;
   LibraryTexts& texts_;
 };
@@ -652,8 +692,17 @@ public:
   void enter(NavModel::PageRef& ref) override;
   void leave() override;
   void repaintHeader() override;
+  // (A playlist's edit mode: its bar too.)
+  void repaint() override;
   bool update(uint32_t nowMs, bool frameDue, bool wholeRows) override;
   void onEvent(const InputEvent& e) override;
+  // A playlist's edit mode's More sheet (Rename…, Delete playlist…) while
+  // its editor asks: the Ui's (Ui::editSheetAnswer()); else a held row's
+  // sheet (LibraryTabPage's).
+  void onSheet(int choice) override;
+  // A playlist's edit mode's delete dialog while its editor asks: the Ui's
+  // (Ui::editDialogAnswer()).
+  void onDialog(int button) override;
   void describe(char* buf, size_t size) const override;
   // The view the root shows (for a jump from Now Playing that keeps it).
   LibrarySegment segmentShown() const { return segment(); }
@@ -700,6 +749,9 @@ public:
   uint32_t rows() override;
   void drawRow(ListView::Row& r) override;
   bool topBar() override;
+  // A playlist's edit mode: its editor (ListView's checkboxes, a tap
+  // ticks); else none.
+  ListView::Selection* selection() override;
   // ListView::HeadRows: the Albums list's top bar is its first row, the
   // mood filters'.
   bool topBarIsRow() override;
@@ -799,6 +851,13 @@ private:
   __attribute__((noinline)) void drawPlaylistRow(ListView::Row& r, const playlist::Entry& e);
   __attribute__((noinline)) void drawSectionRow(ListView::Row& r);
   __attribute__((noinline)) void drawNewPlaylistRow(ListView::Row& r);
+  // The Ui's editor when edit mode is on over this page's playlist (null:
+  // off). Read anew at each use: every way off the page frees it.
+  PlaylistEditor* editor() const;
+  // The Edit pill shows: a playlist of this player read on the card's
+  // library, outside the fence, with a store (an empty one too: it can be
+  // renamed or deleted).
+  bool editPill() const;
 
   int32_t segScroll_[kLibrarySegments] = {-1, -1, -1, -1};
   char playAll_[48] = "";  // the Folders root's "Play all N"

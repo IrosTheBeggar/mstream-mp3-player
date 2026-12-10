@@ -2,18 +2,20 @@
 // Copyright (C) 2026 IrosTheBeggar
 
 // Host tests for the playlists' folder (lib/core PlaylistFiles; the
-// playlists steps 2a and 2b), on a card in memory that can lose its power at any
+// playlists steps 2a, 2b and 2c), on a card in memory that can lose its power at any
 // step (CutFs, FaultFs) and on the host FatFs model (ChaN's FatFs as the
-// Core2 builds it, test/support/FatModel.h):
+// Core2 builds it, test/support/FatModel.h), over test/support/PlaylistFixtures.h:
 // - no folder: nothing listed, no block; a create makes it;
 // - a create: the file's bytes exactly its header and paths, listed back
 //   with its counts; seq counted up; A-Z by textfold's order (and 200 names
 //   in the index sort's bad case, as a std::sort with the same order gives
 //   them); test tones and ids with no path left out and counted, an
 //   unlisted queue entry written by its path; a name in use refused (ASCII
-//   case-blind); the 201st refused; a random id that is listed, or whose
-//   file or a kept tmp of it is there, drawn again; a full card leaving
-//   nothing (a write, a sync, a close refused), a refused rename its tmp;
+//   case-blind, both names trimmed: takenBy(), its own id excepted); the
+//   201st refused; a random id that is listed, or whose file, a kept tmp or
+//   a deleted playlist's .del of it is there, drawn again; its header's
+//   length reported; a full card leaving nothing (a write, a sync, a close
+//   refused), a refused rename its tmp;
 // - a power cut at every step of a create, the card as the next boot finds
 //   it three ways: a listing shows no playlist or the whole one, never a
 //   torn one, and no chain another name uses is freed;
@@ -38,12 +40,20 @@
 //   leftover tmp settled first;
 // - its Undo: the file byte for byte as before (no cluster lost on FAT), only
 //   while the file is as the add left it; a cut at every step and a failing
-//   card leaving the added file or the restored one, whole.
+//   card leaving the added file or the restored one, whole; a name written in
+//   place of the file's (a rename's Undo);
+// - a delete: the file put aside as <id>.del (a leftover tmp settled first, a
+//   stale .del retired) and back by its Undo byte for byte (no cluster lost
+//   on FAT); the listings purge every .del but the one the Undo record keeps
+//   (4 a listing; one on its playlist's chain moved to a twin; one whose
+//   retire fails left); a cut at every step of either, three ways: the
+//   playlist whole, or gone (or its .del kept), never a chain freed; a
+//   failing card, a rename cut half way settled at once; such a half rename
+//   (or a computer's .del) beside a live file retired by the next write
+//   before any listing (on FAT: the free clusters as the files' chains say);
+//   the picker's New taken back only while the file is as made.
 // Run: pio test -e native -f test_playlist_files
-#include "../support/FatModel.h"
-#include "../support/FatModelFs.h"
-#include "../support/CutFs.h"
-#include "../support/FaultFs.h"
+#include "../support/PlaylistFixtures.h"
 
 #include <unity.h>
 
@@ -65,210 +75,9 @@
 #include "TextFold.h"
 #include "TrackCatalog.h"
 
+using namespace plfix;
+
 namespace {
-
-namespace pf = playlistfiles;
-using playlist::Added;
-using playlist::Made;
-using playlist::Undid;
-
-// ---- the hooks: a counting heap ----
-struct Heap {
-  static int live;
-  static size_t lastBytes;
-  static void* alloc(size_t bytes) {
-    ++live;
-    lastBytes = bytes;
-    return std::malloc(bytes);
-  }
-  static void release(void* p) {
-    if (!p) return;
-    --live;
-    std::free(p);
-  }
-};
-int Heap::live = 0;
-size_t Heap::lastBytes = 0;
-
-playlist::Work gWork;
-
-// ---- the folder over CutFs: the names it holds under /.player/playlists/ ----
-class CutDir final : public pf::Dir {
-public:
-  explicit CutDir(cutfs::CutFs& fs, bool there = false) : fs_(fs), there_(there) {}
-  Open open(const char* folder) override {
-    ++opens;
-    if (!there_) return Open::Missing;
-    names_.clear();
-    const std::string prefix = std::string(folder) + "/";
-    for (const std::string& n : fs_.names()) {
-      if (n.compare(0, prefix.size(), prefix) != 0) continue;
-      const std::string rest = n.substr(prefix.size());
-      if (rest.find('/') == std::string::npos) names_.push_back(rest);
-    }
-    at_ = 0;
-    return Open::Ok;
-  }
-  Next next(char* name, size_t size) override {
-    if (failNext >= 0 && nexts++ == failNext) return Next::Error;
-    if (at_ >= names_.size()) return Next::End;
-    std::snprintf(name, size, "%s", names_[at_++].c_str());
-    return Next::Entry;
-  }
-  void close() override {}
-  bool make(const char*) override {
-    there_ = true;
-    return true;
-  }
-  int opens = 0;
-  long failNext = -1, nexts = 0;
-
-private:
-  cutfs::CutFs& fs_;
-  bool there_;
-  std::vector<std::string> names_;
-  size_t at_ = 0;
-};
-
-// ---- the folder over the FatFs model ----
-class ModelDir final : public pf::Dir {
-public:
-  Open open(const char* folder) override {
-    ++opens;
-    const FRESULT r = f_opendir(&dir_, fatmodel::path(0, folder[0] == '/' ? folder + 1 : folder).c_str());
-    return r == FR_OK ? Open::Ok : r == FR_NO_PATH || r == FR_NO_FILE ? Open::Missing : Open::Error;
-  }
-  Next next(char* name, size_t size) override {
-    ++nexts;
-    for (;;) {
-      if (f_readdir(&dir_, &info_) != FR_OK) return Next::Error;
-      if (info_.fname[0] == 0) return Next::End;
-      if (info_.fattrib & AM_DIR) continue;
-      std::snprintf(name, size, "%s", info_.fname);
-      return Next::Entry;
-    }
-  }
-  void close() override { f_closedir(&dir_); }
-  bool make(const char* folder) override {
-    const FRESULT r = f_mkdir(fatmodel::path(0, folder[0] == '/' ? folder + 1 : folder).c_str());
-    return r == FR_OK || r == FR_EXIST;
-  }
-  int opens = 0, nexts = 0;  // the calls made of it (the tile's count: one pass)
-
-private:
-  DIR dir_;
-  FILINFO info_;
-};
-
-// A 4 GB FAT32 card (16 KB clusters) with /.player on it.
-FATFS gFatFs;  // (static: a failed assertion jumps past ~FatCard, and FatFs keeps this pointer)
-struct FatCard {
-  fatmodel::RamDisk disk{8388608u};
-  FatCard() {
-    fatmodel::Drive& d = fatmodel::drive(0);
-    d = fatmodel::Drive{};
-    d.disk = &disk;
-    TEST_ASSERT_EQUAL_INT(FR_OK, fatmodel::format(0, 16384));
-    TEST_ASSERT_EQUAL_INT(FR_OK, fatmodel::mount(0, &gFatFs));
-    TEST_ASSERT_EQUAL_INT(FR_OK, f_mkdir("0:/.player"));
-  }
-  ~FatCard() {
-    f_mount(nullptr, "0:", 0);
-    fatmodel::drive(0) = fatmodel::Drive{};
-  }
-};
-
-// ---- the library ----
-const char* const kFiles[] = {
-    "/music/Daft Punk/Discovery/01 - One More Time.mp3",
-    "/music/Daft Punk/Discovery/02 - Aerodynamic.mp3",
-    "/music/Daft Punk/Discovery/03 - Digital Love.mp3",
-    "/music/Kavinsky/OutRun/08 - Nightcall.mp3",
-    "/music/Émilie Simon/Végétal/10 - Le voyage de Pénélope.mp3",
-    "/music/Root Track.flac",
-};
-constexpr const char* kGone = "/music/Gone/Away/01 - Not Here.mp3";  // a path the index lacks
-
-struct Library {
-  LibraryIndex idx;
-  TrackCatalog catalog{&idx};
-  Library() {
-    TEST_ASSERT_TRUE(idx.begin("/music"));
-    for (const char* f : kFiles) TEST_ASSERT_EQUAL_INT(0, static_cast<int>(idx.addFile(f)));
-    TEST_ASSERT_TRUE(idx.finish());
-  }
-  uint32_t id(int k) const { return catalog.find(kFiles[k]); }
-};
-
-std::map<uint32_t, uint32_t> gSeconds;
-uint32_t secondsOf(void*, uint32_t id) {
-  auto it = gSeconds.find(id);
-  return it == gSeconds.end() ? 0 : it->second;
-}
-
-// The random ids a create draws, in order (0 past them).
-struct Draws {
-  std::vector<uint32_t> v;
-  size_t at = 0;
-  static uint32_t next(void* ctx) {
-    auto* d = static_cast<Draws*>(ctx);
-    return d->at < d->v.size() ? d->v[d->at++] : 0;
-  }
-};
-
-std::string pathOf(uint32_t id) {
-  pf::Paths p;
-  TEST_ASSERT_TRUE(pf::paths(id, &p));
-  return p.path;
-}
-
-std::vector<uint8_t> bytesOf(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
-
-std::string header(uint32_t tracks, uint32_t seconds, uint32_t untimed, uint32_t seq, const char* name) {
-  char line[256];
-  std::snprintf(line, sizeof(line), "mstream-playlist 1 %u %u %u %u %s\n", static_cast<unsigned>(tracks),
-                static_cast<unsigned>(seconds), static_cast<unsigned>(untimed), static_cast<unsigned>(seq), name);
-  return line;
-}
-
-// A file's bytes through the file interface (either card).
-std::string fileText(tagstore::Fs& fs, const std::string& path) {
-  bool cardFailed = false;
-  tagstore::File* f = fs.openRead(path.c_str(), &cardFailed);
-  if (!f) return "(none)";
-  std::string s(f->size(), '\0');
-  if (!s.empty()) TEST_ASSERT_TRUE(f->read(0, &s[0], f->size()));
-  fs.close(f);
-  return s;
-}
-
-// The names under the folder (CutFs).
-std::vector<std::string> folderNames(const cutfs::CutFs& fs) {
-  std::vector<std::string> v;
-  for (const std::string& n : fs.names()) {
-    if (n.compare(0, 19, "/.player/playlists/") == 0) v.push_back(n.substr(19));
-  }
-  return v;
-}
-
-pf::Listed listOf(tagstore::Fs& fs, pf::Dir& dir, playlist::Catalogue** c) {
-  return pf::list(fs, dir, gWork, Heap::alloc, Heap::release, c);
-}
-
-Made createIn(tagstore::Fs& fs, pf::Dir& dir, const playlist::Catalogue* listed, const char* name,
-              const std::vector<uint32_t>& ids, const TrackCatalog& catalog, Draws& draws) {
-  return pf::create(fs, dir, listed, name, ids.data(), static_cast<uint32_t>(ids.size()), catalog, secondsOf,
-                    nullptr, Draws::next, &draws, gWork);
-}
-
-// 200 (or n) playlists put on the card directly, tiny headers, ids 1..n.
-void putPlaylists(cutfs::CutFs& fs, uint32_t n) {
-  for (uint32_t i = 1; i <= n; ++i) {
-    char name[16];
-    std::snprintf(name, sizeof(name), "P%03u", static_cast<unsigned>(i));
-    fs.put(pathOf(i), bytesOf(header(0, 0, 0, i, name)));
-  }
-}
 
 // Create and list on either card: the bytes, the listing, a second create.
 void createThenList(tagstore::Fs& fs, pf::Dir& dir) {
@@ -325,32 +134,6 @@ void createThenList(tagstore::Fs& fs, pf::Dir& dir) {
   TEST_ASSERT_EQUAL_INT(0, Heap::live);
 }
 
-Added addTo(tagstore::Fs& fs, const playlist::Catalogue* listed, uint32_t id, const std::vector<uint32_t>& ids,
-            const TrackCatalog& catalog, pf::AddUndo* undo = nullptr, uint32_t offered = 0) {
-  return pf::add(fs, listed, id, ids.data(), static_cast<uint32_t>(ids.size()), offered, catalog, secondsOf, nullptr,
-                 gWork, Heap::alloc, Heap::release, undo);
-}
-
-Undid undoIn(tagstore::Fs& fs, const pf::AddUndo& u, uint32_t* bytes = nullptr) {
-  uint32_t b = 0;
-  return pf::undoAdd(fs, u, gWork, bytes ? bytes : &b);
-}
-
-// A file written through the file interface (the FatFs model; CutFs's steps too).
-void writeFile(tagstore::Fs& fs, const std::string& path, const std::string& text) {
-  tagstore::File* f = fs.open(path.c_str(), tagstore::Fs::Mode::Create);
-  TEST_ASSERT_NOT_NULL(f);
-  if (!text.empty()) TEST_ASSERT_TRUE(f->write(0, text.data(), static_cast<uint32_t>(text.size())));
-  TEST_ASSERT_TRUE(fs.close(f));
-}
-
-bool hasTmp(const cutfs::CutFs& fs) {
-  for (const std::string& n : folderNames(fs)) {
-    if (n.size() >= 4 && n.compare(n.size() - 4, 4, ".tmp") == 0) return true;
-  }
-  return false;
-}
-
 // FNV-1a 32 (the add's lookup hash, for a collision made on purpose).
 uint32_t fnv32(const std::string& s) {
   uint32_t h = 2166136261u;
@@ -378,15 +161,6 @@ std::pair<std::string, std::string> collidingPaths() {
   }
   TEST_FAIL_MESSAGE("no two names of one hash");
   return {};
-}
-
-// The old file's body for test_add_appends and the cut table's "odd lines" case: a test tone's
-// line, a path the index lacks, an empty line, a "\r\n" line, a 300-byte line and a last line
-// without its "\n" (6 lines; two of them library tracks).
-std::string oddBody() {
-  const std::string longLine = "/music/" + std::string(293, 'x');
-  TEST_ASSERT_EQUAL_UINT32(300, longLine.size());
-  return std::string("tone:click120\n") + kGone + "\n\n" + kFiles[1] + "\r\n" + longLine + "\n" + kFiles[2];
 }
 
 }  // namespace
@@ -884,7 +658,7 @@ void test_load_reads_whole() {
   TEST_ASSERT_EQUAL_UINT32(30, doc->knownS);
   TEST_ASSERT_EQUAL_UINT32(1, doc->untimed);
   TEST_ASSERT_EQUAL_STRING("Road trip", doc->name);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(playlist::Doc) + 2 * 4, doc->bytes);
+  TEST_ASSERT_EQUAL_UINT32(playlist::docBytes(2), doc->bytes);
   Heap::release(doc);
   TEST_ASSERT_EQUAL_INT(0, Heap::live);
 }
@@ -999,8 +773,22 @@ void test_names_any_case() {
   TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Kind::Tmp), static_cast<int>(kind));
   TEST_ASSERT_TRUE(pf::idOf("0000002a.XL9", &id, &kind));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Kind::Twin), static_cast<int>(kind));
+  // A deleted playlist put aside for its Undo.
+  for (const char* del : {"0000002a.del", "0000002A.DEL"}) {
+    id = 0;
+    TEST_ASSERT_TRUE_MESSAGE(pf::idOf(del, &id, &kind), del);
+    TEST_ASSERT_EQUAL_UINT32(0x2a, id);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Kind::Del), static_cast<int>(kind));
+  }
+  char del[40];
+  TEST_ASSERT_TRUE(pf::trashPath(0x2a, del, sizeof(del)));
+  TEST_ASSERT_EQUAL_STRING("/.player/playlists/0000002a.del", del);
+  TEST_ASSERT_FALSE(pf::trashPath(0, del, sizeof(del)));
+  TEST_ASSERT_FALSE(pf::trashPath(0x80000000u, del, sizeof(del)));
+  TEST_ASSERT_FALSE(pf::trashPath(0x2a, del, 31));  // no room for its NUL
   const char* const others[] = {"80000000.txt", "00000000.txt", "0000002a.xl0", "0000002g.txt", "000002a.txt",
-                                "0000002a.txt.bak", "0000002a_txt", "notes.txt", ""};
+                                "0000002a.txt.bak", "0000002a_txt", "notes.txt", "",
+                                "0000002a.dell", "0000002a.de", "00000000.del"};
   for (const char* o : others) {
     TEST_ASSERT_FALSE_MESSAGE(pf::idOf(o, &id, &kind), o);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Kind::Other), static_cast<int>(kind));
@@ -1433,7 +1221,10 @@ void test_add_on_a_failing_card() {
     CutDir dir(cut, true);
     cut.put(pathOf(0x2a), bytesOf(old));
     faultfs::FaultFs fs(cut);
-    if (k == Entry) fs.noEntry.fail = 1;  // prepareTmp()'s question
+    if (k == Entry) {  // prepareTmp()'s question (after settleTrash()'s of the .del, answered)
+      fs.noEntry.skip = 1;
+      fs.noEntry.fail = 1;
+    }
     if (k == Create) fs.noCreate.fail = 1;
     if (k == Write) fs.noWrite.fail = 1;
     if (k == Sync) fs.noSync.fail = 1;
@@ -1482,58 +1273,6 @@ void test_add_on_a_failing_card() {
     TEST_ASSERT_TRUE_MESSAGE(cut.violations.empty(), msg);
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, Heap::live, msg);
   }
-}
-
-// The old file an add or an Undo starts from, put on a fresh card (a few ways); and the ids added.
-struct Start {
-  const char* what;
-  std::function<void(cutfs::CutFs&, const Library&)> put;
-  std::vector<uint32_t> ids;
-};
-
-// The old file sharing a twin's chain: a create whose rename went half way, then a listing (it
-// moves the tmp to .xl1, and counts that twin).
-void putSharingATwin(cutfs::CutFs& cut, const Library& lib) {
-  CutDir dir(cut, true);
-  faultfs::FaultFs fs(cut);
-  fs.halfRename.fail = 1;
-  Draws draws{{0x2a}};
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Failed),
-                        static_cast<int>(createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog,
-                                                  draws).what));
-  playlist::Catalogue* c = nullptr;
-  const pf::Listed got = listOf(cut, dir, &c);
-  TEST_ASSERT_EQUAL_UINT32(1, got.tmps);
-  TEST_ASSERT_EQUAL_UINT32(0, got.promoted);
-  TEST_ASSERT_EQUAL_UINT32(1, got.twins);  // the one this listing made
-  Heap::release(c);
-  TEST_ASSERT_TRUE(cut.shared(pathOf(0x2a), "/.player/playlists/0000002a.xl1"));
-}
-
-std::vector<Start> starts(const Library& lib) {
-  std::vector<Start> v;
-  v.push_back({"3 lines",
-               [](cutfs::CutFs& cut, const Library&) {
-                 cut.put(pathOf(0x2a), bytesOf(header(3, 0, 3, 1, "Road trip") + kFiles[0] + "\n" + kFiles[3] + "\n" +
-                                               kFiles[1] + "\n"));
-               },
-               {lib.id(4), lib.id(5)}});
-  v.push_back({"300 lines, a 70-byte header",
-               [](cutfs::CutFs& cut, const Library&) {
-                 const std::string head = header(300, 0, 300, 1, std::string(38, 'h').c_str());
-                 TEST_ASSERT_EQUAL_UINT32(70, head.size());
-                 std::string text = head;
-                 for (int i = 0; i < 300; ++i) text += std::string(kFiles[i % 4]) + "\n";
-                 cut.put(pathOf(0x2a), bytesOf(text));
-               },
-               {lib.id(4), lib.id(5)}});
-  v.push_back({"odd lines",
-               [](cutfs::CutFs& cut, const Library&) {
-                 cut.put(pathOf(0x2a), bytesOf(header(6, 500, 3, 2, "Road trip") + oddBody()));
-               },
-               {lib.id(4), lib.id(5)}});
-  v.push_back({"on a twin's chain", putSharingATwin, {lib.id(4), lib.id(5)}});
-  return v;
 }
 
 // A power cut at every step of an add (prepareTmp()'s, the tmp's writes and sync, replace()'s
@@ -1883,6 +1622,850 @@ void test_undo_add_on_a_failing_card() {
   TEST_ASSERT_EQUAL_INT(0, Heap::live);
 }
 
+// ---- a create's id and header; "name in use" ----
+
+// A deleted playlist's file (kept for its Undo, or not yet purged): its id is never drawn (a new
+// playlist there would make the purge or the Undo take the wrong file). The .del's question failing:
+// nothing written.
+void test_create_skips_a_trashed_id() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  const std::string trashed = header(1, 0, 1, 3, "Gone") + kFiles[0] + "\n";
+  fs.put("/.player/playlists/0000002a.del", bytesOf(trashed));
+  Draws draws{{0x2a, 0x2b}};
+  const Made m = createIn(fs, dir, nullptr, "New", {}, lib.catalog, draws);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Ok), static_cast<int>(m.what));
+  TEST_ASSERT_EQUAL_UINT32(0x2b, m.id);
+  TEST_ASSERT_EQUAL_UINT32(2, draws.at);
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, pathOf(0x2a)).c_str());
+  TEST_ASSERT_EQUAL_STRING(trashed.c_str(), fileText(fs, "/.player/playlists/0000002a.del").c_str());
+  // The .del's question (the .txt's and the .tmp's answered): CardFailed, nothing written.
+  faultfs::FaultFs faulty(fs);
+  faulty.noEntry.skip = 2;
+  faulty.noEntry.fail = 1;
+  Draws one{{0x40}};
+  const long steps = fs.steps;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::CardFailed),
+                        static_cast<int>(createIn(faulty, dir, nullptr, "Newest", {}, lib.catalog, one).what));
+  TEST_ASSERT_EQUAL_INT(steps, fs.steps);
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, pathOf(0x40)).c_str());
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, "/.player/playlists/00000040.tmp").c_str());
+  TEST_ASSERT_TRUE(fs.violations.empty());
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// Made::header: the header line's bytes, its "\n" in (what the picker's New's Undo checks).
+void test_create_reports_its_header() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  Draws draws{{0x2a, 0x2b}};
+  const Made full = createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Ok), static_cast<int>(full.what));
+  const std::string text = fileText(fs, pathOf(0x2a));
+  TEST_ASSERT_EQUAL_UINT32(text.find('\n') + 1, full.header);
+  TEST_ASSERT_EQUAL_UINT32(header(2, 0, 2, 1, "Road trip").size(), full.header);
+  TEST_ASSERT_EQUAL_UINT32(text.size(), full.bytes);
+  const Made empty = createIn(fs, dir, nullptr, "Kitchen", {}, lib.catalog, draws);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Ok), static_cast<int>(empty.what));
+  TEST_ASSERT_EQUAL_UINT32(header(0, 0, 0, 1, "Kitchen").size(), empty.header);
+  TEST_ASSERT_EQUAL_UINT32(empty.header, empty.bytes);
+  // Not Ok: none.
+  Draws again{{0x2c}};
+  TEST_ASSERT_EQUAL_UINT32(0, createIn(fs, dir, nullptr, " bad", {}, lib.catalog, again).header);
+}
+
+// The listed names and the asked one both trimmed (a computer's " Road trip" is "Road trip"), ASCII
+// letters case-blind; its own id excepted (a rename). create()'s "in use" is the same helper.
+void test_taken_by_trims_and_folds() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  fs.put(pathOf(0x10), bytesOf(header(0, 0, 0, 1, " Road trip")));  // a computer's: a space before it
+  fs.put(pathOf(0x20), bytesOf(header(0, 0, 0, 2, "kitchen  ")));   // ... and two after
+  fs.put(pathOf(0x30), bytesOf(header(0, 0, 0, 3, "Émilie")));
+  playlist::Catalogue* c = nullptr;
+  TEST_ASSERT_EQUAL_UINT32(3, listOf(fs, dir, &c).listed);
+  TEST_ASSERT_EQUAL_UINT32(0x10, pf::takenBy(c, "Road trip", 0));
+  TEST_ASSERT_EQUAL_UINT32(0x10, pf::takenBy(c, "road trip", 0));
+  TEST_ASSERT_EQUAL_UINT32(0x10, pf::takenBy(c, "  ROAD TRIP ", 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, "Road trip", 0x10));  // its own: no
+  TEST_ASSERT_EQUAL_UINT32(0x10, pf::takenBy(c, "Road trip", 0x20));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, "Road trips", 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, "Road  trip", 0));
+  TEST_ASSERT_EQUAL_UINT32(0x20, pf::takenBy(c, "Kitchen", 0));
+  TEST_ASSERT_EQUAL_UINT32(0x30, pf::takenBy(c, "Émilie", 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, "émilie", 0));  // (ASCII letters only)
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, "   ", 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(c, nullptr, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pf::takenBy(nullptr, "Road trip", 0));
+  // create() refuses "ROAD TRIP" against the computer's " Road trip": no id drawn, nothing written.
+  Draws draws{{0x2a}};
+  const Made m = createIn(fs, dir, c, "ROAD TRIP", {}, lib.catalog, draws);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Taken), static_cast<int>(m.what));
+  TEST_ASSERT_EQUAL_UINT32(0x10, m.id);
+  TEST_ASSERT_EQUAL_UINT32(0, draws.at);
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, pathOf(0x2a)).c_str());
+  Heap::release(c);
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// ---- a delete: put aside, back by its Undo, purged by a listing ----
+
+namespace {
+
+const char* const kDel = "/.player/playlists/0000002a.del";
+const char* const kTmp = "/.player/playlists/0000002a.tmp";
+
+bool endsWith(const std::string& s, const char* tail) {
+  const size_t n = std::strlen(tail);
+  return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+// The folder's names ending in `tail` (CutFs).
+size_t namesEnding(const cutfs::CutFs& fs, const char* tail) {
+  size_t n = 0;
+  for (const std::string& name : folderNames(fs)) n += endsWith(name, tail) ? 1 : 0;
+  return n;
+}
+
+size_t twinsIn(const cutfs::CutFs& fs) {
+  size_t n = 0;
+  for (const std::string& name : folderNames(fs)) n += name.size() == 12 && name.compare(8, 3, ".xl") == 0 ? 1 : 0;
+  return n;
+}
+
+// A create, trash() and untrash() on either card: the bytes back exactly, the .del kept by the
+// listing the record keeps it for, the playlist listed again with its seq; no cluster lost.
+void trashUntrash(tagstore::Fs& fs, pf::Dir& dir, const std::function<uint32_t()>& freeNow) {
+  Library lib;
+  Draws draws{{0x2a}};
+  const Made m = createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3), lib.id(1)}, lib.catalog, draws);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Ok), static_cast<int>(m.what));
+  const std::string before = fileText(fs, pathOf(0x2a));
+  const uint32_t freeBefore = freeNow ? freeNow() : 0;
+  const playlist::Edited e = pf::trash(fs, 0x2a);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Ok), static_cast<int>(e.what));
+  TEST_ASSERT_EQUAL_UINT32(0x2a, e.id);
+  TEST_ASSERT_TRUE(e.touched);
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, pathOf(0x2a)).c_str());
+  TEST_ASSERT_TRUE(fileText(fs, kDel) == before);
+  // The listing the Undo record keeps it for: nothing listed, the .del kept.
+  playlist::Catalogue* c = nullptr;
+  pf::Listed got = listOf(fs, dir, &c, 0x2a);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+  TEST_ASSERT_EQUAL_UINT32(0, c->count);
+  TEST_ASSERT_EQUAL_UINT32(1, got.trash);
+  TEST_ASSERT_EQUAL_UINT32(0, got.purged);
+  TEST_ASSERT_TRUE(fileText(fs, kDel) == before);
+  Heap::release(c);
+  if (freeNow) TEST_ASSERT_EQUAL_UINT32(freeBefore, freeNow());
+  // Back: byte for byte, listed with its seq (its place in the picker's order).
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Ok), static_cast<int>(pf::untrash(fs, 0x2a)));
+  TEST_ASSERT_EQUAL_STRING(before.c_str(), fileText(fs, pathOf(0x2a)).c_str());
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, kDel).c_str());
+  got = listOf(fs, dir, &c);
+  TEST_ASSERT_EQUAL_UINT32(1, c->count);
+  TEST_ASSERT_EQUAL_UINT32(0x2a, c->entries[0].id);
+  TEST_ASSERT_EQUAL_UINT32(m.seq, c->entries[0].seq);
+  TEST_ASSERT_EQUAL_UINT32(3, c->entries[0].tracks);
+  TEST_ASSERT_EQUAL_UINT32(0, got.trash);
+  Heap::release(c);
+  if (freeNow) TEST_ASSERT_EQUAL_UINT32(freeBefore, freeNow());
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+}  // namespace
+
+void test_trash_then_untrash_is_byte_identical() {
+  {
+    cutfs::CutFs fs;
+    CutDir dir(fs);
+    trashUntrash(fs, dir, nullptr);
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    TEST_ASSERT_EQUAL_UINT32(1, folderNames(fs).size());
+  }
+  {
+    FatCard card;
+    fatmodel::ModelFs fs;
+    ModelDir dir;
+    trashUntrash(fs, dir, freeClusters);
+  }
+}
+
+// A whole <id>.tmp beside the file (a listing kept it, or none ran since a cut): settled before the
+// rename, so no listing promotes it (the deleted playlist back). On another chain: removed; on the
+// file's: moved to a twin.
+void test_trash_settles_a_leftover_tmp_first() {
+  Library lib;
+  for (int shared = 0; shared < 2; ++shared) {
+    cutfs::CutFs fs;
+    CutDir dir(fs, true);
+    Draws draws{{0x2a}};
+    createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+    if (shared) {
+      fs.link(pathOf(0x2a), kTmp);
+    } else {
+      fs.put(kTmp, bytesOf(header(1, 0, 1, 7, "Road trip") + kFiles[5] + "\n"));  // whole
+    }
+    const playlist::Edited e = pf::trash(fs, 0x2a);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Ok), static_cast<int>(e.what));
+    TEST_ASSERT_FALSE(hasTmp(fs));
+    TEST_ASSERT_EQUAL_UINT32(shared ? 1u : 0u, twinsIn(fs));
+    playlist::Catalogue* c = nullptr;
+    const pf::Listed got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+    TEST_ASSERT_EQUAL_UINT32(0, c->count);
+    TEST_ASSERT_EQUAL_UINT32(0, got.promoted);
+    TEST_ASSERT_EQUAL_UINT32(1, got.purged);
+    TEST_ASSERT_FALSE(hasTmp(fs));
+    TEST_ASSERT_EQUAL_UINT32(0, namesEnding(fs, ".txt") + namesEnding(fs, ".del"));
+    // Shared: the .del on the twin's chain moved to the next twin, nothing freed.
+    TEST_ASSERT_EQUAL_UINT32(shared ? 2u : 0u, folderNames(fs).size());
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    Heap::release(c);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// A .del of the id already there (one a computer copied back, say): retired, then the rename.
+void test_trash_retires_a_stale_del() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  Draws draws{{0x2a}};
+  createIn(fs, dir, nullptr, "Road trip", {lib.id(0)}, lib.catalog, draws);
+  const std::string before = fileText(fs, pathOf(0x2a));
+  fs.put(kDel, bytesOf(header(0, 0, 0, 9, "Stale")));
+  const playlist::Edited e = pf::trash(fs, 0x2a);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Ok), static_cast<int>(e.what));
+  TEST_ASSERT_TRUE(fileText(fs, kDel) == before);
+  TEST_ASSERT_EQUAL_UINT32(1, folderNames(fs).size());
+  TEST_ASSERT_TRUE(fs.violations.empty());
+}
+
+void test_trash_and_untrash_refusals() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  // No file: Missing, no step, not touched.
+  playlist::Edited e = pf::trash(fs, 0x2a);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Missing), static_cast<int>(e.what));
+  TEST_ASSERT_FALSE(e.touched);
+  TEST_ASSERT_EQUAL_INT(0, fs.steps);
+  e = pf::trash(fs, 0);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Missing), static_cast<int>(e.what));
+  // Untrash with no .del: Missing; id 0: Nothing.
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Missing), static_cast<int>(pf::untrash(fs, 0x2a)));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Nothing), static_cast<int>(pf::untrash(fs, 0)));
+  // A .txt there (the delete taken back already, or a new file): Changed, nothing done.
+  Draws draws{{0x2a}};
+  createIn(fs, dir, nullptr, "Road trip", {lib.id(0)}, lib.catalog, draws);
+  fs.put(kDel, bytesOf(header(0, 0, 0, 9, "Stale")));
+  const std::vector<std::string> names = folderNames(fs);
+  const std::string txt = fileText(fs, pathOf(0x2a)), del = fileText(fs, kDel);
+  fs.steps = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Changed), static_cast<int>(pf::untrash(fs, 0x2a)));
+  TEST_ASSERT_EQUAL_INT(0, fs.steps);
+  TEST_ASSERT_TRUE(folderNames(fs) == names);
+  TEST_ASSERT_TRUE(fileText(fs, pathOf(0x2a)) == txt);
+  TEST_ASSERT_TRUE(fileText(fs, kDel) == del);
+  TEST_ASSERT_TRUE(fs.violations.empty());
+}
+
+// Every .del but the one the Undo record keeps, purged by the listing (up to 4 a listing); one on
+// its playlist's chain (a cut trash) moved to a twin, the playlist standing; one whose retire the
+// card refuses left for the next listing, which goes on.
+void test_listing_purges_all_but_kept() {
+  {
+    cutfs::CutFs fs;
+    CutDir dir(fs, true);
+    for (uint32_t id : {0x0au, 0x0bu, 0x0cu}) {
+      fs.put(std::string("/.player/playlists/0000000") + static_cast<char>('a' + (id - 0x0a)) + ".del",
+             bytesOf(header(0, 0, 0, id, "Gone")));
+    }
+    fs.put(pathOf(0x10), bytesOf(header(0, 0, 0, 1, "Kept")));
+    playlist::Catalogue* c = nullptr;
+    const pf::Listed got = listOf(fs, dir, &c, 0x0b);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+    TEST_ASSERT_EQUAL_UINT32(1, c->count);
+    TEST_ASSERT_EQUAL_UINT32(3, got.trash);
+    TEST_ASSERT_EQUAL_UINT32(2, got.purged);
+    const std::vector<std::string> left = folderNames(fs);
+    TEST_ASSERT_EQUAL_UINT32(2, left.size());
+    TEST_ASSERT_TRUE(std::find(left.begin(), left.end(), "0000000b.del") != left.end());
+    TEST_ASSERT_TRUE(std::find(left.begin(), left.end(), "00000010.txt") != left.end());
+    Heap::release(c);
+    // The record gone (keep 0): the last one too.
+    const pf::Listed next = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_UINT32(1, next.trash);
+    TEST_ASSERT_EQUAL_UINT32(1, next.purged);
+    TEST_ASSERT_EQUAL_UINT32(1, folderNames(fs).size());
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    Heap::release(c);
+  }
+  {
+    // Six: four purged by this listing, two by the next.
+    cutfs::CutFs fs;
+    CutDir dir(fs, true);
+    for (uint32_t id = 1; id <= 6; ++id) {
+      char p[40];
+      TEST_ASSERT_TRUE(pf::trashPath(id, p, sizeof(p)));
+      fs.put(p, bytesOf(header(0, 0, 0, id, "Gone")));
+    }
+    playlist::Catalogue* c = nullptr;
+    pf::Listed got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_UINT32(6, got.trash);
+    TEST_ASSERT_EQUAL_UINT32(4, got.purged);
+    Heap::release(c);
+    got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_UINT32(2, got.trash);
+    TEST_ASSERT_EQUAL_UINT32(2, got.purged);
+    TEST_ASSERT_TRUE(folderNames(fs).empty());
+    Heap::release(c);
+  }
+  {
+    // A cut trash: the .del on its playlist's chain. Moved to a twin (counted), the playlist listed
+    // (the delete undone by the cut), nothing freed.
+    Library lib;
+    cutfs::CutFs fs;
+    CutDir dir(fs, true);
+    Draws draws{{0x2a}};
+    createIn(fs, dir, nullptr, "Road trip", {lib.id(0)}, lib.catalog, draws);
+    const std::string before = fileText(fs, pathOf(0x2a));
+    fs.link(pathOf(0x2a), kDel);
+    playlist::Catalogue* c = nullptr;
+    const pf::Listed got = listOf(fs, dir, &c);
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+    TEST_ASSERT_EQUAL_UINT32(1, c->count);
+    TEST_ASSERT_EQUAL_UINT32(1, got.purged);
+    TEST_ASSERT_EQUAL_UINT32(1, got.twins);
+    TEST_ASSERT_TRUE(fs.shared(pathOf(0x2a), "/.player/playlists/0000002a.xl1"));
+    TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, kDel).c_str());
+    TEST_ASSERT_TRUE(fileText(fs, pathOf(0x2a)) == before);
+    Heap::release(c);
+  }
+  {
+    // Its retire refused: left, the listing Ok all the same; the next one purges it.
+    cutfs::CutFs cut;
+    CutDir dir(cut, true);
+    cut.put(kDel, bytesOf(header(0, 0, 0, 1, "Gone")));
+    faultfs::FaultFs fs(cut);
+    fs.noRemove.fail = -1;
+    playlist::Catalogue* c = nullptr;
+    pf::Listed got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+    TEST_ASSERT_EQUAL_UINT32(1, got.trash);
+    TEST_ASSERT_EQUAL_UINT32(0, got.purged);
+    TEST_ASSERT_EQUAL_UINT32(1, folderNames(cut).size());
+    Heap::release(c);
+    // ... and its question failing: the same.
+    fs.noRemove.fail = 0;
+    fs.noEntry.fail = 1;
+    got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got));
+    TEST_ASSERT_EQUAL_UINT32(0, got.purged);
+    TEST_ASSERT_EQUAL_UINT32(1, folderNames(cut).size());
+    Heap::release(c);
+    got = listOf(fs, dir, &c);
+    TEST_ASSERT_EQUAL_UINT32(1, got.purged);
+    TEST_ASSERT_TRUE(folderNames(cut).empty());
+    TEST_ASSERT_TRUE(cut.violations.empty());
+    Heap::release(c);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+namespace {
+
+// The old files a delete starts from: three lines; three with a whole leftover tmp of its own on
+// another chain; one sharing a twin's chain; three with a stale .del on a chain of its own (a
+// computer's copy: the retire removes it); three with a .del on the file's own chain (a rename cut
+// half way: the retire moves it to a twin).
+std::vector<Start> trashStarts(const Library& lib) {
+  std::vector<Start> v;
+  const std::vector<Start> all = starts(lib);
+  v.push_back(all[0]);
+  v.push_back({"3 lines and a leftover tmp",
+               [](cutfs::CutFs& cut, const Library&) {
+                 cut.put(pathOf(0x2a), bytesOf(header(3, 0, 3, 1, "Road trip") + kFiles[0] + "\n" + kFiles[3] + "\n" +
+                                               kFiles[1] + "\n"));
+                 cut.put(kTmp, bytesOf(header(1, 0, 1, 7, "Road trip") + kFiles[5] + "\n"));
+               },
+               {}});
+  v.push_back(all[3]);
+  v.push_back({"3 lines and a stale .del",
+               [all](cutfs::CutFs& cut, const Library& l) {
+                 all[0].put(cut, l);
+                 cut.put(kDel, bytesOf(header(0, 0, 0, 9, "Stale")));
+               },
+               {}});
+  v.push_back({"3 lines and a half rename's .del",
+               [all](cutfs::CutFs& cut, const Library& l) {
+                 all[0].put(cut, l);
+                 cut.link(pathOf(0x2a), kDel);
+               },
+               {}});
+  return v;
+}
+
+// After a cut, the next boot's listing (`keep`): the playlist whole with its old bytes, or none and
+// no .txt, .tmp or .del of it (but the .del `keep` names); the twins counted as left; nothing freed.
+// Returns whether the playlist was listed.
+bool listedAfter(const cutfs::CutFs& cut, cutfs::Variant v, uint32_t keep, const std::string& old,
+                 const Library& lib, const char* msg) {
+  cutfs::CutFs next = cut.reboot(v);
+  CutDir nextDir(next, true);
+  playlist::Catalogue* c = nullptr;
+  const pf::Listed got = listOf(next, nextDir, &c, keep);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(pf::Listed::Got::Ok), static_cast<int>(got.got), msg);
+  const bool listed = c->count == 1;
+  if (listed) {
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0x2a, c->entries[0].id, msg);
+    TEST_ASSERT_TRUE_MESSAGE(fileText(next, pathOf(0x2a)) == old, msg);
+    playlist::Doc* doc = nullptr;
+    const playlist::Read r =
+        pf::load(next, 0x2a, lib.catalog, secondsOf, nullptr, 0, gWork, Heap::alloc, Heap::release, &doc);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(playlist::Opened::Ok), static_cast<int>(r.got), msg);
+    Heap::release(doc);
+  } else {
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, c->count, msg);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, namesEnding(next, ".txt"), msg);
+    if (keep) {
+      TEST_ASSERT_TRUE_MESSAGE(fileText(next, kDel) == old, msg);
+    } else {
+      TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, namesEnding(next, ".del"), msg);
+    }
+  }
+  TEST_ASSERT_FALSE_MESSAGE(hasTmp(next), msg);
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(twinsIn(next), got.twins, msg);
+  TEST_ASSERT_TRUE_MESSAGE(next.violations.empty(), msg);
+  Heap::release(c);
+  return listed;
+}
+
+}  // namespace
+
+// A power cut at every step of a delete (prepareTmp()'s, a stale .del's, the rename's two directory
+// writes) and once it is done (the toast up: the record lost with the RAM), the card as the next
+// boot finds it three ways: the next listing (no record: keep 0) shows the playlist whole, or none
+// and no .txt, .tmp or .del of it left (the twins a shared chain leaves counted); never a chain
+// another name uses freed; both seen.
+void test_trash_cut_at_every_step() {
+  Library lib;
+  const cutfs::Variant variants[] = {cutfs::Variant::InOrder, cutfs::Variant::LoseUnsynced, cutfs::Variant::Torn};
+  for (const Start& start : trashStarts(lib)) {
+    std::string old;
+    long steps = 0;
+    bool stale = false;
+    {
+      cutfs::CutFs fs;
+      start.put(fs, lib);
+      old = fileText(fs, pathOf(0x2a));
+      stale = fileText(fs, kDel) != "(none)";
+      fs.steps = 0;
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(playlist::Edited::What::Ok),
+                                    static_cast<int>(pf::trash(fs, 0x2a).what), start.what);
+      steps = fs.steps;
+    }
+    // (A stale .del's retire is cut too: its remove, or its rename to a twin, then the rename's two.)
+    TEST_ASSERT_TRUE_MESSAGE(steps >= (stale ? 3 : 2), start.what);
+    int oldSeen = 0, goneSeen = 0;
+    for (long k = 1; k <= steps + 1; ++k) {
+      cutfs::CutFs fs;
+      start.put(fs, lib);
+      fs.steps = 0;
+      fs.cutAt = k;  // (steps + 1: after it)
+      const playlist::Edited e = pf::trash(fs, 0x2a);
+      char msg[96];
+      std::snprintf(msg, sizeof(msg), "%s: cut at step %ld of %ld", start.what, k, steps);
+      TEST_ASSERT_TRUE_MESSAGE((e.what == playlist::Edited::What::Ok) == (k > steps), msg);
+      TEST_ASSERT_TRUE_MESSAGE(fs.violations.empty(), msg);
+      for (cutfs::Variant v : variants) {
+        std::snprintf(msg, sizeof(msg), "%s: cut at step %ld of %ld, variant %d", start.what, k, steps,
+                      static_cast<int>(v));
+        if (listedAfter(fs, v, 0, old, lib, msg)) {
+          ++oldSeen;
+        } else {
+          ++goneSeen;
+        }
+      }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(oldSeen > 0, start.what);
+    TEST_ASSERT_TRUE_MESSAGE(goneSeen > 0, start.what);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// A power cut at every step of a delete's Undo: with the record kept (a listing that keeps the
+// .del), the playlist whole or its .del kept; without it, the playlist whole or gone; both seen.
+void test_untrash_cut_at_every_step() {
+  Library lib;
+  const cutfs::Variant variants[] = {cutfs::Variant::InOrder, cutfs::Variant::LoseUnsynced, cutfs::Variant::Torn};
+  for (const Start& start : trashStarts(lib)) {
+    std::string old;
+    long steps = 0;
+    const auto trashed = [&](cutfs::CutFs& fs) {
+      start.put(fs, lib);
+      old = fileText(fs, pathOf(0x2a));
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(playlist::Edited::What::Ok),
+                                    static_cast<int>(pf::trash(fs, 0x2a).what), start.what);
+    };
+    {
+      cutfs::CutFs fs;
+      trashed(fs);
+      fs.steps = 0;
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Ok), static_cast<int>(pf::untrash(fs, 0x2a)), start.what);
+      steps = fs.steps;
+      TEST_ASSERT_TRUE_MESSAGE(fileText(fs, pathOf(0x2a)) == old, start.what);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(steps >= 2, start.what);
+    int backSeen = 0, keptSeen = 0, goneSeen = 0;
+    for (long k = 1; k <= steps; ++k) {
+      cutfs::CutFs fs;
+      trashed(fs);
+      fs.steps = 0;
+      fs.cutAt = k;
+      char msg[96];
+      std::snprintf(msg, sizeof(msg), "%s: cut at step %ld of %ld", start.what, k, steps);
+      TEST_ASSERT_TRUE_MESSAGE(pf::untrash(fs, 0x2a) != Undid::Ok, msg);
+      for (cutfs::Variant v : variants) {
+        std::snprintf(msg, sizeof(msg), "%s: cut at step %ld of %ld, variant %d, kept", start.what, k, steps,
+                      static_cast<int>(v));
+        if (listedAfter(fs, v, 0x2a, old, lib, msg)) {
+          ++backSeen;
+        } else {
+          ++keptSeen;
+        }
+        std::snprintf(msg, sizeof(msg), "%s: cut at step %ld of %ld, variant %d, not kept", start.what, k, steps,
+                      static_cast<int>(v));
+        if (listedAfter(fs, v, 0, old, lib, msg)) {
+          ++backSeen;
+        } else {
+          ++goneSeen;
+        }
+      }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(backSeen > 0, start.what);
+    TEST_ASSERT_TRUE_MESSAGE(keptSeen > 0, start.what);
+    TEST_ASSERT_TRUE_MESSAGE(goneSeen > 0, start.what);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// A card that refuses one call: a question (CardFailed, nothing done), the rename (Failed, the
+// playlist stands), a rename cut half way (Failed, its .del retired at once to a twin: the playlist
+// stands and the next listing lists it), a leftover tmp's remove (CardFailed).
+void test_trash_on_a_failing_card() {
+  Library lib;
+  enum Knob { Entry, Rename, HalfRename, TmpRemove, kKnobs };
+  const char* const names[] = {"noEntry", "noRename", "halfRename", "noRemove (the leftover tmp)"};
+  for (int k = 0; k < kKnobs; ++k) {
+    const char* msg = names[k];
+    cutfs::CutFs cut;
+    CutDir dir(cut, true);
+    Draws draws{{0x2a}};
+    createIn(cut, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+    const std::string old = fileText(cut, pathOf(0x2a));
+    if (k == TmpRemove) cut.put(kTmp, bytesOf("a leftover\n"));
+    const std::vector<std::string> before = folderNames(cut);
+    faultfs::FaultFs fs(cut);
+    if (k == Entry) fs.noEntry.fail = 1;
+    if (k == Rename) fs.noRename.fail = 1;
+    if (k == HalfRename) fs.halfRename.fail = 1;
+    if (k == TmpRemove) fs.noRemove.fail = 1;
+    const playlist::Edited e = pf::trash(fs, 0x2a);
+    const playlist::Edited::What want = k == Entry || k == TmpRemove ? playlist::Edited::What::CardFailed
+                                                                     : playlist::Edited::What::Failed;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(want), static_cast<int>(e.what), msg);
+    TEST_ASSERT_EQUAL_MESSAGE(k != Entry, e.touched, msg);
+    TEST_ASSERT_TRUE_MESSAGE(fileText(cut, pathOf(0x2a)) == old, msg);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, namesEnding(cut, ".del"), msg);
+    if (k == HalfRename) {
+      TEST_ASSERT_TRUE_MESSAGE(cut.shared(pathOf(0x2a), "/.player/playlists/0000002a.xl1"), msg);
+    } else {
+      TEST_ASSERT_TRUE_MESSAGE(folderNames(cut) == before, msg);
+    }
+    // The next listing: the playlist, whole.
+    playlist::Catalogue* c = nullptr;
+    listOf(cut, dir, &c);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, c->count, msg);
+    Heap::release(c);
+    TEST_ASSERT_TRUE_MESSAGE(fileText(cut, pathOf(0x2a)) == old, msg);
+    TEST_ASSERT_TRUE_MESSAGE(cut.violations.empty(), msg);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, cut.openNow, msg);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// A delete's Undo on a card that refuses one call: a question or the rename (the .del untouched: a
+// second try puts it back), a rename cut half way (Ok: the playlist back, its .del moved to a twin;
+// a second try finds the .txt: Changed, nothing done).
+void test_untrash_on_a_failing_card() {
+  Library lib;
+  enum Knob { Entry, Rename, HalfRename, kKnobs };
+  const char* const names[] = {"noEntry", "noRename", "halfRename"};
+  for (int k = 0; k < kKnobs; ++k) {
+    const char* msg = names[k];
+    cutfs::CutFs cut;
+    CutDir dir(cut, true);
+    Draws draws{{0x2a}};
+    createIn(cut, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+    const std::string old = fileText(cut, pathOf(0x2a));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Ok), static_cast<int>(pf::trash(cut, 0x2a).what));
+    faultfs::FaultFs fs(cut);
+    if (k == Entry) fs.noEntry.fail = 1;
+    if (k == Rename) fs.noRename.fail = 1;
+    if (k == HalfRename) fs.halfRename.fail = 1;
+    const Undid u = pf::untrash(fs, 0x2a);
+    if (k == HalfRename) {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Ok), static_cast<int>(u), msg);
+      TEST_ASSERT_TRUE_MESSAGE(fileText(cut, pathOf(0x2a)) == old, msg);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE("(none)", fileText(cut, kDel).c_str(), msg);
+      TEST_ASSERT_TRUE_MESSAGE(cut.shared(pathOf(0x2a), "/.player/playlists/0000002a.xl1"), msg);
+      const std::vector<std::string> now = folderNames(cut);
+      cut.steps = 0;
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Changed), static_cast<int>(pf::untrash(cut, 0x2a)), msg);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(0, cut.steps, msg);
+      TEST_ASSERT_TRUE_MESSAGE(folderNames(cut) == now, msg);
+    } else {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(k == Entry ? Undid::CardFailed : Undid::Failed),
+                                    static_cast<int>(u), msg);
+      TEST_ASSERT_EQUAL_STRING_MESSAGE("(none)", fileText(cut, pathOf(0x2a)).c_str(), msg);
+      TEST_ASSERT_TRUE_MESSAGE(fileText(cut, kDel) == old, msg);
+      TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, folderNames(cut).size(), msg);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Ok), static_cast<int>(pf::untrash(cut, 0x2a)), msg);
+      TEST_ASSERT_TRUE_MESSAGE(fileText(cut, pathOf(0x2a)) == old, msg);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(cut.violations.empty(), msg);
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+namespace {
+
+// A rename cut half way leaves <id>.txt and <id>.del on one chain; replace()'s remove of the old
+// file asks only the tmp and the twins, so the next write to the playlist retires the .del first
+// (io::settleTrash()), before any listing would. `faulty` (FaultFs or ModelFaults) over `plain`;
+// `chainsOk`: no chain a name uses freed. `which`: (a) a half trash() whose retire is refused too,
+// then add(); (b) the same, then undoAdd(); (c) a half untrash() whose retire is refused, then add();
+// (d) a .del on a chain of its own beside the live file (a computer's copy), then add(); (e)
+// settleTrash()'s question failing: the add CardFailed, nothing written.
+template <class Faulty>
+void halfRenameThenWrite(tagstore::Fs& plain, Faulty& faulty, pf::Dir& dir, int which,
+                         const std::function<bool()>& chainsOk, const char* msg) {
+  Library lib;
+  Draws draws{{0x2a}};
+  TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Made::What::Ok),
+                                static_cast<int>(createIn(plain, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)},
+                                                          lib.catalog, draws).what),
+                                msg);
+  const std::string made = fileText(plain, pathOf(0x2a));
+  pf::AddUndo u;
+  if (which == 1) {
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Added::What::Ok),
+                                  static_cast<int>(addTo(plain, nullptr, 0x2a, {lib.id(1)}, lib.catalog, &u).what), msg);
+  }
+  const std::string before = fileText(plain, pathOf(0x2a));
+  if (which <= 2) {
+    if (which == 2) {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(playlist::Edited::What::Ok),
+                                    static_cast<int>(pf::trash(plain, 0x2a).what), msg);
+    }
+    // The rename cut half way, and the retire's own rename refused: both names on one chain.
+    faulty.noRename.skip = 1;
+    faulty.noRename.fail = 1;
+    faulty.halfRename.fail = 1;
+    if (which == 2) {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Failed), static_cast<int>(pf::untrash(faulty, 0x2a)), msg);
+    } else {
+      TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(playlist::Edited::What::Failed),
+                                    static_cast<int>(pf::trash(faulty, 0x2a).what), msg);
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(plain.firstCluster(pathOf(0x2a).c_str()), plain.firstCluster(kDel), msg);
+    TEST_ASSERT_TRUE_MESSAGE(plain.firstCluster(kDel) != 0, msg);
+  } else if (which == 3) {
+    writeFile(plain, kDel, header(1, 0, 1, 9, "A copy") + kFiles[2] + "\n");
+  }
+  TEST_ASSERT_TRUE_MESSAGE(fileText(plain, pathOf(0x2a)) == before, msg);
+  TEST_ASSERT_TRUE_MESSAGE(chainsOk(), msg);
+  if (which == 4) {
+    faulty.noEntry.fail = 1;
+    const Added a = addTo(faulty, nullptr, 0x2a, {lib.id(2)}, lib.catalog);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Added::What::CardFailed), static_cast<int>(a.what), msg);
+    TEST_ASSERT_FALSE_MESSAGE(a.touched, msg);
+    TEST_ASSERT_TRUE_MESSAGE(fileText(plain, pathOf(0x2a)) == before, msg);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("(none)", fileText(plain, kTmp).c_str(), msg);
+  } else if (which == 1) {
+    // (Before any listing.)
+    uint32_t bytes = 0;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Undid::Ok), static_cast<int>(undoIn(plain, u, &bytes)), msg);
+    TEST_ASSERT_TRUE_MESSAGE(fileText(plain, pathOf(0x2a)) == made, msg);
+  } else {
+    const Added a = addTo(plain, nullptr, 0x2a, {lib.id(2)}, lib.catalog);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(Added::What::Ok), static_cast<int>(a.what), msg);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(3, a.tracks, msg);
+  }
+  TEST_ASSERT_TRUE_MESSAGE(chainsOk(), msg);
+  if (which != 4) TEST_ASSERT_EQUAL_STRING_MESSAGE("(none)", fileText(plain, kDel).c_str(), msg);
+  playlist::Catalogue* c = nullptr;
+  listOf(plain, dir, &c);
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, c->count, msg);
+  Heap::release(c);
+  TEST_ASSERT_TRUE_MESSAGE(chainsOk(), msg);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(0, Heap::live, msg);
+}
+
+}  // namespace
+
+void test_a_half_rename_never_frees_a_chain() {
+  const char* const names[] = {"(a) a half trash, then an add", "(b) a half trash, then an add's Undo",
+                               "(c) a half untrash, then an add", "(d) a computer's .del beside it, then an add",
+                               "(e) the .del's question failing"};
+  for (int which = 0; which < 5; ++which) {
+    {
+      cutfs::CutFs cut;
+      CutDir dir(cut, true);
+      faultfs::FaultFs faulty(cut);
+      halfRenameThenWrite(cut, faulty, dir, which, [&cut] { return cut.violations.empty(); }, names[which]);
+    }
+    {
+      FatCard card;
+      fatmodel::ModelFs model;
+      ModelDir dir;
+      TEST_ASSERT_TRUE(dir.make(playlist::kFolder));
+      const uint32_t empty = freeClusters();
+      plfix::ModelFaults faulty(model);
+      halfRenameThenWrite(model, faulty, dir, which, [empty] { return freeClusters() + folderClusters() == empty; },
+                          names[which]);
+    }
+  }
+  // A playlist on a twin's chain, deleted: its .del shares the twin's chain. The listing the record
+  // keeps it for leaves both; the next one moves the .del to another twin: the twin never removed
+  // while the .del names its chain.
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  putSharingATwin(fs, lib);
+  const std::string xl1 = "/.player/playlists/0000002a.xl1";
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(playlist::Edited::What::Ok), static_cast<int>(pf::trash(fs, 0x2a).what));
+  TEST_ASSERT_TRUE(fs.shared(kDel, xl1));
+  playlist::Catalogue* c = nullptr;
+  pf::Listed got = listOf(fs, dir, &c, 0x2a);
+  TEST_ASSERT_EQUAL_UINT32(0, got.purged);
+  TEST_ASSERT_EQUAL_UINT32(1, got.twins);
+  TEST_ASSERT_TRUE(fs.shared(kDel, xl1));
+  Heap::release(c);
+  got = listOf(fs, dir, &c);
+  TEST_ASSERT_EQUAL_UINT32(1, got.purged);
+  TEST_ASSERT_EQUAL_UINT32(2, got.twins);
+  TEST_ASSERT_TRUE(fs.shared(xl1, "/.player/playlists/0000002a.xl2"));
+  TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, kDel).c_str());
+  TEST_ASSERT_TRUE(fs.violations.empty());
+  Heap::release(c);
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// ---- the picker's New taken back; a rename's Undo ----
+
+// Only while the file is as it was made: then trash()ed (no record: the next listing purges it).
+void test_unmake_trashes_only_as_made() {
+  Library lib;
+  for (int k = 0; k < 6; ++k) {
+    cutfs::CutFs fs;
+    CutDir dir(fs, true);
+    Draws draws{{0x2a}};
+    const Made m = createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Made::What::Ok), static_cast<int>(m.what));
+    pf::AddUndo made;
+    made.id = m.id;
+    made.newHeader = m.header;
+    made.newBytes = m.bytes;
+    made.newSeq = m.seq;
+    made.newTracks = m.tracks;
+    Undid want = Undid::Changed;
+    if (k == 0) {
+      want = Undid::Ok;
+    } else if (k == 1) {  // an add to it
+      TEST_ASSERT_EQUAL_INT(static_cast<int>(Added::What::Ok),
+                            static_cast<int>(addTo(fs, nullptr, 0x2a, {lib.id(1)}, lib.catalog).what));
+    } else if (k == 2) {  // a byte appended by a computer
+      std::vector<uint8_t> b = fs.bytes(pathOf(0x2a));
+      b.push_back('\n');
+      fs.put(pathOf(0x2a), b);
+    } else if (k == 3) {  // its seq alone (the size and the header's length kept)
+      std::vector<uint8_t> b = fs.bytes(pathOf(0x2a));
+      TEST_ASSERT_EQUAL_UINT8('1', b[25]);  // "mstream-playlist 1 2 0 2 1 Road trip"
+      b[25] = '3';
+      fs.put(pathOf(0x2a), b);
+    } else if (k == 4) {
+      TEST_ASSERT_TRUE(fs.remove(pathOf(0x2a).c_str()));
+      want = Undid::Missing;
+    } else {
+      made.id = 0;
+      want = Undid::Nothing;
+    }
+    const std::string before = fileText(fs, pathOf(0x2a));
+    const std::vector<std::string> names = folderNames(fs);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(static_cast<int>(want), static_cast<int>(pf::unmake(fs, made, gWork)),
+                                  std::to_string(k).c_str());
+    if (want == Undid::Ok) {
+      TEST_ASSERT_EQUAL_STRING("(none)", fileText(fs, pathOf(0x2a)).c_str());
+      TEST_ASSERT_TRUE(fileText(fs, kDel) == before);
+      playlist::Catalogue* c = nullptr;
+      const pf::Listed got = listOf(fs, dir, &c);
+      TEST_ASSERT_EQUAL_UINT32(0, c->count);
+      TEST_ASSERT_EQUAL_UINT32(1, got.purged);
+      TEST_ASSERT_TRUE(folderNames(fs).empty());
+      Heap::release(c);
+    } else {
+      TEST_ASSERT_TRUE(fileText(fs, pathOf(0x2a)) == before);
+      TEST_ASSERT_TRUE(folderNames(fs) == names);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, fs.openNow);
+    TEST_ASSERT_TRUE(fs.violations.empty());
+  }
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
+// An Undo record's name written in place of the file's (a rename's Undo: lib/core PlaylistRewrite):
+// the body and the counts as the record says; a name that isn't one: nothing written.
+void test_undo_add_writes_a_name() {
+  Library lib;
+  cutfs::CutFs fs;
+  CutDir dir(fs, true);
+  Draws draws{{0x2a}};
+  createIn(fs, dir, nullptr, "Road trip", {lib.id(0), lib.id(3)}, lib.catalog, draws);
+  pf::AddUndo u;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Added::What::Ok),
+                        static_cast<int>(addTo(fs, nullptr, 0x2a, {lib.id(1)}, lib.catalog, &u).what));
+  const std::string added = fileText(fs, pathOf(0x2a));
+  for (const char* bad : {"", " Kitchen", "Kitchen "}) {
+    fs.steps = 0;
+    uint32_t bytes = 7;
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Failed), static_cast<int>(pf::undoAdd(fs, u, gWork, &bytes, bad)));
+    TEST_ASSERT_EQUAL_INT(0, fs.steps);
+    TEST_ASSERT_EQUAL_UINT32(0, bytes);
+    TEST_ASSERT_TRUE(fileText(fs, pathOf(0x2a)) == added);
+  }
+  uint32_t bytes = 0;
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(Undid::Ok), static_cast<int>(pf::undoAdd(fs, u, gWork, &bytes, "Kitchen")));
+  const std::string want = header(2, 0, 2, 1, "Kitchen") + kFiles[0] + "\n" + kFiles[3] + "\n";
+  TEST_ASSERT_EQUAL_STRING(want.c_str(), fileText(fs, pathOf(0x2a)).c_str());
+  TEST_ASSERT_EQUAL_UINT32(want.size(), bytes);
+  playlist::Catalogue* c = nullptr;
+  listOf(fs, dir, &c);
+  TEST_ASSERT_EQUAL_STRING("Kitchen", c->entries[0].name);
+  TEST_ASSERT_EQUAL_UINT32(1, c->entries[0].seq);
+  TEST_ASSERT_EQUAL_UINT32(2, c->entries[0].tracks);
+  Heap::release(c);
+  TEST_ASSERT_FALSE(hasTmp(fs));
+  TEST_ASSERT_TRUE(fs.violations.empty());
+  TEST_ASSERT_EQUAL_INT(0, Heap::live);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_no_folder_lists_nothing);
@@ -1920,5 +2503,20 @@ int main(int, char**) {
   RUN_TEST(test_undo_add_refuses_a_changed_file);
   RUN_TEST(test_undo_add_cut_at_every_step);
   RUN_TEST(test_undo_add_on_a_failing_card);
+  RUN_TEST(test_create_skips_a_trashed_id);
+  RUN_TEST(test_create_reports_its_header);
+  RUN_TEST(test_taken_by_trims_and_folds);
+  RUN_TEST(test_trash_then_untrash_is_byte_identical);
+  RUN_TEST(test_trash_settles_a_leftover_tmp_first);
+  RUN_TEST(test_trash_retires_a_stale_del);
+  RUN_TEST(test_trash_and_untrash_refusals);
+  RUN_TEST(test_listing_purges_all_but_kept);
+  RUN_TEST(test_trash_cut_at_every_step);
+  RUN_TEST(test_untrash_cut_at_every_step);
+  RUN_TEST(test_trash_on_a_failing_card);
+  RUN_TEST(test_untrash_on_a_failing_card);
+  RUN_TEST(test_a_half_rename_never_frees_a_chain);
+  RUN_TEST(test_unmake_trashes_only_as_made);
+  RUN_TEST(test_undo_add_writes_a_name);
   return UNITY_END();
 }

@@ -1797,7 +1797,7 @@ each, about 1-2 minutes for 20,000 files through a USB reader
 | `/music/**` folders | create; remove only OWNED folders that are empty (OWNED in the ledger, or a folder op of the current plan: 2.12.5) | none | anything |
 | `/music` itself | create if missing | read | anything |
 | `/.mstream/**` | everything | **read only** (except as the sync agent: 2.12.4) | may delete it all (the device then scans; the software then sees a card with no ledger) |
-| `/.player/**` | **read only**; it relies on `device.txt` and the play log (`plays*.jnl`, 2.20) alone, and never reads the listening stats' files (`stats.bin`, `stats-<gen>.bin`: 2.12.6) | everything | may delete it all (the device rebuilds its caches; the log's plays not yet read are lost, and so is the listening stats' history, which the device can't rebuild: the plays its trims removed are counted nowhere else on the card, mStream keeping its own record of them; and so are the playlists made on the player, `playlists/` (2.12.6), which are primary data as `stats.bin` is: made on the device, kept nowhere else) |
+| `/.player/**` | **read only**; it relies on `device.txt` and the play log (`plays*.jnl`, 2.20) alone, and never reads the listening stats' files (`stats.bin`, `stats-<gen>.bin`: 2.12.6) | everything | may delete it all (the device rebuilds its caches; the log's plays not yet read are lost, and so is the listening stats' history, which the device can't rebuild: the plays its trims removed are counted nowhere else on the card, mStream keeping its own record of them; and so are the playlists made on the player, `playlists/` (2.12.6), which are primary data as `stats.bin` is: made on the device, kept nowhere else; since the playlists' step 2c, 2026-12-09, a `<8 hex>.del` there is one deleted on the player, kept for its Undo until a listing of the folder purges it) |
 | anything else on the card | never | never | anything |
 
 - **A file the listener changed** stops being the software's at the next
@@ -2082,7 +2082,36 @@ device MUST NOT write `/.mstream` in any other role.
   only by a settle of its own playlist's tmp, a listing's or a failed
   swap's, and only once it shares no chain: those a disk check parts
   stay, counted, until then). Never torn: test_playlist_files cuts an
-  add and an Undo at every step of their writes. The software doesn't
+  add and an Undo at every step of their writes. *Since 2026-12-09* (the
+  playlists' step 2c) a playlist page's edits (a Remove of rows, a move,
+  a rename) and the Undo of a Remove or a rename rewrite `<id>.txt` the
+  same way, through `<id>.tmp` and `replace()`: the file's own bytes
+  copied by offset (a line the library doesn't list kept as it is,
+  moving with the line after it, and staying where it was when that one
+  is removed), every line ended with "\n", the seq kept; a Remove's Undo
+  writes its rows back by the library's paths, each where it was. A
+  delete renames `<id>.txt` to `<id>.del` (a leftover `<id>.tmp` settled
+  first, a stale `<id>.del` retired), and its Undo renames it back: its
+  bytes, its seq and so its place as they were; the Undo of a new
+  playlist made from the playlist picker renames it `<id>.del` too,
+  while it is as made. The next listing purges every `<id>.del` but the
+  one the device's Undo record keeps (up to 4 a listing; the rest wait
+  for the next) through `tagstore::retire()`: removed, or renamed to the
+  next twin when its chain is still in use, its `<id>.txt`'s, its tmp's
+  or a twin's (a rename frees nothing). A new playlist's id is never one
+  an `<id>.del` holds. A delete's rename, or its Undo's, cut half way
+  (both names on one chain) is settled at once, the `.del` retired to a
+  twin and the playlist standing (a retire refused there leaves it to
+  the next write, or to a listing once no Undo record keeps it: an
+  Undo's that failed so keeps its record); and every write to a live
+  `<id>.txt` (an add, an edit, an Undo) first retires an `<id>.del`
+  beside it (`io::settleTrash()`), since `replace()`'s remove of the
+  old file asks only the tmp and the twins, and would free the chain the
+  `.del` still names. Never torn, no chain in use freed:
+  test_playlist_files cuts a delete and its Undo at every step (a stale
+  `.del` and a half rename's among the starts) and writes after a half
+  rename (test_a_half_rename_never_frees_a_chain); test_playlist_rewrite
+  cuts an edit and a Remove's Undo at every step. The software doesn't
   read them (2.11's row).
 - **`device.txt`** is written through `device.tmp` and a rename.
 - **A cut inside one of these renames** (2.12.1, "Cut renames") leaves
@@ -4185,11 +4214,15 @@ falls from about 50 ms to about 2 ms (ESTIMATED, metascan section 5.2).
 | qfp checks (only after a PC wrote times the skew rule can't explain) | none | at most about 2.7 min once |
 | The update step's pause (3.4.2) | under 0.1 s | about 9-12 s idle, 11-14 s while an MP3 plays (a 20k-line queue; a full one since the cap is about 1-1.5 s less) |
 | MPDJ's whole-file check | none (MPDJ v2 has none: each slot is checked as it is read, AUTODJ-INDEX.md 8.5) | none (v1's DJNB check was 3.5-5 s of reads, 6 MB) |
-| The player's playlists listed (2026-12-08, the playlists' step 2a: at the Playlists view's way in, or a name pad's open with no list held; since step 2b at the playlist picker's way in too, at an add with no list held (the console's `Ya`), and again by a Playlists view under the picker once it goes, a pick or its ✕; at the listener's act, not the boot) | ms (a few playlists) | about 0.4-1 s at the cap of 200 playlists (each file's open, 2-5 ms, and its first sector) |
+| The player's playlists listed (2026-12-08, the playlists' step 2a: at the Playlists view's way in, or a name pad's open with no list held; since step 2b at the playlist picker's way in too, at an add with no list held (the console's `Ya`), and again by a Playlists view under the picker once it goes, a pick or its ✕; since step 2c at a rename with no list held too (the console's `Yr`); at the listener's act, not the boot) | ms (a few playlists) | about 0.4-1 s at the cap of 200 playlists (each file's open, 2-5 ms, and its first sector) |
 | A playlist's page read (its file whole, a `findTrack` a line, as the queue's) | about 60-70 ms at 500 lines | about 0.5 s at the cap of 5,000 lines |
 | A playlist saved (its tmp in 4 KB pieces, the sync, the rename) | ms | about 0.4 s of writes at 5,000 tracks, with the sync and the rename |
 | An add to a playlist (2026-12-09, the playlists' step 2b: its file read twice, once to find what is in it already and once to copy it, and written once through its tmp; at the picker's pick) | about 0.07-0.14 s into 50 lines, 0.15-0.25 s into 500 | about 1.1 s into a playlist near 5,000 lines |
 | Its Undo (the file read once and written once through its tmp) | less than the add into the same file (read once, not twice) | about 0.8 s near the cap |
+| A playlist's edit (2026-12-09, the playlists' step 2c: a Remove, a move up or down, or a rename, written at its tap: the file read once and written once through its tmp, its own bytes copied by offset, then the swap) | about 0.06-0.12 s at 50 lines (mostly the swap's fixed part: the opens, the sync, `replace()`'s questions), 0.12-0.2 s at 500 | about 0.85-1.0 s near 5,000 lines (the read about 0.33 s, the write about 0.45 s); a second tap made and lifted inside it isn't seen |
+| Its Undo (a Remove's: the file read once and written once, its rows back by the library's paths; a rename's: as an add's Undo) | as the edit | about 0.9-1.0 s near the cap (a rename's about 0.8 s, as an add's Undo) |
+| A delete, and its Undo (a rename aside, and back: the file isn't read) | about 20-40 ms; its Undo about 10-30 ms | the same |
+| A listing's purge of a deleted playlist's file (each `<id>.del` but the one the Undo keeps, up to 4 a listing) | about 25-60 ms each, in that listing | the same |
 
 If L2 measures more than 3 s for the queue, a binary fast path (track ids
 saved with the index's build stamp, used when the stamp matches) can come

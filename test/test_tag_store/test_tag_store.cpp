@@ -5,7 +5,8 @@
 // D with its device sections against N1's writer byte for byte, the merged
 // view's precedence (D, the chunks before the walk, the walk's two runs, the
 // chunks after it), the journals' torn tails and stale bases, Rescan and a
-// new parser, the cut-rename rule (twins until a disk check), a power cut at
+// new parser, the cut-rename rule (twins until a disk check; a name given up
+// by retire(), moved to a twin when a chain in use is its), a power cut at
 // every write, sync, remove and rename of a session (a rename cut between its
 // two directory writes included) in three ways (the steps before it, the
 // unsynced writes lost, the cut write torn) with the recovery itself cut
@@ -1922,6 +1923,157 @@ void test_collect_twins_says_when_the_card_failed_a_question() {
   }
 }
 
+// retire(): a name given up (a playlist's trash, "<stem>.del") removed, or moved to a twin when
+// X, X.tmp or a twin still uses its chain (a cut rename left it there): never a chain in use
+// freed; a question the card fails, or no twin name free, does nothing.
+void test_retire_unshared_removed() {
+  const ts::Names n{"/p/x.txt", "/p/x.tmp", "/p/x"};
+  CutFs fs;
+  fs.put("/p/x.txt", {1, 2, 3});
+  fs.put("/p/x.del", {4, 5});
+  fs.put("/p/x.tmp", {6});  // (on chains of their own)
+  fs.put("/p/x.xl1", {7});
+  TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+  TEST_ASSERT_FALSE(fs.exists("/p/x.del"));
+  TEST_ASSERT_TRUE(fs.bytes("/p/x.txt") == std::vector<uint8_t>({1, 2, 3}));
+  TEST_ASSERT_EQUAL_size_t(3, fs.names().size());
+  TEST_ASSERT_TRUE(fs.violations.empty());
+  // An empty file has no chain to share: removed.
+  fs.put("/p/x.del", {});
+  fs.link("/p/x.del", "/p/x.xl2");
+  TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+  TEST_ASSERT_FALSE(fs.exists("/p/x.del"));
+  TEST_ASSERT_FALSE(fs.exists("/p/x.xl3"));  // removed, not moved to a twin
+  TEST_ASSERT_EQUAL_size_t(4, fs.names().size());  // x.txt, x.tmp, x.xl1, x.xl2
+  TEST_ASSERT_TRUE(fs.violations.empty());
+}
+
+void test_retire_shared_moves_to_a_twin() {
+  const ts::Names n{"/p/x.txt", "/p/x.tmp", "/p/x"};
+  {
+    // A rename cut between its two directory writes: X and X.del on one chain.
+    CutFs fs;
+    fs.put("/p/x.txt", {1, 2, 3});
+    fs.link("/p/x.txt", "/p/x.del");
+    fs.steps = 0;
+    TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    TEST_ASSERT_FALSE(fs.exists("/p/x.del"));
+    TEST_ASSERT_TRUE(fs.shared("/p/x.txt", "/p/x.xl1"));
+    TEST_ASSERT_TRUE(fs.bytes("/p/x.txt") == std::vector<uint8_t>({1, 2, 3}));
+    TEST_ASSERT_EQUAL_INT(2, fs.steps);  // a rename's two directory writes: nothing removed
+  }
+  {
+    // On the tmp's chain: the same.
+    CutFs fs;
+    fs.put("/p/x.tmp", {1, 2, 3});
+    fs.link("/p/x.tmp", "/p/x.del");
+    TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+    TEST_ASSERT_TRUE(fs.shared("/p/x.tmp", "/p/x.xl1"));
+    TEST_ASSERT_FALSE(fs.exists("/p/x.del"));
+    TEST_ASSERT_TRUE(fs.violations.empty());
+  }
+  {
+    // On a twin's chain (a trashed file that shared one): the next twin.
+    CutFs fs;
+    fs.put("/p/x.xl1", {1, 2, 3});
+    fs.link("/p/x.xl1", "/p/x.del");
+    TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+    TEST_ASSERT_TRUE(fs.shared("/p/x.xl1", "/p/x.xl2"));
+    TEST_ASSERT_FALSE(fs.exists("/p/x.del"));
+    TEST_ASSERT_TRUE(fs.violations.empty());
+  }
+  {
+    // X itself the victim, sharing the tmp's chain: compared with the tmp, not with itself.
+    CutFs fs;
+    fs.put("/p/x.txt", {1, 2, 3});
+    fs.link("/p/x.txt", "/p/x.tmp");
+    TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.txt"));
+    TEST_ASSERT_FALSE(fs.exists("/p/x.txt"));
+    TEST_ASSERT_TRUE(fs.shared("/p/x.tmp", "/p/x.xl1"));
+    TEST_ASSERT_TRUE(fs.violations.empty());
+    // ... and alone on its chain: removed.
+    CutFs alone;
+    alone.put("/p/x.txt", {1});
+    alone.put("/p/x.tmp", {2});
+    TEST_ASSERT_TRUE(ts::retire(alone, n, "/p/x.txt"));
+    TEST_ASSERT_FALSE(alone.exists("/p/x.txt"));
+    TEST_ASSERT_EQUAL_size_t(1, alone.names().size());
+    TEST_ASSERT_TRUE(alone.violations.empty());
+  }
+}
+
+void test_retire_twins_full() {
+  const ts::Names n{"/p/x.txt", "/p/x.tmp", "/p/x"};
+  CutFs fs;
+  fs.put("/p/x.txt", {5});
+  fs.link("/p/x.txt", "/p/x.del");
+  char name[32];
+  for (int i = 1; i <= ts::kMaxTwins; ++i) {
+    TEST_ASSERT_TRUE(ts::twinName(n, i, name, sizeof(name)));
+    fs.put(name, {static_cast<uint8_t>(i)});
+  }
+  const auto before = filesOf(fs);
+  const std::vector<std::string> names = fs.names();
+  fs.steps = 0;
+  TEST_ASSERT_FALSE(ts::retire(fs, n, "/p/x.del"));
+  TEST_ASSERT_EQUAL_INT(0, fs.steps);
+  TEST_ASSERT_TRUE(filesOf(fs) == before);
+  TEST_ASSERT_TRUE(fs.names() == names);
+  TEST_ASSERT_TRUE(fs.shared("/p/x.txt", "/p/x.del"));
+  TEST_ASSERT_TRUE(fs.violations.empty());
+}
+
+// Each question in its turn failed: false, nothing done (shared or not).
+void test_retire_question_failed() {
+  const ts::Names n{"/p/x.txt", "/p/x.tmp", "/p/x"};
+  for (int shared = 0; shared < 2; ++shared) {
+    const auto shape = [&](CutFs& fs) {
+      fs.put("/p/x.txt", {1, 2, 3});
+      if (shared) {
+        fs.link("/p/x.txt", "/p/x.del");
+      } else {
+        fs.put("/p/x.del", {4});
+      }
+    };
+    CutFs counted;
+    shape(counted);
+    arm(counted, "/p/", 1000000, -1);
+    TEST_ASSERT_TRUE(ts::retire(counted, n, "/p/x.del"));
+    const long events = counted.faultEvents;
+    TEST_ASSERT_GREATER_THAN_INT32(shared ? 1 : 10, events);
+    for (long k = 0; k < events; ++k) {
+      char msg[48];
+      std::snprintf(msg, sizeof(msg), "shared %d, question %ld of %ld", shared, k, events);
+      CutFs fs;
+      shape(fs);
+      const auto before = filesOf(fs);
+      const std::vector<std::string> names = fs.names();
+      fs.steps = 0;
+      arm(fs, "/p/", k, k + 1);
+      TEST_ASSERT_FALSE_MESSAGE(ts::retire(fs, n, "/p/x.del"), msg);
+      fs.faultFrom = -1;
+      TEST_ASSERT_EQUAL_INT_MESSAGE(0, fs.steps, msg);
+      TEST_ASSERT_TRUE_MESSAGE(filesOf(fs) == before, msg);
+      TEST_ASSERT_TRUE_MESSAGE(fs.names() == names, msg);
+      TEST_ASSERT_TRUE_MESSAGE(fs.violations.empty(), msg);
+    }
+  }
+}
+
+void test_retire_absent_is_true() {
+  const ts::Names n{"/p/x.txt", "/p/x.tmp", "/p/x"};
+  CutFs fs;
+  fs.put("/p/x.txt", {1});
+  fs.steps = 0;
+  TEST_ASSERT_TRUE(ts::retire(fs, n, "/p/x.del"));
+  TEST_ASSERT_EQUAL_INT(0, fs.steps);
+  TEST_ASSERT_EQUAL_size_t(1, fs.names().size());
+  CutFs empty;
+  TEST_ASSERT_TRUE(ts::retire(empty, n, "/p/x.del"));
+  TEST_ASSERT_TRUE(empty.names().empty());
+}
+
 // ---------------------------------------------------------------------------
 // A whole tags.tmp alone (a cut between replace()'s remove of tags.bin and
 // its rename: the only D left) and an open() short of memory for its check
@@ -2545,6 +2697,11 @@ int main(int, char**) {
   RUN_TEST(test_rescan_and_new_parser);
   RUN_TEST(test_cut_rename_rule);
   RUN_TEST(test_collect_twins_says_when_the_card_failed_a_question);
+  RUN_TEST(test_retire_unshared_removed);
+  RUN_TEST(test_retire_shared_moves_to_a_twin);
+  RUN_TEST(test_retire_twins_full);
+  RUN_TEST(test_retire_question_failed);
+  RUN_TEST(test_retire_absent_is_true);
   RUN_TEST(test_a_failed_check_allocation_keeps_a_whole_tmp);
   RUN_TEST(test_power_cut_at_every_step);
   RUN_TEST(test_power_cut_during_recovery);

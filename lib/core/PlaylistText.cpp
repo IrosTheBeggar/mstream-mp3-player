@@ -66,6 +66,23 @@ const Entry* Catalogue::find(uint32_t id) const {
   return nullptr;
 }
 
+size_t docBytes(uint32_t tracks) {
+  const size_t n = tracks;
+  return sizeof(Doc) + n * sizeof(uint32_t) + (n + 1) * sizeof(uint32_t) + n * sizeof(uint16_t);
+}
+
+Doc* placeDoc(void* block, uint32_t tracks) {
+  // The ids first (sizeof(Doc) is a multiple of 8), then the places (4-aligned after them), then
+  // the rows' lines (2-aligned after those).
+  Doc* doc = new (block) Doc();
+  uint8_t* p = static_cast<uint8_t*>(block) + sizeof(Doc);
+  doc->ids = reinterpret_cast<uint32_t*>(p);
+  doc->at = doc->ids + tracks;
+  doc->line = reinterpret_cast<uint16_t*>(doc->at + tracks + 1);
+  doc->bytes = static_cast<uint32_t>(docBytes(tracks));
+  return doc;
+}
+
 const char* openedName(Opened o) {
   switch (o) {
     case Opened::Ok: return "ok";
@@ -117,11 +134,44 @@ const char* addedName(Added::What w) {
   return "?";
 }
 
+const char* editedName(Edited::What w) {
+  switch (w) {
+    case Edited::What::Ok: return "ok";
+    case Edited::What::Nothing: return "nothing to do";
+    case Edited::What::Same: return "the same name";
+    case Edited::What::Taken: return "in use";
+    case Edited::What::NoStore: return "no store";
+    case Edited::What::Refused: return "refused";
+    case Edited::What::NoDoc: return "not the page's playlist";
+    case Edited::What::Stale: return "another index's";
+    case Edited::What::Changed: return "changed since it was read";
+    case Edited::What::Missing: return "missing";
+    case Edited::What::Bad: return "not a playlist's";
+    case Edited::What::NotWhole: return "not whole";
+    case Edited::What::CardFailed: return "the card failed";
+    case Edited::What::NoMemory: return "no memory";
+    case Edited::What::Failed: return "a write failed";
+    default: return "?";
+  }
+}
+
+const char* undoKindName(UndoKind k) {
+  switch (k) {
+    case UndoKind::None: return "nothing";
+    case UndoKind::Add: return "an add";
+    case UndoKind::Made: return "a new playlist";
+    case UndoKind::Rename: return "a rename";
+    case UndoKind::Remove: return "a remove";
+    case UndoKind::Delete: return "a delete";
+    default: return "?";
+  }
+}
+
 const char* undidName(Undid u) {
   switch (u) {
     case Undid::Ok: return "ok";
     case Undid::Nothing: return "nothing to undo";
-    case Undid::Changed: return "changed since the add";
+    case Undid::Changed: return "changed since";
     case Undid::Missing: return "missing";
     case Undid::NoStore: return "no store";
     case Undid::Refused: return "refused";
@@ -187,20 +237,19 @@ Read readDoc(ByteSource& in, const TrackCatalog& catalog, SecondsFn seconds, voi
     return r;
   }
   r.said = h.tracks;
-  // One block: the Doc, then room for exactly the header's count of ids (sizeof(Doc) is a
-  // multiple of 8: the ids are aligned).
-  const size_t bytes = sizeof(Doc) + static_cast<size_t>(h.tracks) * sizeof(uint32_t);
-  void* block = alloc(bytes);
+  // One block: the Doc, then room for exactly the header's count of lines (its ids, each
+  // line's place, each row's line: docBytes()).
+  void* block = alloc(docBytes(h.tracks));
   if (!block) {
     r.got = Opened::NoMemory;
     return r;
   }
-  Doc* doc = new (block) Doc();
-  doc->ids = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(block) + sizeof(Doc));
+  Doc* doc = placeDoc(block, h.tracks);
+  doc->at[0] = static_cast<uint32_t>(lines.consumed());  // the header line, its "\r\n" in
   uint32_t knownS = 0, untimed = 0;
   while (lines.next(&line, &overflow)) {
     // A line past the count ends the read, before anything of it is stored: the block
-    // holds h.tracks ids and no more (a header that undercounts its lines, or lines a
+    // holds h.tracks lines and no more (a header that undercounts its lines, or lines a
     // computer appended with the header untouched, must never write past it).
     if (r.lines == h.tracks) {
       ++r.lines;
@@ -209,6 +258,8 @@ Read readDoc(ByteSource& in, const TrackCatalog& catalog, SecondsFn seconds, voi
       return r;
     }
     ++r.lines;
+    // Where the next line starts (r.lines <= h.tracks: inside the block's h.tracks + 1).
+    doc->at[r.lines] = static_cast<uint32_t>(lines.consumed());
     const uint32_t id = overflow || !line[0] ? TrackCatalog::kNone : catalog.find(line);
     // Not a library track (no such path; a built-in's "tone:", kBuiltin + i): hidden, and
     // kept in the file. So every id shown is < the index's trackCount().
@@ -216,6 +267,7 @@ Read readDoc(ByteSource& in, const TrackCatalog& catalog, SecondsFn seconds, voi
       ++r.hidden;
       continue;
     }
+    doc->line[r.shown] = static_cast<uint16_t>(r.lines - 1);
     doc->ids[r.shown++] = id;  // r.shown < r.lines <= h.tracks: inside the block
     const uint32_t s = seconds ? seconds(ctx, id) : 0;
     if (s) {
@@ -236,7 +288,7 @@ Read readDoc(ByteSource& in, const TrackCatalog& catalog, SecondsFn seconds, voi
   doc->hidden = r.hidden;
   doc->knownS = knownS;
   doc->untimed = untimed;
-  doc->bytes = static_cast<uint32_t>(bytes);
+  doc->fileBytes = doc->at[r.lines];
   std::memcpy(doc->name, h.name, sizeof(doc->name));
   *out = doc;
   r.got = Opened::Ok;
