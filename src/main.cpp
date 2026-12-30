@@ -62,6 +62,7 @@
 #include "app/DanceMode.h"
 #include "app/BoardClock.h"
 #include "app/BoardGuard.h"
+#include "app/BoardLcd.h"
 #include "app/BoardPower.h"
 #include "app/Diagnostics.h"
 #include "app/EqSettings.h"
@@ -3536,6 +3537,7 @@ void setup() {
   Serial.printf("Copyright (C) 2026 IrosTheBeggar. Licence: %s.\n", "GPL-3.0-or-later, no warranty");
   Serial.printf("Source, licence texts and third-party notices: %s\n", uitext::kSourceUrl);
   board::requireCore2();  // another board: says so and stops here, before the card, audio and Bluetooth
+  board::checkLcd();  // the setup M5.begin() sent the LCD, again if the panel lost it (a restart with the screen on)
   diag::logRunningPartition();  // the flash layout (console L: the whole table)
   logNvs();  // only when NVS needed ensureNvs()
   nvsschema::log();
