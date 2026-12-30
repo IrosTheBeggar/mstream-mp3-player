@@ -32,7 +32,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  OutputModel  PlayGate  QueueView  PowerWindow                |
               |  ScreenPower (and WakeLatch)  AmpGate                         |
               |  SleepTimer  FadeStage  IdlePolicy  QueueSaver                |
-              |  PowerChoices  TrackName                                      |
+              |  PowerChoices  TrackName  LcdPowerMode                        |
               |  DeviceInfo  BootLayout  LogoArt (generated)  RleImage        |
               |  GlyphStore  CjkGlyphs16 (generated)                          |
               |  HopFrontEnd  HostLine  HostLink  HostClock (USB visualizer)  |
@@ -66,6 +66,7 @@ nothing about hardware.** Anything that can be tested on the laptop lives in
               |  app/ScreenControl (the screen policy: backlight, sleep)      |
               |  app/BoardPower (IMU suspended, EXTEN off at boot)            |
               |  app/BoardGuard (not a Core2: says so, stops)                 |
+              |  app/BoardLcd (the LCD's setup, again if a restart lost it)   |
               |  app/NvsSchema (the NVS layout's number, migrations)          |
               |  app/IdlePower (the idle power-off: setting, note, power off) |
               |  app/PowerSettings (CPU speed, Bluetooth power: NVS, restart) |
@@ -2263,6 +2264,63 @@ battery, so a stopped unit doesn't drain it; on USB it stays on.
   and on). The guard stops both: neither could be used as it was (the
   Tough's touch driver, no screen), and a Tough is told apart from a
   misread Core2 by nothing M5Unified offers.
+
+## The LCD's setup check
+
+`board::checkLcd()` (app/BoardLcd), right after the board guard and before
+the card is mounted (they share the bus), asks the panel whether its
+display is on (Read Display Power Mode, 0Ah; lib/core `LcdPowerMode`,
+host-tested). When it isn't, it sends the panel's whole setup again. On
+every other start it is one register read, and logs nothing.
+
+- **What it mends.** A restart doesn't cut the LCD's power, and its reset
+  line is the power chip's, not the ESP32's: `M5.begin()` resets it, then
+  sends its setup. A panel reset while it is showing reloads its registers
+  from its own memory (the ILI9342E's datasheet, 12.4: up to 120 ms), and a
+  setup sent meanwhile is wiped as that ends. M5GFX 0.2.30 waits 10 ms, then
+  for two registers to read back as it wrote them, which they do during the
+  reload too. What is left looks like a dead Core2: the backlight comes on
+  and the UI runs, drawn in the panel's memory (a screenshot shows it), with
+  nothing on the glass, for the display was never turned on (the screen's
+  wakes only send the sleep-out). Any restart with the screen on can do it:
+  a card found, or another card in the slot, a format, a new CPU speed, the
+  reset button, an update over USB. One with the screen off is fine: the
+  panel is asleep, and has no such reload. So is the one straight after a
+  lost setup (the wipe leaves the panel asleep), but not once the screen has
+  gone off and come on again.
+- **Measured** on the Core2 it was found on (2026-12-30; AXP192, ILI9342E,
+  0.16.0), the LCD's registers read from the ROM bootloader, where a reset
+  of the ESP32 leaves them as they were: 16 of 16 restarts with the panel
+  awake left the display off, and 9 of 9 with it asleep were fine. Four of
+  the player's own restarts in a row, the screen on: blank, fine, blank,
+  fine. Two registers written 10 ms after the reset read back at once, and
+  were wiped 17.3-18.4 ms after it (8 times of 8).
+- **With the check**, on the same Core2: 19 of 19 restarts with the panel
+  awake came up with the display on, each after one resend: 12 by the reset
+  line, the registers read as above and every one as `M5.begin()` sets it;
+  two whole boots and five of the player's own restarts, by the scan's
+  answer. The setup was still whole after the screen had gone off and come
+  on again. With the panel asleep, 5 of 5 needed nothing sent.
+- **What it sends** is `M5.begin()`'s, without the reset (so there is no
+  reload to lose it in), the clear and the touch controller: 121 ms, nearly
+  all of it the wait after the sleep-out, the backlight off meanwhile; at
+  most twice.
+- **In a log**: `[lcd] the panel lost its setup in the restart (asleep, the
+  display off: 0Ah 08h): sent again in 121 ms, the display on (1Ch)`.
+  A build without the check has a sign of it too: `[ui] panel scan: not
+  readable (240 samples, 0 wraps)`, on a Core2 whose other starts have a
+  scan.
+- **Which units.** "Some ILI9342E panels", every second reset, say M5GFX's
+  notes: the one it was measured on there was done 7 ms after the reset,
+  before M5GFX's 10. The Core2 v1.3 behind the other figures here has an
+  ILI9342C and never showed it. The check was NOT RUN on that panel: its
+  starts should have no `[lcd]` line.
+- **Upstream**: M5GFX 0.3.1 waits 122 ms after such a reset (its #440). The
+  pin stays at 0.2.30 for now: 0.3.0 renumbered the rotations and rewrote
+  the board detection. After that update the check should find nothing.
+- **Not covered**: a reload that ends while the setup is going out (some
+  0.2 ms) could take its start (the voltages, the gamma) and leave its end
+  (the display on). By reasoning only: never seen.
 
 ## Flash layout
 
@@ -4941,8 +4999,9 @@ Queue, Dance and Output (with its Pair and About pages).
   2 in 3); with an MP3 playing 54-55 a second, 26-37 ms at the worst, 1 in
   3 in the band (30 a second and a frame of 30-46 ms before 0.14.0). A
   panel that doesn't answer
-  (`[ui] panel scan: not readable ...`) leaves the list on the clock, at 60
-  frames a second (30 until 0.14.0); so do full redraws, always. (A
+  (`[ui] panel scan: not readable ...`; an LCD that lost its setup in a
+  restart does the same: "The LCD's setup check", above) leaves the list on
+  the clock, at 60 frames a second (30 until 0.14.0); so do full redraws, always. (A
   frame drawn before the clock's deadline leaves the cadence where it is:
   `FrameClock::drawn()`; counted, each put the next deadline a period
   further off, as the A-Z rail's thumb did while it was drawn with the

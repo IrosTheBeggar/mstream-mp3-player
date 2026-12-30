@@ -20,8 +20,10 @@
 // the first line of the back porch. MEASURED on a Core2 v1.3 (2026-11-09):
 // a read takes 16 us on the bus; 244 lines a refresh (240 rows and two
 // porches of 2), 13.98 ms: 71.5 Hz from the controller's own oscillator
-// (M5GFX leaves the frame rate at its reset value). A sleeping panel
-// (sleep-in: the screen off) doesn't scan and reads 0.
+// (M5GFX leaves the frame rate at its reset value). A Core2 with the newer
+// ILI9342E (2026-12-30): 243-245 lines, 15.92-16.01 ms, 62.5-62.8 Hz. A
+// sleeping panel (sleep-in: the screen off) doesn't scan and reads 0, and so
+// does one that lost its setup in a restart (app/BoardLcd).
 //
 // calibrate() times a few refreshes (about 45 ms on the loop, once, when
 // the UI starts with the panel awake) and takes them only if they make
