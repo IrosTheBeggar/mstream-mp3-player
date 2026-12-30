@@ -1387,7 +1387,9 @@ src/                  Core2 firmware
                       PowerProbe + PowerLab (power measurement and its knobs),
                       Version (the build's version and ELF hash; the image's
                       app description), BoardGuard (not a Core2: says so
-                      and stops), NvsSchema (the NVS layout's number),
+                      and stops), BoardLcd (the LCD's setup, sent again
+                      when a restart lost it), NvsSchema (the NVS layout's
+                      number),
                       UsbViz (the USB visualizer), HostQuery (a computer's
                       @status, @count, @identify and @time:
                       docs/HOST-STATUS.md), BoardClock (the RTC at the

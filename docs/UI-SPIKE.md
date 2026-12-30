@@ -2372,5 +2372,6 @@ where the scan really is on the glass rests on the datasheet: line 0 the
 back porch's first, the rows top to bottom); a real finger, on the lists
 and on the rail; an MP3 over Bluetooth while a list moves (only silence
 was streamed: the headphones may be on someone's ears); another Core2 (a
-panel that doesn't answer 45h leaves the frames on the clock; the newer
-ILI9342E wasn't tried).
+panel that doesn't answer 45h leaves the frames on the clock). The newer
+ILI9342E answers it too: 243-245 lines a refresh, 15.9-16.0 ms (62.5-62.8
+Hz), on a second Core2 on 2026-12-30; how a list moves on it wasn't looked at.
